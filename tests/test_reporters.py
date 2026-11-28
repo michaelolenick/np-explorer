@@ -167,3 +167,32 @@ def test_every_email_can_be_forwarded_and_each_finding_shared():
     for part in (welcome["TextBody"], welcome["HtmlBody"]):
         assert part.count("Forward to a colleague") >= 2 and "utm_campaign=welcome" in unquote(part)
         assert "Know someone who" in part
+
+
+def test_digest_carries_its_own_one_click_unsubscribe_and_real_site_links(monkeypatch):
+    sent = []
+    monkeypatch.setattr(reporters, "_postmark", lambda path, payload: sent.append((path, payload)) or (200, [{"ErrorCode": 0} for _ in payload]))
+    monkeypatch.setattr(reporters, "_pool", lambda day: POOL)
+    db.pool.open(wait=True)
+    email = f"test-{uuid.uuid4().hex[:10]}@example.com"
+    try:
+        with db.conn() as conn:
+            conn.execute("INSERT INTO idea_subscribers (email, token, status) VALUES (%s, %s, 'active')", (email, uuid.uuid4().hex))
+        assert reporters.send_daily(only=email, status=lambda *_: None) == 1
+        m = sent[-1][1][0]
+        h = {x["Name"]: x["Value"] for x in m["Headers"]}
+        assert "/get-ideas/unsubscribe?t=" in h["List-Unsubscribe"] and h["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+        assert reporters.SITE_URL == "https://furp.org" and "dev.furp.org" not in m["TextBody"]
+    finally:
+        with db.conn() as conn:
+            sid = conn.execute("SELECT id FROM idea_subscribers WHERE email = %s", (email,)).fetchone()
+            for tb in ("idea_email_events", "idea_email_sends"):
+                conn.execute(f"DELETE FROM {tb} WHERE subscriber_id = %s", (sid["id"],))
+            conn.execute("DELETE FROM idea_subscribers WHERE id = %s", (sid["id"],))
+
+
+def test_mailto_links_stay_short():
+    _, text, _ = reporters.render_email(POOL[:5], "tok123", dt.date(2026, 10, 21))
+    fwd = reporters.forward_url("daily")
+    assert fwd.startswith("mailto:?subject=") and len(fwd) < 230
+    assert all(len(l) < 420 for l in re.findall(r"mailto:\S+", text))

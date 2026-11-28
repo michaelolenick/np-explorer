@@ -45,7 +45,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app import contact, db, mailer
-from app.config import INFO_EMAIL, SITE_URL
+from app.config import INFO_EMAIL
+
+# Links in every email point at the real site, whichever server sends it: mail sent from dev once carried dev.furp.org links (2026-11-28).
+SITE_URL = os.environ.get("EMAIL_SITE_URL", "https://furp.org")
 
 log = logging.getLogger("np.reporters")
 router = APIRouter()
@@ -84,6 +87,7 @@ def footer_html(unsub: str) -> str:
 
 # --- sharing (owner, 2026-11-28): every email can be forwarded and every finding shared ------------------------------
 BLURB = "furp.org is free public-records search for nonprofits, contractors and companies."
+SHORT = "Free public-records search for nonprofits, contractors and companies:"
 FORWARD_SUBJECT = "FURP: free public-records search"
 
 
@@ -93,11 +97,12 @@ def share_tag(url: str, campaign: str) -> str:
 
 
 def _mailto(subject: str, body: str) -> str:
-    return f"mailto:?subject={quote(subject)}&body={quote(body)}"
+    """A mailto: link, kept short and readable (slashes and colons stay as they are) so it also works as plain text."""
+    return f"mailto:?subject={quote(subject, safe='')}&body={quote(body, safe=':/,.')}"
 
 
 def forward_url(campaign: str) -> str:
-    return _mailto(FORWARD_SUBJECT, f"{BLURB} Take a look: {share_tag(SITE_URL + '/', campaign)}")
+    return _mailto(FORWARD_SUBJECT, f"{SHORT} {share_tag(SITE_URL + '/', campaign)}")
 
 
 def share_links(question: str, url: str, campaign: str) -> dict:
@@ -105,7 +110,7 @@ def share_links(question: str, url: str, campaign: str) -> dict:
     page = share_tag(SITE_URL + url, campaign)
     return {"LinkedIn": "https://www.linkedin.com/sharing/share-offsite/?url=" + quote(page, safe=""),
             "X": "https://twitter.com/intent/tweet?text=" + quote(question) + "&url=" + quote(page, safe=""),
-            "Email": _mailto(f"{question} (furp.org)", f"{question}\n{page}\n\n{BLURB} {share_tag(SITE_URL + '/', campaign)}")}
+            "Email": _mailto(question, page)}
 
 
 def know_someone_url(campaign: str) -> str:
@@ -414,8 +419,11 @@ def send_daily(day: dt.date | None = None, only: str | None = None, status=print
         for s in chunk:
             chosen = pick(pool, s["id"], day)
             subject, text, body = render_email(chosen, s["token"], day)
+            unsub = f"{SITE_URL}/get-ideas/unsubscribe?t={s['token']}"
             msgs.append({"From": FROM, "To": s["email"], "ReplyTo": REPLY_TO, "Subject": subject, "TextBody": text,
-                         "HtmlBody": body, "MessageStream": "broadcast", "Tag": "get-ideas"})
+                         "HtmlBody": body, "MessageStream": "broadcast", "Tag": "get-ideas",
+                         "Headers": [{"Name": "List-Unsubscribe", "Value": f"<{unsub}>"},      # ours: the stream no longer adds Postmark's own footer
+                                     {"Name": "List-Unsubscribe-Post", "Value": "List-Unsubscribe=One-Click"}]})
             picks.append([x["id"] for x in chosen])
         code, resp = _postmark("/email/batch", msgs)
         results = resp if isinstance(resp, list) else [{"ErrorCode": -1, "Message": str(resp)}] * len(chunk)
