@@ -116,7 +116,7 @@ def test_menu_has_uk_charities_under_research_and_nothing_else_changed():
     assert '<a href="/uk">UK charities</a>' in research
     for kept in ("/deep", "/nearby", "/how-to-spot-a-fake", "/dreamer", "/categories"):
         assert f'href="{kept}"' in research
-    assert '("/more", "Research"), ("/boards", "Leaderboards"), ("/about", "About"), ("/support", "Support FURP")' in base
+    assert '("/more", "Research"), ("/about", "About"), ("/support", "Support FURP")' in base
 
 
 def test_boards_are_registered():

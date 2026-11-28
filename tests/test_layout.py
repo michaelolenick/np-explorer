@@ -4,7 +4,8 @@ import re
 
 import pytest
 
-MENU = ["/more", "/boards", "/about", "/support"]   # Schools and Deep queries are under Browse; the logo goes home
+MENU = ["/more", "/about", "/support"]   # Leaderboards are under Research (owner, 2026-11-28); the logo goes home
+CHECKED = MENU + ["/boards"]
 
 
 @pytest.fixture(scope="module")
@@ -14,7 +15,7 @@ def bodies():
     from app import main
     client = TestClient(main.app)                 # no `with`: keeps the shared pool open
     out = {}
-    for path in MENU:
+    for path in CHECKED:
         r = client.get(path)
         assert r.status_code == 200, path
         out[path] = re.search(r"<body[^>]*>", r.text).group(0)
@@ -55,3 +56,9 @@ def test_home_page_has_the_same_menu_and_width():
         return re.findall(r"<(?:a|summary)[^>]*>([^<]+)<", nav), re.search(r"<body[^>]*>", html).group(0)
     home, about = menu("/"), menu("/about")
     assert home == about and home[1] == '<body class="wide contained">'
+
+
+def test_leaderboards_are_in_the_research_menu():
+    src = (__import__("pathlib").Path(__file__).resolve().parent.parent / "templates" / "base.html").read_text()
+    research = src[src.index('<span class="nav-drop-head">Research</span>'):].split("<hr")[0]
+    assert '<a href="/boards">Leaderboards</a>' in research

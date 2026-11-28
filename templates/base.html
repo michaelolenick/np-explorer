@@ -78,7 +78,7 @@
 <span class="site-brand"><a href="/" class="site-logo" aria-label="FURP home" title="FURP: For Ur Projects">furp</a>
 {%- if beta is defined and beta %}<span class="tag beta-tag" title="FURP is in beta">BETA</span>{% endif %}</span>
 {%- set nav_current = page_path if page_path is defined else "" %}
-{%- if nav_current.startswith("/boards/") %}{% set nav_current = "/schools" if nav_current == "/boards/schools" else "/boards" %}{% endif %}
+{%- if nav_current == "/boards" or nav_current.startswith("/boards/") %}{% set nav_current = "/more" %}{% endif %}
 {%- if nav_current.startswith("/institution/") or nav_current.startswith("/student-loans") or nav_current.startswith("/schools") %}{% set nav_current = "/more" %}{% endif %}
 {%- if nav_current.startswith("/politics") or nav_current.startswith("/federal-spending") or nav_current.startswith("/corporate") or nav_current.startswith("/lobbying") or nav_current.startswith("/recalls") or nav_current.startswith("/boards/politics") %}{% set nav_current = "/more" %}{% endif %}
 {%- if nav_current.startswith(("/about", "/team", "/contact")) %}{% set nav_current = "/about" %}{% endif %}
@@ -86,7 +86,8 @@
 {%- if nav_section is defined and nav_section %}{% set nav_current = nav_section %}{% endif %}
 <nav class="site-nav" aria-label="Site">
 {#- The same menu on every page, the home page included (owner, 2026-10-23; CLAUDE.md). The logo is the way home. #}
-{%- set nav_items = [("/more", "Research"), ("/boards", "Leaderboards"), ("/about", "About"), ("/support", "Support FURP")] %}
+{#- Owner, 2026-11-28: Leaderboards moved under Research. #}
+{%- set nav_items = [("/more", "Research"), ("/about", "About"), ("/support", "Support FURP")] %}
 {%- for href, label in nav_items %}
 {%- if href == "/about" %}
 <details class="nav-drop{% if nav_current == href %} active{% endif %}"><summary>{{ label }}</summary>
@@ -101,6 +102,7 @@
 <details class="nav-drop{% if nav_current == href %} active{% endif %}"><summary>{{ label }}</summary>
 <span class="nav-drop-menu">
 <span class="nav-drop-head">Research</span>
+<a href="/boards">Leaderboards</a>
 <a href="/deep">Deep queries</a>
 <a href="/nearby">Nearby + Similar</a>
 <a class="nav-fake" href="/how-to-spot-a-fake">Fake People</a>

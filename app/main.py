@@ -337,8 +337,13 @@ def home(request: Request, more: int = 0, seen: str = ""):
         ids = shown or remembered or home_ideas.first_ids()     # a link's list, else this session's, else at random
     items = home_ideas.fetch(ids[:home_ideas.FIRST])
     today_day, today_items = home_ideas.pool_items(limit=home_ideas.DAY_PAGE)
-    from app import seo
-    resp = render(request, "index.html", ideas=items, idea_groups=home_ideas.group(items),
+    from app import seo, tryit
+    try:
+        tries = tryit.today()                # three things to try, new every day (owner, 2026-11-28)
+    except Exception:  # noqa: BLE001
+        log.exception("tryit")
+        tries = []
+    resp = render(request, "index.html", ideas=items, tries=tries, idea_groups=home_ideas.group(items),
                   today_count=len(today_items), seo={"jsonld": seo.website()})
     if more or shown:          # remember this visitor's list for the session (no expiry: gone when the browser closes)
         resp.set_cookie(home_ideas.COOKIE, ".".join(str(i["id"]) for i in items), httponly=True, samesite="lax",
@@ -498,6 +503,18 @@ def search(request: Request, q: str = "", type: str = "ask", page: int = Query(1
             raw = q = fu["q"][:MAX_QUERY]
             request.state.chat_note = {"text": f"Reading this as a follow-up about {fu['name']}.",
                                        "url": "/chat?clear=1", "tail": "Start over"}
+    if type == "ask" and page == 1 and raw and request.query_params.get("nl") != "0" and not _EIN.match(raw):
+        from app import tryit         # "Tell me about Walmart": a listed company goes to its profile; else the name is searched
+        _about = tryit.about_entity(raw)
+        if _about:
+            try:
+                from app import company_route
+                _co = company_route.match_company(_about, fuzzy=False)
+                if _co and _co["how"] == "exact" and not company_route.resolve(_about):
+                    return RedirectResponse(f"/s1/{_co['cik']}?q=" + quote(raw), status_code=302)
+            except Exception:  # noqa: BLE001
+                log.exception("about company")
+            raw = q = _about[:MAX_QUERY]
     nl_note = nl_parsed = None
     chosen = type if type in ("ask", "name") else "ask"   # which of the two people searches to show as selected
     # Usage stats: first pages only; /ask records its own fallbacks before redirecting here with nl=0.

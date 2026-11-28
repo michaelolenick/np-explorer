@@ -277,8 +277,13 @@ def refresh(status=log.info, size: int = POOL_SIZE) -> int:
         try:
             pool = pool_date()
             if INSIGHTS_ONLY:                         # owner, 2026-11-28: specific, surprising finds only (app/insights.py)
-                from app import insights
-                return insights.build_pool(pool, status)
+                from app import insights, tryit
+                n = insights.build_pool(pool, status)
+                try:
+                    tryit.refresh(status)            # the front page's things to try (owner, 2026-11-28)
+                except Exception:  # noqa: BLE001 - never lose the night's pool over it
+                    log.exception("tryit refresh")
+                return n
             overview = schema_overview()
             status(f"ideas: overview of {overview.count(chr(10)) + 1} lines")
             with db.conn() as conn:

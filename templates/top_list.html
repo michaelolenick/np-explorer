@@ -2,7 +2,7 @@
 {% set page_title = info[0] ~ ": " ~ "{:,}".format(rows[0].rank) ~ " to " ~ "{:,}".format(rows[-1].rank) %}
 {% set page_description = info[0] ~ " in FURP's public records, " ~ info[1] ~ "." %}
 {% set wide = true %}
-{% set nav_section = "/boards" %}
+{% set nav_section = "/more" %}
 {% extends "base.html" %}
 {% block content %}
 <p class="muted"><a href="/top">Biggest names on FURP</a></p>

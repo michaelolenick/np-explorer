@@ -10,6 +10,16 @@ from app import ideas, main
 client = TestClient(main.app)            # no `with`: keeps the shared pool open
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_things_to_try(monkeypatch):
+    """The home page prefers the day's things to try (app/tryit.py); these tests are about the insights fallback."""
+    from app import tryit
+    monkeypatch.setattr(tryit, "today", lambda day=None: [])
+
+
 def _resp(status, body):
     return types.SimpleNamespace(status_code=status, json=lambda: body)
 
