@@ -163,6 +163,7 @@ def welcome_message(email: str, token: str) -> dict:
     text = (f"You're subscribed. Every morning you'll get a few surprising finds from public records on furp.org "
             f"({SITE_URL}), each linked to a search that has already been run and checked. Your first email arrives "
             f"tomorrow morning.\n\nWant to see one now? {SITE_URL}/today\n\n"
+            f"If this landed in spam, please click \u201cNot spam\u201d and add {FROM.split('<')[-1].rstrip('>')} to your contacts, so the daily email reaches your inbox.\n\n"
             f"Didn't sign up, or changed your mind? One click and it stops: {unsub}\n\n"
             f"{share_text(camp)}\n\n"
             f"Questions? Reply to this email or write to {REPLY_TO}.\n\n{footer_text(unsub, with_unsub=False)}")
@@ -170,6 +171,7 @@ def welcome_message(email: str, token: str) -> dict:
 <p>Every morning you'll get a few surprising finds from public records on furp.org, each linked to a search that has
 already been run and checked. Your first email arrives tomorrow morning.</p>
 <p><a href="{SITE_URL}/today" style="{BUTTON}">SEE TODAY'S FINDS</a></p>
+<p>If this landed in spam, please click &ldquo;Not spam&rdquo; and add {html.escape(FROM.split('<')[-1].rstrip('>'))} to your contacts, so the daily email reaches your inbox.</p>
 <p>Didn't sign up, or changed your mind? <a href="{html.escape(unsub)}" style="color:#000">Unsubscribe in one click</a>.</p>
 {share_html(camp)}
 <hr style="border:0;border-top:2px solid #000;margin:20px 0">{footer_html(unsub, with_unsub=False)}""")
@@ -449,7 +451,8 @@ def page(request: Request, sent: int = 0, src: str = "page"):
     return _form(request, src=src)
 
 
-CHECK_EMAIL = "You're subscribed. A welcome email is on its way, with a one-click unsubscribe."
+CHECK_EMAIL = ("You're subscribed. A welcome email is on its way. Check your spam folder: if it is there, "
+               "click \u201cNot spam\u201d so tomorrow's email reaches your inbox.")
 
 
 def is_bot_signup(raw: dict, now: float | None = None) -> bool:

@@ -6,7 +6,7 @@
 {% block content %}
 <h1>Surprising finds from public records, every morning</h1>
 {% if state == "sent" %}
-<p><strong>You're subscribed.</strong> A welcome email is on its way, with a one-click unsubscribe. (Nothing there? Look in spam.) Your first email arrives tomorrow morning. <a href="/get-ideas/sample" data-sample-email>See a sample</a>.</p>
+<p><strong>You're subscribed.</strong> A welcome email is on its way, with a one-click unsubscribe. <strong>Check your spam folder</strong>: if the welcome email is there, click &ldquo;Not spam&rdquo; so tomorrow&rsquo;s email reaches your inbox. Your first email arrives tomorrow morning. <a href="/get-ideas/sample" data-sample-email>See a sample</a>.</p>
 {% elif state == "failed" %}
 <p><strong>Sorry, our mail service didn't answer.</strong> Please try again in a few minutes, or email <a href="mailto:{{ info_email }}">{{ info_email }}</a>.</p>
 {% elif state == "confirmed" %}

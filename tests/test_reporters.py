@@ -198,3 +198,10 @@ def test_mailto_links_stay_short():
     _, text, _ = reporters.render_email(POOL[:5], "tok123", dt.date(2026, 10, 21))
     fwd = reporters.forward_url("daily")
     assert fwd.startswith("mailto:?subject=") and len(fwd) < 260
+
+
+def test_signup_says_to_check_spam_and_mark_not_spam():
+    assert "spam" in reporters.CHECK_EMAIL and "Not spam" in reporters.CHECK_EMAIL
+    w = reporters.welcome_message("a@b.org", "tok")
+    assert "Not spam" in w["TextBody"] and "Not spam" in w["HtmlBody"] and "ideas@furp.org" in w["TextBody"]
+    assert "Check your spam folder" in client.get("/get-ideas?sent=1").text
