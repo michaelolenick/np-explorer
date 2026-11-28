@@ -25,3 +25,23 @@ document.addEventListener("click", function (e) {
   try { if (window.gtag) window.gtag("event", "sponsor_click", {sponsor: a.getAttribute("data-sponsor"), transport_type: "beacon"}); } catch (err) {}
   try { if (navigator.sendBeacon) navigator.sendBeacon("/e", "sponsor_click"); } catch (err) {}
 });
+
+// After an answer, and after a refresh, the cursor goes back into the question box (owner, 2026-11-28). It leaves
+// the page where it is (no scroll), keeps the text, and stands aside when something else already has the focus.
+// In nav.js because every page loads it (site.js is only on some).
+(function () {
+  function focusQuestionBox() {
+    var box = document.querySelector("form.search #q");
+    if (!box || location.hash) return;
+    var a = document.activeElement;
+    if (a && a !== document.body && a !== box && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+    try {
+      box.focus({ preventScroll: true });
+      var n = box.value.length;
+      box.setSelectionRange(n, n);
+    } catch (e) {}
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", focusQuestionBox);
+  else focusQuestionBox();
+  window.addEventListener("pageshow", function (e) { if (e.persisted) focusQuestionBox(); });   // back/forward cache
+})();
