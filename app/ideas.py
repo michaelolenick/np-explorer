@@ -446,8 +446,8 @@ def pool_items(day: dt.date | None = None, limit: int | None = None) -> tuple[dt
         for r in rnd.sample(rows, len(rows)):
             by.setdefault(theme(r["intent"]), []).append(r["id"])
         picked: list[int] = []
-        while len(picked) < limit:                    # round robin over the themes
-            for t in THEMES:
+        while len(picked) < limit and any(by.values()):         # round robin over the themes
+            for t in THEMES + LEGACY_THEMES + [x for x in by if x not in THEMES + LEGACY_THEMES]:
                 if by.get(t) and len(picked) < limit:
                     picked.append(by[t].pop(0))
         ids = sorted(picked)

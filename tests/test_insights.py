@@ -43,3 +43,12 @@ def test_unknown_insight_is_404():
 def test_insight_theme_and_url(monkeypatch):
     assert ideas.theme({"intent": "insight", "theme": "Food and recalls"}) == "Food and recalls"
     assert ideas.theme({"intent": "insight", "theme": "bogus"}) in ideas.THEMES
+
+
+def test_old_pools_with_old_themes_still_page():
+    """/today/<old day> must not loop when a pool's themes are the earlier ones (a hang on this froze the deploy)."""
+    old = [p["day"] for p in ideas.pools()]
+    for day in old[-2:]:
+        d, items = ideas.pool_items(day, limit=ideas.DAY_PAGE)
+        assert d == day and len(items) <= ideas.DAY_PAGE
+        assert client.get(f"/today/{day.isoformat()}").status_code == 200
