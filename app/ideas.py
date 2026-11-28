@@ -276,6 +276,9 @@ def refresh(status=log.info, size: int = POOL_SIZE) -> int:
             return 0
         try:
             pool = pool_date()
+            if INSIGHTS_ONLY:                         # owner, 2026-11-28: specific, surprising finds only (app/insights.py)
+                from app import insights
+                return insights.build_pool(pool, status)
             overview = schema_overview()
             status(f"ideas: overview of {overview.count(chr(10)) + 1} lines")
             with db.conn() as conn:
@@ -320,9 +323,12 @@ def _pool_ids(exclude: list[int], k: int) -> list[int]:
     return [r["id"] for r in rows]
 
 
+INSIGHTS_ONLY = True          # the nightly pool is the hand-written insights; the model-made generic ideas are off
 FIRST = 3                     # example questions under the home page's box, picked daily (owner, 2026-10-23: was 5)
 DAY_PAGE = 20                 # insights on a /today page, out of the day's pool (owner, 2026-10-23)
-THEMES = ["Pay", "Money and grants", "Politics and lobbying", "Schools and loans", "Companies and recalls"]
+THEMES = ["Funds and fees", "Food and recalls", "Companies and rivals", "Nonprofit oddities", "Power and politics",
+          "Pay and schools"]
+LEGACY_THEMES = ["Pay", "Money and grants", "Politics and lobbying", "Schools and loans", "Companies and recalls"]  # old pools
 _THEME_OF_INTENT = {
     "person_lookup": "Pay", "person_orgs": "Pay", "compare": "Pay", "org_people": "Pay", "top_paid": "Pay",
     "university_pay": "Schools and loans", "coaches": "Schools and loans", "school_lookup": "Schools and loans",
@@ -337,6 +343,8 @@ def theme(intent: dict | None) -> str:
     """The front page heading an idea goes under, from the search behind it."""
     intent = intent or {}
     i = intent.get("intent")
+    if i == "insight":
+        return intent.get("theme") if intent.get("theme") in THEMES else "Nonprofit oddities"
     if i == "leaderboard":
         from app import boards
         b = boards.get(intent.get("board") or "")
@@ -351,25 +359,48 @@ def group(items: list[dict]) -> list[tuple[str, list[dict]]]:
     by: dict[str, list] = {}
     for x in items:
         by.setdefault(x.get("theme") or "Money and grants", []).append(x)
-    return [(t, by[t]) for t in THEMES if t in by]
+    return [(t, by[t]) for t in THEMES + LEGACY_THEMES if t in by] + \
+           [(t, v) for t, v in by.items() if t not in THEMES + LEGACY_THEMES]
+
+
+def _rotation(rows: list[dict]) -> list[int]:
+    """Ids in a fixed order with the themes interleaved, so any 3 in a row come from different themes."""
+    import random
+    key = lambda r: (r["intent"].get("slug") or str(r["id"]))
+    by: dict[str, list] = {}
+    for r in sorted(rows, key=key):
+        by.setdefault(theme(r["intent"]), []).append(r)
+    rnd = random.Random(20261128)                      # one fixed shuffle: the order never changes day to day
+    for v in by.values():
+        rnd.shuffle(v)
+    out, k = [], 0
+    while any(by.values()):
+        for t in THEMES + [x for x in by if x not in THEMES]:
+            if by.get(t):
+                out.append(by[t].pop(0)["id"])
+    return out
 
 
 def first_ids() -> list[int]:
-    """FIRST ideas from the latest pool, picked once a day (the same for everyone that day), spread over the themes:
-    one from each, then more from those that have more, until FIRST."""
+    """FIRST ideas from the latest pool, the same for everyone that day. New pools are insights: walk the fixed
+    rotation FIRST at a time, so every insight shows before any repeats. Older pools: one per theme at random."""
     import random
     try:
         with db.conn() as conn:
             rows = conn.execute(f"SELECT id, intent FROM home_ideas WHERE {_latest_pool()} ORDER BY id").fetchall()
     except Exception:  # noqa: BLE001 - no table yet
         return []
+    if rows and all(r["intent"].get("intent") == "insight" for r in rows):
+        order = _rotation(rows)
+        start = (pool_date().toordinal() * FIRST) % len(order)
+        return [order[(start + k) % len(order)] for k in range(min(FIRST, len(order)))]
     random.Random(pool_date().toordinal()).shuffle(rows)
     by: dict[str, list] = {}
     for r in rows:
         by.setdefault(theme(r["intent"]), []).append(r["id"])
     out: list[int] = []
     for per in (1, 2, 3):
-        for t in THEMES:
+        for t in THEMES + LEGACY_THEMES:
             for i in by.get(t, [])[:per]:
                 if i not in out and len(out) < FIRST:
                     out.append(i)
@@ -404,7 +435,11 @@ def pool_items(day: dt.date | None = None, limit: int | None = None) -> tuple[dt
     except Exception:  # noqa: BLE001
         return day, []
     ids = [r["id"] for r in rows]
-    if limit and len(ids) > limit:
+    if limit and len(ids) > limit and rows and all(r["intent"].get("intent") == "insight" for r in rows):
+        order = _rotation(rows)                       # /today: the next `limit` in the rotation, after the home page's 3
+        start = (day.toordinal() * FIRST) % len(order)
+        ids = [order[(start + FIRST + k) % len(order)] for k in range(min(limit, len(order)))]
+    elif limit and len(ids) > limit:
         import random
         rnd = random.Random(day.toordinal())
         by: dict[str, list] = {}
@@ -435,8 +470,11 @@ def fetch(ids: list[int]) -> list[dict]:
                                                      (ids,)).fetchall()}
     except Exception:  # noqa: BLE001
         return []
-    return [{"id": i, "question": rows[i]["question"], "theme": theme(rows[i]["intent"]),
-             "url": ask.edit_url(rows[i]["intent"]) + "&" + urlencode({"q": rows[i]["question"]})}
+    def url(r) -> str:
+        if r["intent"].get("intent") == "insight":                      # app/insights.py: the stored result page
+            return "/insight/" + r["intent"]["slug"]
+        return ask.edit_url(r["intent"]) + "&" + urlencode({"q": r["question"]})
+    return [{"id": i, "question": rows[i]["question"], "theme": theme(rows[i]["intent"]), "url": url(rows[i])}
             for i in ids if i in rows]
 
 

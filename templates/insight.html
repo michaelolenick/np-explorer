@@ -1,0 +1,15 @@
+{% set page_title = run.title %}
+{% set page_description = run.hook %}
+{% set scripts = ["/static/site.js"] %}
+{% set nav_section = "/about" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ run.title }}</h1>
+{% if run.why %}<p>{{ run.why }}</p>{% endif %}
+<div class="scroll"><table class="sortable">
+<thead><tr>{% for h in heads %}<th{% if h.num %} class="num"{% endif %}>{{ h.label }}</th>{% endfor %}</tr></thead>
+<tbody>{% for row in body %}<tr>{% for c in row %}<td{% if c.num %} class="num"{% endif %}>{% if c.url %}<a href="{{ c.url }}">{{ c.text }}</a>{% else %}{{ c.text }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>
+<p class="muted">Checked against public records on {{ run.ran.strftime("%B") }} {{ run.ran.day }}, {{ run.ran.year }}. These are patterns in what organizations reported, not findings of wrongdoing; follow the links to the filings. <a href="/today">More finds</a>.</p>
+{% set ideas_src = "today" %}{% include "_ideas_signup.html" %}
+{% endblock %}

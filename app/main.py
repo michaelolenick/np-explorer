@@ -1787,6 +1787,17 @@ def daily_index(request: Request):
     """About > Daily Interesting Things: an index of the /today/YYYY-MM-DD pages, newest first."""
     from app import ideas as home_ideas
     return render(request, "about_daily.html", pools=home_ideas.pools())
+
+
+@app.get("/insight/{slug}", response_class=HTMLResponse)
+def insight_page(request: Request, slug: str):
+    """One home-page insight: the stored result of its query (app/insights.py), every entity linked."""
+    from app import insights
+    run = insights.get_run(slug)
+    if not run:
+        raise HTTPException(404)
+    heads, body = insights.page_rows(run)
+    return render(request, "insight.html", run=run, heads=heads, body=body, page_path=f"/insight/{slug}")
 # === END today block ===
 
 # === BEGIN linkedin block (daily LinkedIn posts: app/linkedin.py) ===
