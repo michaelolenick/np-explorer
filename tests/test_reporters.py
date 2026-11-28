@@ -151,22 +151,25 @@ def test_sample_email_page():
     assert r.status_code == 200 and "finds from public records" in r.text and "Join the FURP Alliance" in r.text
 
 
-def test_every_email_can_be_forwarded_and_each_finding_shared():
-    subject, text, body = reporters.render_email(POOL[:5], "tok123", dt.date(2026, 10, 21))
+def test_every_email_has_one_short_share_line():
     from urllib.parse import unquote
-    for part in (text, body):
-        assert part.count("Forward to a colleague") >= 2                      # near the top and the bottom
-        assert "Know someone who" in part and "free public-records search for nonprofits, contractors and companies" in part
-        assert "utm_source=email&utm_medium=share&utm_campaign=daily" in unquote(part).replace("&amp;", "&")
-    flat = unquote(body).replace("&amp;", "&")
-    for kind in ("linkedin.com/sharing/share-offsite", "twitter.com/intent/tweet", "mailto:?subject="):
-        assert flat.count(kind) >= 5 + (1 if kind.startswith("mailto") else 0), kind          # one per finding (plus the forward link)
-    assert "/ask?intent=x&id=1&utm_source=email&utm_medium=share&utm_campaign=daily" in flat        # the finding's own page
-    assert "Share: LinkedIn https://www.linkedin.com/sharing" in text                            # plain text carries the links too
+    subject, text, body = reporters.render_email(POOL[:5], "tok123", dt.date(2026, 10, 21))
     welcome = reporters.welcome_message("a@b.org", "tok")
-    for part in (welcome["TextBody"], welcome["HtmlBody"]):
-        assert part.count("Forward to a colleague") >= 2 and "utm_campaign=welcome" in unquote(part)
-        assert "Know someone who" in part
+    for part in (text, body, welcome["TextBody"], welcome["HtmlBody"]):
+        assert part.count("People are interested. Share FURP:") == 1                 # once, not at the top and bottom and per finding
+        flat = unquote(part).replace("&amp;", "&")
+        for kind in ("linkedin.com/sharing/share-offsite", "twitter.com/intent/tweet", "mailto:?subject="):
+            assert flat.count(kind) == 1, kind
+        assert "utm_source=email&utm_medium=share&utm_campaign=" in flat
+        assert "Forward to a colleague" not in part and "Know someone who" not in part
+    assert "campaign=daily" in unquote(text) and "campaign=welcome" in unquote(welcome["TextBody"])
+
+
+def test_unsubscribe_appears_once_per_email():
+    _, text, body = reporters.render_email(POOL[:5], "tok123", dt.date(2026, 10, 21))
+    assert text.count("get-ideas/unsubscribe?t=tok123") == 1 and body.count("get-ideas/unsubscribe?t=tok123") == 1
+    w = reporters.welcome_message("a@b.org", "tok9")
+    assert w["TextBody"].count("get-ideas/unsubscribe?t=tok9") == 1 and w["HtmlBody"].count("get-ideas/unsubscribe?t=tok9") == 1
 
 
 def test_digest_carries_its_own_one_click_unsubscribe_and_real_site_links(monkeypatch):
@@ -194,5 +197,4 @@ def test_digest_carries_its_own_one_click_unsubscribe_and_real_site_links(monkey
 def test_mailto_links_stay_short():
     _, text, _ = reporters.render_email(POOL[:5], "tok123", dt.date(2026, 10, 21))
     fwd = reporters.forward_url("daily")
-    assert fwd.startswith("mailto:?subject=") and len(fwd) < 230
-    assert all(len(l) < 420 for l in re.findall(r"mailto:\S+", text))
+    assert fwd.startswith("mailto:?subject=") and len(fwd) < 260

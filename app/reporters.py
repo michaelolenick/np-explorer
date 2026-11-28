@@ -72,17 +72,17 @@ def subject_for(n: int, day: dt.date) -> str:
     return f"Interesting finds from public records, {day:%B} {day.day}"      # no number (owner, 2026-10-23)
 
 
-def footer_text(unsub: str) -> str:
-    """The end of every email: support, the Alliance, contact, unsubscribe."""
+def footer_text(unsub: str, with_unsub: bool = True) -> str:
+    """The end of every email: support, the Alliance, contact, unsubscribe (once)."""
     return (f"Support FURP and open data: {SITE_URL}/support\nJoin the FURP Alliance: {ALLIANCE_URL}\n"
-            f"Contact us: {SITE_URL}/contact\nUnsubscribe: {unsub}\n")
+            f"Contact us: {SITE_URL}/contact\n" + (f"Unsubscribe: {unsub}\n" if with_unsub else ""))
 
 
-def footer_html(unsub: str) -> str:
+def footer_html(unsub: str, with_unsub: bool = True) -> str:
     return (f'<p><a href="{SITE_URL}/support" style="{BUTTON}">SUPPORT FURP AND OPEN DATA</a></p>'
             f'<p><a href="{html.escape(ALLIANCE_URL)}" style="color:#000">Join the FURP Alliance</a> &middot; '
-            f'<a href="{SITE_URL}/contact" style="color:#000">Contact us</a> &middot; '
-            f'<a href="{html.escape(unsub)}" style="color:#000">Unsubscribe</a></p>')
+            f'<a href="{SITE_URL}/contact" style="color:#000">Contact us</a>'
+            + (f' &middot; <a href="{html.escape(unsub)}" style="color:#000">Unsubscribe</a>' if with_unsub else "") + '</p>')
 
 
 # --- sharing (owner, 2026-11-28): every email can be forwarded and every finding shared ------------------------------
@@ -105,34 +105,22 @@ def forward_url(campaign: str) -> str:
     return _mailto(FORWARD_SUBJECT, f"{SHORT} {share_tag(SITE_URL + '/', campaign)}")
 
 
-def share_links(question: str, url: str, campaign: str) -> dict:
-    """LinkedIn, X and email links that share one finding's own page on furp.org (not the home page)."""
-    page = share_tag(SITE_URL + url, campaign)
+def share_links(campaign: str) -> dict:
+    """One short set of links that share FURP itself: LinkedIn, X and email (owner, 2026-11-28: short, one line)."""
+    page = share_tag(SITE_URL + "/", campaign)
     return {"LinkedIn": "https://www.linkedin.com/sharing/share-offsite/?url=" + quote(page, safe=""),
-            "X": "https://twitter.com/intent/tweet?text=" + quote(question) + "&url=" + quote(page, safe=""),
-            "Email": _mailto(question, page)}
+            "X": "https://twitter.com/intent/tweet?text=" + quote("FURP: free public-records search") + "&url=" + quote(page, safe=""),
+            "Email": forward_url(campaign)}
 
 
-def know_someone_url(campaign: str) -> str:
-    return share_tag(f"{SITE_URL}/get-ideas?src=share", campaign)
+def share_text(campaign: str) -> str:
+    return "People are interested. Share FURP: " + " | ".join(f"{k} {v}" for k, v in share_links(campaign).items())
 
 
-def forward_text(campaign: str) -> str:
-    return f"Forward to a colleague: {forward_url(campaign)}"
-
-
-def forward_html(campaign: str) -> str:
-    return (f'<p style="margin:8px 0"><a href="{html.escape(forward_url(campaign))}" style="color:#000;font-weight:bold">'
-            "Forward to a colleague</a></p>")
-
-
-def know_someone_text(campaign: str) -> str:
-    return f"Know someone who'd use this? {BLURB} Sign up: {know_someone_url(campaign)}"
-
-
-def know_someone_html(campaign: str) -> str:
-    return (f'<p>Know someone who&rsquo;d use this? {html.escape(BLURB)} '
-            f'<a href="{html.escape(know_someone_url(campaign))}" style="color:#000;font-weight:bold">Sign up</a></p>')
+def share_html(campaign: str) -> str:
+    links = " &middot; ".join(f'<a href="{html.escape(v)}" style="color:#000;font-weight:bold">{k}</a>'
+                              for k, v in share_links(campaign).items())
+    return f'<p>People are interested. Share FURP: {links}</p>'
 
 
 # --- data ---------------------------------------------------------------------------------------
@@ -172,19 +160,19 @@ NEVER_EMAIL = {"lschust1@oberlin.edu"}
 def welcome_message(email: str, token: str) -> dict:
     unsub = f"{SITE_URL}/get-ideas/unsubscribe?t={token}"
     camp = "welcome"
-    text = (forward_text(camp) + "\n\n" + f"You're subscribed. Every morning you'll get a few surprising finds from public records on furp.org "
+    text = (f"You're subscribed. Every morning you'll get a few surprising finds from public records on furp.org "
             f"({SITE_URL}), each linked to a search that has already been run and checked. Your first email arrives "
             f"tomorrow morning.\n\nWant to see one now? {SITE_URL}/today\n\n"
             f"Didn't sign up, or changed your mind? One click and it stops: {unsub}\n\n"
-            f"{know_someone_text(camp)}\n\n{forward_text(camp)}\n\n"
-            f"Questions? Reply to this email or write to {REPLY_TO}.\n\n{footer_text(unsub)}")
-    body = _wrap(f"""{forward_html(camp)}<p><strong>You're subscribed.</strong></p>
+            f"{share_text(camp)}\n\n"
+            f"Questions? Reply to this email or write to {REPLY_TO}.\n\n{footer_text(unsub, with_unsub=False)}")
+    body = _wrap(f"""<p><strong>You're subscribed.</strong></p>
 <p>Every morning you'll get a few surprising finds from public records on furp.org, each linked to a search that has
 already been run and checked. Your first email arrives tomorrow morning.</p>
 <p><a href="{SITE_URL}/today" style="{BUTTON}">SEE TODAY'S FINDS</a></p>
 <p>Didn't sign up, or changed your mind? <a href="{html.escape(unsub)}" style="color:#000">Unsubscribe in one click</a>.</p>
-{know_someone_html(camp)}{forward_html(camp)}
-<hr style="border:0;border-top:2px solid #000;margin:20px 0">{footer_html(unsub)}""")
+{share_html(camp)}
+<hr style="border:0;border-top:2px solid #000;margin:20px 0">{footer_html(unsub, with_unsub=False)}""")
     return {"From": FROM, "To": email, "ReplyTo": REPLY_TO, "Subject": "You're subscribed: surprising finds from public records",
             "TextBody": text, "HtmlBody": body, "MessageStream": "outbound", "Tag": "welcome",
             "Headers": [{"Name": "List-Unsubscribe", "Value": f"<{unsub}>"},
@@ -359,26 +347,19 @@ def render_email(ideas: list[dict], token: str, day: dt.date) -> tuple[str, str,
     camp = "daily"
     unsub = f"{SITE_URL}/get-ideas/unsubscribe?t={token}"
     subject = subject_for(len(ideas), day)
-    lines = []
-    for i, x in enumerate(ideas):
-        sl = share_links(x["question"], x["url"], camp)
-        lines.append(f"{i + 1}. {x['question']}\n   {SITE_URL}{x['url']}\n   Share: " + " | ".join(f"{k} {v}" for k, v in sl.items()))
+    lines = [f"{i + 1}. {x['question']}\n   {SITE_URL}{x['url']}" for i, x in enumerate(ideas)]
     talk = (f"Reporters: we like talking to you. Hit reply (it goes to {REPLY_TO}) for help with the data, a source, "
             "an interview, a podcast, or whatever you're working on.")
     all_url = f"{SITE_URL}/today/{day.isoformat()}"
-    text = (f"{subject}\n\n{forward_text(camp)}\n\n{INTRO}\n\n" + "\n\n".join(lines) + f"\n\nMore of today's finds: {all_url}"
-            + f"\n\n{know_someone_text(camp)}\n\n{forward_text(camp)}\n\n{NOTE}\n\n{talk}\n\n{footer_text(unsub)}")
-    items = ""
-    for x in ideas:
-        sl = share_links(x["question"], x["url"], camp)
-        shares = " &middot; ".join(f'<a href="{html.escape(v)}" style="color:#000">{k}</a>' for k, v in sl.items())
-        items += (f'<li style="margin:0 0 10px"><a href="{html.escape(SITE_URL + x["url"])}" style="color:#000">'
-                  f'{html.escape(x["question"])}</a><br><span style="font-size:12px">Share: {shares}</span></li>')
-    body = _wrap(f"""{forward_html(camp)}<p style="font-size:16px;font-weight:bold">Finds from public records</p>
+    text = (f"{subject}\n\n{INTRO}\n\n" + "\n\n".join(lines) + f"\n\nMore of today's finds: {all_url}"
+            + f"\n\n{share_text(camp)}\n\n{NOTE}\n\n{talk}\n\n{footer_text(unsub)}")
+    items = "".join(f'<li style="margin:0 0 10px"><a href="{html.escape(SITE_URL + x["url"])}" '
+                    f'style="color:#000">{html.escape(x["question"])}</a></li>' for x in ideas)
+    body = _wrap(f"""<p style="font-size:16px;font-weight:bold">Finds from public records</p>
 <p>{html.escape(INTRO)}</p>
 <ol style="padding-left:24px">{items}</ol>
 <p><a href="{html.escape(all_url)}" style="color:#000;font-weight:bold">More of today's finds</a></p>
-{know_someone_html(camp)}{forward_html(camp)}
+{share_html(camp)}
 <hr style="border:0;border-top:2px solid #000;margin:20px 0">
 <p>{html.escape(NOTE)}</p>
 <p>{html.escape(talk)}</p>
