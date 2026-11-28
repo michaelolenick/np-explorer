@@ -27,7 +27,7 @@ log = logging.getLogger("np.company_route")
 
 TOPICS = {
     "competitors": r"competitors?|competition|competes?|competing|competitive|rivals?",
-    "risks": r"risks?|risk factors|threats?|weakness(?:es)?",
+    "risks": r"risks?|risk factors|threats?|weakness(?:es)?|concerns?|worr(?:y|ies)|red flags|headwinds|downsides?",
     "strengths": r"strengths?|advantages?",
     "strategy": r"strateg(?:y|ies)|swot|opportunit(?:y|ies)",
     "market": r"markets?",

@@ -113,6 +113,7 @@ def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLRe
     share, canonical = page_queries(request)
     ctx.setdefault("share_query", share)
     ctx.setdefault("entity_alt", getattr(request.state, "entity_alt", None))      # one-line other reading (app/company_route.py)
+    ctx.setdefault("chat_note", getattr(request.state, "chat_note", None))        # "reading this as a follow-up" (app/chat.py)
     ctx.setdefault("canonical_query", canonical)
     if status_code == 200 and not name.startswith("_"):
         from app import autoexplain
@@ -121,6 +122,8 @@ def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLRe
             ctx.setdefault("auto_explanation", autoexplain.cached_for(request.url.path))
     resp = templates.TemplateResponse(request, name, ctx, status_code=status_code)
     if status_code == 200 and not name.startswith("_"):
+        from app import chat
+        chat.apply(request, resp)                             # the conversation so far (cookie; owner, 2026-11-28)
         from app import slugs
         body = resp.body.decode("utf-8")
         new = slugs.rewrite_links(body)
@@ -482,6 +485,19 @@ def search(request: Request, q: str = "", type: str = "ask", page: int = Query(1
         return RedirectResponse("/nearby?" + urlencode([(k, v) for k, v in (("like", q), ("near", near),
                                                                               ("miles", qp.get("miles") or "")) if v]),
                                 status_code=302)
+    if type == "ask" and page == 1 and raw and request.query_params.get("nl") != "0" and not _EIN.match(raw):
+        from app import chat          # a follow-up leans on the last subject (owner, 2026-11-28)
+        try:
+            fu = chat.followup(request, raw)
+        except Exception:  # noqa: BLE001 - never fail a search over the conversation
+            log.exception("chat followup")
+            fu = None
+        if fu and fu.get("go"):
+            return RedirectResponse(fu["go"], status_code=302)
+        if fu and fu.get("q"):
+            raw = q = fu["q"][:MAX_QUERY]
+            request.state.chat_note = {"text": f"Reading this as a follow-up about {fu['name']}.",
+                                       "url": "/chat?clear=1", "tail": "Start over"}
     nl_note = nl_parsed = None
     chosen = type if type in ("ask", "name") else "ask"   # which of the two people searches to show as selected
     # Usage stats: first pages only; /ask records its own fallbacks before redirecting here with nl=0.
@@ -845,6 +861,14 @@ def nl_search(request: Request, q: str, structured: bool = False):
         answer_html = nl_answer.cached(answer_key)
         if answer_html is None:
             answer_src = "/ask/answer?" + search_url.split("?", 1)[1] + (("&" + urlencode({"q": q})) if q else "")
+    try:
+        from app import chat
+        subj = parsed.get("org") or parsed.get("name") or ""
+        n_rows = result.get("total") or len(result.get("rows") or [])
+        chat.note(request, q or ask.describe(parsed), "name" if subj else "", "", subj, "",
+                  f"{ask.describe(parsed)}: {n_rows} results")
+    except Exception:  # noqa: BLE001
+        pass
     resp = render(request, "search_nl.html", q=q, intent=parsed, result=result, reading=ask.describe(parsed),
                   cols=cols, sort_note=sort_note, answer_html=answer_html, answer_src=answer_src, places=places,
                   edit_url=ask.edit_url, page_url=lambda p: ask.edit_url(parsed) + f"&page={p}"
@@ -1037,6 +1061,14 @@ def org_page(request: Request, key: str):
     except Exception:  # noqa: BLE001 - an extra section; never fail the page
         log.exception("org page: connected for %s", ein)
         connected = []
+    try:
+        from app import chat
+        o = data["org"]
+        rev = o.get("latest_total_revenue")
+        chat.note(request, "viewed " + o["name"], "org", ein, o["name"], "",
+                  f"{o['name']}: " + (f"revenue ${rev:,.0f}" if rev else "nonprofit profile") + (f", {o.get('state')}" if o.get("state") else ""))
+    except Exception:  # noqa: BLE001
+        pass
     return render(request, "org.html", everyone=everyone, org_institutions=colleges.org_institutions(ein),
                   seo=meta, connected=connected, **extras, **data, **_org_funding(ein))
 
@@ -1799,6 +1831,18 @@ def insight_page(request: Request, slug: str):
     heads, body = insights.page_rows(run)
     return render(request, "insight.html", run=run, heads=heads, body=body, page_path=f"/insight/{slug}")
 # === END today block ===
+
+
+@app.get("/chat", response_class=HTMLResponse)
+def chat_page(request: Request, clear: str = ""):
+    """The running list of this visitor's questions and brief answers (app/chat.py), shown only when asked for."""
+    from app import chat
+    if clear:
+        resp = RedirectResponse("/chat", status_code=302)
+        resp.delete_cookie(chat.COOKIE)
+        return resp
+    resp = render(request, "chat.html", turns=chat.history(request), robots="noindex, nofollow")
+    return resp
 
 # === BEGIN linkedin block (daily LinkedIn posts: app/linkedin.py) ===
 from app import linkedin as li_posts  # noqa: E402

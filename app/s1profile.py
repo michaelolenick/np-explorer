@@ -901,5 +901,20 @@ def s1_company(request: Request, cik: str, acc: str = Query("", max_length=30), 
                 vs_co = dict(r) if r else None
             except Exception:  # noqa: BLE001
                 log.exception("vs company")
+    try:
+        from app import chat
+        names = [c["name"] for c in (data or {}).get("competitors", [])][:4]
+        if topic in ("competitors", "peers") and names:
+            brief = "Named as rivals in its filing: " + ", ".join(names)
+        elif topic == "risks" and cats:
+            brief = "Main risk areas: " + ", ".join(c for c, _ in cats[:3])
+        else:
+            brief = f"Strategic profile from its {cur['form']} filed {cur['filed']}"
+        chat.note(request, q or f"{co.get('name')} {topic or 'profile'}", "company", cik, co.get("name") or "", topic, brief)
+        if request.query_params.get("cx") == "1" and co.get("name"):
+            request.state.chat_note = {"text": f"Continuing about {co['name']} from your earlier question.",
+                                       "url": "/chat?clear=1", "tail": "Start over"}
+    except Exception:  # noqa: BLE001 - the conversation never fails a page
+        log.exception("chat note")
     return _page(request, "s1_company.html", co=co, fl=fl, cur=cur, data=data, state=state, err=err, diff=d, cmp=cmpf, note=note, risk_cats=cats, topic=topic, alt=alt, asked=q,
                  named_by=named_by(co.get("name") or "", cik) if data else [], peers=pr, vs_co=vs_co)

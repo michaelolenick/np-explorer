@@ -1,0 +1,10 @@
+{% set page_title = "Our conversation" %}
+{% set nav_section = "/" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Our conversation</h1>
+<p>FURP keeps a short running list of what you asked and a brief answer, only in this browser, so a follow-up like &ldquo;what are their risks?&rdquo; knows what &ldquo;their&rdquo; means. <a href="/chat?clear=1">Start over</a>.</p>
+{% if turns %}
+<ol class="chat-turns">{% for t in turns %}<li><strong>{{ t.q }}</strong>{% if t.a %}<br><span class="muted">{{ t.a }}</span>{% endif %}</li>{% endfor %}</ol>
+{% else %}<p>Nothing yet. Ask a question on the <a href="/">home page</a>.</p>{% endif %}
+{% endblock %}
