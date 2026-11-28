@@ -172,7 +172,7 @@ def test_unsubscribe_appears_once_per_email():
     assert w["TextBody"].count("get-ideas/unsubscribe?t=tok9") == 1 and w["HtmlBody"].count("get-ideas/unsubscribe?t=tok9") == 1
 
 
-def test_digest_carries_its_own_one_click_unsubscribe_and_real_site_links(monkeypatch):
+def test_daily_send_has_one_unsubscribe_link_postmarks_and_real_site_links(monkeypatch):
     sent = []
     monkeypatch.setattr(reporters, "_postmark", lambda path, payload: sent.append((path, payload)) or (200, [{"ErrorCode": 0} for _ in payload]))
     monkeypatch.setattr(reporters, "_pool", lambda day: POOL)
@@ -183,8 +183,8 @@ def test_digest_carries_its_own_one_click_unsubscribe_and_real_site_links(monkey
             conn.execute("INSERT INTO idea_subscribers (email, token, status) VALUES (%s, %s, 'active')", (email, uuid.uuid4().hex))
         assert reporters.send_daily(only=email, status=lambda *_: None) == 1
         m = sent[-1][1][0]
-        h = {x["Name"]: x["Value"] for x in m["Headers"]}
-        assert "/get-ideas/unsubscribe?t=" in h["List-Unsubscribe"] and h["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+        assert m["TextBody"].count("{{{ pm:unsubscribe }}}") == 1 and m["HtmlBody"].count("{{{ pm:unsubscribe }}}") == 1
+        assert "get-ideas/unsubscribe" not in m["TextBody"] and m["MessageStream"] == "broadcast"
         assert reporters.SITE_URL == "https://furp.org" and "dev.furp.org" not in m["TextBody"]
     finally:
         with db.conn() as conn:

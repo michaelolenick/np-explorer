@@ -342,10 +342,14 @@ def pick(pool: list[dict], sub_id: int, day: dt.date, k: int = PER_EMAIL) -> lis
     return random.Random(seed).sample(pool, min(k, len(pool)))
 
 
-def render_email(ideas: list[dict], token: str, day: dt.date) -> tuple[str, str, str]:
-    """(subject, text, html) for one reader."""
+PM_UNSUB = "{{{ pm:unsubscribe }}}"      # Postmark's own link on its broadcast stream; placing it ourselves stops it adding a second footer
+
+
+def render_email(ideas: list[dict], token: str, day: dt.date, broadcast: bool = False) -> tuple[str, str, str]:
+    """(subject, text, html) for one reader. broadcast=True (the daily send) puts Postmark's unsubscribe link in our footer,
+    so the email has one unsubscribe link, not ours and Postmark's."""
     camp = "daily"
-    unsub = f"{SITE_URL}/get-ideas/unsubscribe?t={token}"
+    unsub = PM_UNSUB if broadcast else f"{SITE_URL}/get-ideas/unsubscribe?t={token}"
     subject = subject_for(len(ideas), day)
     lines = [f"{i + 1}. {x['question']}\n   {SITE_URL}{x['url']}" for i, x in enumerate(ideas)]
     talk = (f"Reporters: we like talking to you. Hit reply (it goes to {REPLY_TO}) for help with the data, a source, "
@@ -399,12 +403,9 @@ def send_daily(day: dt.date | None = None, only: str | None = None, status=print
         msgs, picks = [], []
         for s in chunk:
             chosen = pick(pool, s["id"], day)
-            subject, text, body = render_email(chosen, s["token"], day)
-            unsub = f"{SITE_URL}/get-ideas/unsubscribe?t={s['token']}"
+            subject, text, body = render_email(chosen, s["token"], day, broadcast=True)
             msgs.append({"From": FROM, "To": s["email"], "ReplyTo": REPLY_TO, "Subject": subject, "TextBody": text,
-                         "HtmlBody": body, "MessageStream": "broadcast", "Tag": "get-ideas",
-                         "Headers": [{"Name": "List-Unsubscribe", "Value": f"<{unsub}>"},      # ours: the stream no longer adds Postmark's own footer
-                                     {"Name": "List-Unsubscribe-Post", "Value": "List-Unsubscribe=One-Click"}]})
+                         "HtmlBody": body, "MessageStream": "broadcast", "Tag": "get-ideas"})
             picks.append([x["id"] for x in chosen])
         code, resp = _postmark("/email/batch", msgs)
         results = resp if isinstance(resp, list) else [{"ErrorCode": -1, "Message": str(resp)}] * len(chunk)
