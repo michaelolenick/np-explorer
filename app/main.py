@@ -73,6 +73,7 @@ templates.env.globals.update(beta=BETA, support_email=SUPPORT_EMAIL)   # the BET
 from app import seo as _seo  # noqa: E402
 
 templates.env.globals["seo_ld"] = _seo.ld
+templates.env.globals["turnstile_site_key"] = __import__("app.turnstile", fromlist=["site_key"]).site_key
 templates.env.globals["ideas_token"] = contact.issue_token     # the daily-finds signup boxes (app/reporters.py)   # readable entity URLs (app/slugs.py)
 templates.env.globals.update(ga_id=GA_MEASUREMENT_ID)   # Google Analytics tag in base.html (prod only)
 from app import record_count as _record_count  # noqa: E402 - the home page's record total (owner, 2026-11-13)

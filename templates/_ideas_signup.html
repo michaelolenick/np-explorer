@@ -10,6 +10,7 @@
 </div>
 <input type="hidden" name="t" value="{{ ideas_token() }}">
 <input type="hidden" name="src" value="{{ ideas_src }}">
+{%- if turnstile_site_key() %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key() }}" data-appearance="interaction-only" data-theme="auto"></div>{% endif %}
 <div class="hp" aria-hidden="true"><label>Leave this empty <input name="website" type="text" tabindex="-1" autocomplete="off"></label></div>
 {%- if not signup_compact | default(false) %}
 <p class="ideas-signup-note muted">They&rsquo;re interesting finds, not news stories, though reporters will spot some good story ideas. Each is checked and linked to its source. <a href="/get-ideas/sample" data-sample-email>See a sample</a>.</p>

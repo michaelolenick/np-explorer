@@ -44,7 +44,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from app import contact, db, mailer
+from app import contact, db, mailer, turnstile
 from app.config import INFO_EMAIL
 
 # Links in every email point at the real site, whichever server sends it: mail sent from dev once carried dev.furp.org links (2026-11-28).
@@ -58,7 +58,8 @@ REPLY_TO = "reporters@furp.org"
 PER_EMAIL = 5                   # then a link to the day's page; the number is never shown (owner, 2026-10-23)
 POSTMARK = "https://api.postmarkapp.com"
 BATCH = 400                     # Postmark takes up to 500 messages per batch call
-SIGNUP_LIMIT = contact.HourlyLimit(5)
+SIGNUP_LIMIT = contact.HourlyLimit(2)                     # per IP: 2 an hour ...
+SIGNUP_DAY_LIMIT = contact.HourlyLimit(3, 86400)        # ... and 3 a day (a household or an office is not 24 in a week)
 ALLIANCE_URL = f"{SITE_URL}/contact?topic=Join+the+FURP+Alliance"
 SOURCES = {"share": "shared links", "home": "front page", "results": "result pages", "person": "result pages", "org": "result pages",
            "leaderboard": "result pages", "footer": "footer", "page": "signup page", "today": "today page"}
@@ -489,8 +490,11 @@ async def submit(request: Request):
     if not contact._EMAIL.match(email):
         return answer(False, "Enter your email address.", 400)
     ip = request.client.host if request.client else "unknown"
-    if not SIGNUP_LIMIT.allow(ip):
-        return answer(False, "Too many signups from your connection. Please try again in an hour.", 429)
+    if not turnstile.is_e2e(request.headers.get("x-furp-e2e", "")):          # our own nightly test skips both checks
+        if not await run_in_threadpool(turnstile.verify, raw.get("cf-turnstile-response", ""), ip):
+            return answer(False, "We couldn't confirm you're not a robot. Please try again.", 400)
+        if not (SIGNUP_LIMIT.allow(ip) and SIGNUP_DAY_LIMIT.allow(ip)):
+            return answer(False, "Too many signups from your connection. Please try again later.", 429)
     if not await run_in_threadpool(signup, email, src):
         if inline:
             return JSONResponse({"ok": False, "message": f"Sorry, our mail service didn't answer. Please try again "

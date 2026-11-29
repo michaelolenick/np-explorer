@@ -100,7 +100,7 @@ def form_fields(html: str) -> dict:
 
 
 def run(address: str, base: str, status=print) -> tuple[bool, str]:
-    from app import db
+    from app import db, turnstile
     db.pool.open(wait=True)
     token = os.environ.get("POSTMARK_SERVER_TOKEN", "")
     hdr = {"X-Postmark-Server-Token": token, "Accept": "application/json"}
@@ -126,7 +126,7 @@ def run(address: str, base: str, status=print) -> tuple[bool, str]:
                 time.sleep(4)                                     # a person takes longer than the form's 3 second bot check
                 t0 = time.time()
                 r = c.post(base + "/get-ideas", data={"email": address, "src": f["src"], "t": f["t"], "website": ""},
-                           headers={"X-FURP-Signup": "1"})
+                           headers={"X-FURP-Signup": "1", "X-FURP-E2E": turnstile.e2e_key()})
                 if r.status_code != 200 or not r.json().get("ok"):
                     notes.append(f"{step} signup answered {r.status_code} {r.text[:80]}")
                     ok = False

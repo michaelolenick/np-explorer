@@ -613,7 +613,7 @@ document.addEventListener("submit", function (e) {
         var a = document.createElement("a");
         a.href = "/get-ideas/sample"; a.setAttribute("data-sample-email", ""); a.textContent = "See a sample.";
         status.appendChild(a); form.classList.add("ideas-signup-done"); form.querySelectorAll("input,button").forEach(function (x) { x.disabled = true; }); }
-      else { button.disabled = false; }
+      else { button.disabled = false; if (window.turnstile) { try { window.turnstile.reset(); } catch (x) {} } }
     })
     .catch(function () { status.textContent = "Sorry, that didn't work. Please try again."; button.disabled = false; });
 });
