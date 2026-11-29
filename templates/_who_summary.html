@@ -1,0 +1,10 @@
+{#- On the normal search: the people-everywhere line (app/who.py summary). who_sum comes from search_results. -#}
+{% if who_sum %}
+<section class="who-summary" aria-label="Other records naming this person">
+<p><strong>{{ who_sum.total | num }}{% if who_sum.capped %}+{% endif %} other record{{ "s" if who_sum.total != 1 }} name{{ "" if who_sum.total != 1 else "s" }} {{ q }}</strong>, nickname and spelling variants included,
+across {% for k, l, n in who_sum.by_group %}{{ l | lower }} ({{ n | num }}){% if not loop.last %}, {% endif %}{% endfor %}.
+<a href="{{ who_sum.url }}">See every record, grouped by person &rarr;</a></p>
+<div class="scroll"><table><thead><tr><th>Source</th><th>Name as written</th><th>Company</th><th>Role</th><th>Where</th></tr></thead>
+<tbody>{% for r in who_sum.top %}<tr><td>{% if r.url %}<a href="{{ r.url }}">{{ r.type }}</a>{% else %}{{ r.type }}{% endif %}</td><td>{{ r.name }}{% if r.label != "exact" %} <span class="tag">{{ r.label }}</span>{% endif %}</td><td>{{ r.org or "" }}</td><td>{{ r.role or "" }}</td><td>{% if r.city %}{{ r.city | title }}, {% endif %}{{ r.state or "" }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+{% endif %}

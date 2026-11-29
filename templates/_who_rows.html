@@ -1,0 +1,6 @@
+{#- One person's records, grouped by record type (app/who.py). rows: the records; shows type, source, company, role, years, place. -#}
+<div class="scroll"><table><thead><tr><th>Source</th><th>Company / organization</th><th>Role</th><th>Years</th><th>Where</th><th class="n">Amount</th><th>Match</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td>{% if r.url %}<a href="{{ r.url }}"{% if r.url.startswith("http") %} rel="nofollow noopener" target="_blank"{% endif %}>{{ r.type }}</a>{% else %}{{ r.type }}{% endif %}</td>
+<td>{% if r.org %}{% if r.curl %}<a href="{{ r.curl }}">{{ r.org }}</a>{% else %}{{ r.org }}{% endif %}{% elif r.curl %}<a href="{{ r.curl }}">company</a>{% endif %}</td>
+<td>{{ r.role or "" }}</td><td>{{ r.years or "" }}</td><td>{% if r.city %}{{ r.city | title }}, {% endif %}{{ r.state or "" }}</td>
+<td class="n">{% if r.amount %}{{ r.amount | money_nr }}{% endif %}</td><td class="muted">{{ r.name }}{% if r.label != "exact" %} <span class="tag">{{ r.label }}</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>

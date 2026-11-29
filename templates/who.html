@@ -1,0 +1,39 @@
+{% set page_path = "/who" %}
+{% set page_title = "Everywhere a person is named" %}
+{% set page_description = "Search a person's name across every record on FURP: nonprofit officers, funds, company registrations, UK Companies House, donations, awards, patents, payroll and more." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Everywhere a person is named</h1>
+<form class="filters" action="/who" method="get" role="search">
+<label>Name <input name="q" value="{{ q }}" placeholder="first and last name" autofocus></label>
+<label>State <input name="state" maxlength="2" value="{{ state }}" placeholder="optional"></label>
+<button type="submit">SEARCH</button>
+</form>
+{% if not index_ready %}<p class="muted">The people index is still being built. Try again shortly.</p>{% endif %}
+{% if res %}
+{% if not res.cards %}
+<p>No record names <strong>{{ q }}</strong>{% if state %} in {{ state }}{% endif %}, including nickname and spelling variants.</p>
+{% else %}
+<p><strong>{{ res.total | num }}{% if res.capped %}+{% endif %} record{{ "s" if res.total != 1 }}</strong> for {{ res.cards | length }} likely {{ "person" if res.cards | length == 1 else "people" }}.
+Matches are labeled <span class="tag">exact</span> (same first and last name), <span class="tag">given name: nickname</span> or <span class="tag">given name: spelling</span> (Andy for Andrew, Andrei for Andrey), and <span class="tag">surname spelled differently</span> (Dokuchaev, Dokuchayev, Dokuchaeva).
+{% if res.variants %}<br><span class="muted">Also searched for: {{ res.variants.keys() | list | join(", ") }}.</span>{% endif %}
+{% if res.capped %}<br><span class="muted">This is a common name; the first {{ 6000 | num }} records are shown. Add a state to narrow it.</span>{% endif %}</p>
+{% for c in res.cards %}
+<details class="result-group"{% if loop.index <= 3 %} open{% endif %}>
+<summary><strong>{{ c.name }}</strong> <span class="tag">{{ c.label }}</span> &middot; {{ c.n | num }} record{{ "s" if c.n != 1 }}{% if c.places %} &middot; {{ c.places | join("; ") }}{% endif %}{% if c.born %} &middot; born {{ c.born }}{% endif %}{% if c.orgs %} &middot; <span class="muted">{{ c.orgs | join(", ") }}</span>{% endif %}</summary>
+{% if c.aka | length > 1 %}<p class="muted">Also written: {{ c.aka | join("; ") }}</p>{% endif %}
+{% for gk, gl in groups %}{% set rs = c.by_group.get(gk) %}{% if rs %}
+<h3>{{ gl }} ({{ rs | length }})</h3>
+{% set rows = rs[:PER_GROUP] %}{% include "_who_rows.html" %}
+{% if rs | length > PER_GROUP %}<p class="muted">{{ rs | length - PER_GROUP }} more in this group on the person page.</p>{% endif %}
+{% endif %}{% endfor %}
+{% if c.anchor %}<p><a href="/who/person/{{ c.anchor }}">All records for this person &rarr;</a></p>{% elif c.direct %}<p><a href="{{ c.direct }}">Open this person &rarr;</a></p>{% endif %}
+</details>
+{% endfor %}
+{% endif %}
+<details class="similar-names" open><summary>What was not searched</summary>
+<ul>{% if res.fec_skipped %}<li><strong>Itemized FEC contributions were skipped for this name</strong>: too many records to look up in time. Add a state, or search the full name with a middle initial, on <a href="/politics/donors">the donor search</a>.</li>{% endif %}{% for n in not_searched %}<li>{{ n }}</li>{% endfor %}</ul>
+<p class="muted">The people index covers: state business registrations and registered agents, UK Companies House officers and persons with significant control, UK charity trustees, 990-N officers, Form D and Form ADV people, SEC insiders, investment advisers and brokers, patent inventors, federal lobbyists, federal award recipients and their officers, political donors, Schedule B donors, Open Payments clinicians, government payroll, trademark owners, Wikipedia people, and (through the older search) 990 officers and fund people. A person who appears only under a very different spelling, or in a source not listed, can be missed.</p></details>
+{% endif %}
+{% endblock %}

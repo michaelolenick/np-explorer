@@ -13,6 +13,13 @@ def _no_real_fallback_models(monkeypatch):
         monkeypatch.delenv("LLM_VIA")
 
 
+@pytest.fixture(autouse=True)
+def _no_real_turnstile(monkeypatch):
+    """The .env on a server holds the real Cloudflare Turnstile keys (app/turnstile.py); tests that need them set their own."""
+    monkeypatch.delenv("TURNSTILE_SITE_KEY", raising=False)
+    monkeypatch.delenv("TURNSTILE_SECRET", raising=False)
+
+
 @pytest.fixture
 def openrouter_approved(monkeypatch, tmp_path):
     """The owner's yes for OpenRouter (app/openrouter_gate.py) in a temp dir, for tests that stub httpx.post."""

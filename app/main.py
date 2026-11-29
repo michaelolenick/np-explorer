@@ -185,6 +185,11 @@ MAX_BOARD_PAGE = 200
 CSV_MAX_ROWS = 10_000
 
 
+def _who_summary(q: str, state):
+    from app import who
+    return who.summary(q, state)
+
+
 def run_searches(q: str, filters: dict, page: int):
     return _cached_searches(q, tuple(sorted(filters.items())), page)
 
@@ -468,7 +473,8 @@ def search_results(request: Request, q: str, page: int = 1, chosen: str = "ask",
             public_co = _pc if _pc and _pc["how"] in ("exact", "prefix") else None
         except Exception:  # noqa: BLE001
             public_co = None
-    return dict(q=q, page=page, pages=pages, filters=filters, public_co=public_co, people=people, search_type=chosen,
+    who_sum = _who_summary(q_people, filters.get("state")) if page == 1 else None      # every other record naming this person (owner, 2026-11-29)
+    return dict(q=q, page=page, pages=pages, filters=filters, public_co=public_co, people=people, who_sum=who_sum, search_type=chosen,
                   institutions=institutions, contractors=contractors, orgs=orgs, on_boards=on_boards,
                   named_orgs=named_orgs, org_dym=org_dym, nl_note=nl_note, schools=schools, alias=_alias(q),
                   formd_issuers=formd_issuers, formd_people=formd_people, formd_fam=formd_fam,
@@ -1518,6 +1524,12 @@ from app import reporters  # noqa: E402
 
 app.include_router(reporters.router)
 # === END get-ideas block ===
+
+# === BEGIN who block (people everywhere: app/who.py, loader/people_index.py) ===
+from app import who  # noqa: E402
+
+app.include_router(who.router)
+# === END who block ===
 
 # === BEGIN fedspend block (USAspending federal awards: app/fedspend.py) ===
 from app import fedspend  # noqa: E402

@@ -1,0 +1,17 @@
+{% set page_path = "/who" %}
+{% set page_title = (pname ~ " (every record)") %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/who?q={{ q | urlencode }}">&larr; all matches for {{ q }}</a></p>
+{% if not card %}<p>No records.</p>{% else %}
+<h1>{{ pname }}</h1>
+<p>{{ card.n | num }} record{{ "s" if card.n != 1 }} tied together by shared company, address, city or birth month.{% if card.aka | length > 1 %} Also written: {{ card.aka | join("; ") }}.{% endif %}
+{% if card.born %} Born {{ card.born }}.{% endif %}{% if card.places %} Places: {{ card.places | join("; ") }}.{% endif %}</p>
+{% for gk, gl in groups %}{% set rows = card.by_group.get(gk) %}{% if rows %}
+<h2>{{ gl }} ({{ rows | length }})</h2>
+{% include "_who_rows.html" %}
+{% endif %}{% endfor %}
+<p class="muted">Records are linked by name plus a shared company, address, city or birth month. A shared name alone is not enough, so a different person with the same name can appear on its own card in <a href="/who?q={{ q | urlencode }}">the full results</a>.</p>
+{% endif %}
+{% endblock %}

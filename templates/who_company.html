@@ -1,0 +1,20 @@
+{% set page_path = "/who/company" %}
+{% set page_title = "Company and its people" %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+{% if not data %}<p>Nothing in the people index for <code>{{ key }}</code>.</p>{% else %}
+<h1>{{ data.name }}</h1>
+<p class="muted">Company key {{ data.key }}{% if data.org_url %} &middot; <a href="{{ data.org_url }}">nonprofit page (IRS filings)</a>{% endif %}{% if data.source_url %} &middot; <a href="{{ data.source_url }}">registry record</a>{% endif %}</p>
+<h2>Officers and other people named ({{ data.rows | length }})</h2>
+<div class="scroll"><table><thead><tr><th>Person</th><th>Role</th><th>Source</th><th>Years</th><th>Where</th></tr></thead>
+<tbody>{% for g in data.people %}{% for r in g %}<tr><td>{% if loop.first %}<a href="/who/person/{{ r.id }}">{{ r.name }}</a>{% endif %}</td><td>{{ r.role or "" }}</td><td>{% if r.url %}<a href="{{ r.url }}">{{ r.type }}</a>{% else %}{{ r.type }}{% endif %}</td><td>{{ r.years or "" }}</td><td>{% if r.city %}{{ r.city | title }}, {% endif %}{{ r.state or "" }}</td></tr>{% endfor %}{% endfor %}</tbody></table></div>
+{% if data.neighbors %}<h2>Other companies at the same address</h2>
+<ul>{% for n in data.neighbors %}<li><a href="/who/company?key={{ n.org_key | urlencode }}">{{ n.org or n.org_key }}</a> <span class="muted">{{ n.n_people }} {{ "person" if n.n_people == 1 else "people" }}</span></li>{% endfor %}</ul>{% endif %}
+{% if data.ein %}<h2>Sharing this EIN ({{ data.ein }})</h2>
+{% if data.org_url %}<p>An IRS-registered nonprofit uses it: <a href="{{ data.org_url }}">its page</a>, with officers and filings.</p>{% endif %}
+{% if data.same_id %}<ul>{% for n in data.same_id %}<li><a href="/who/company?key={{ n.org_key | urlencode }}">{{ n.name }}</a> <span class="muted">{{ n.entity_type or "" }}{% if n.city %}, {{ n.city | title }}{% endif %} {{ n.addr_state or "" }} {{ n.status or "" }}</span></li>{% endfor %}</ul>
+{% elif not data.org_url %}<p class="muted">No other record in FURP carries this EIN.</p>{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}
