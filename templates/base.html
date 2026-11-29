@@ -61,7 +61,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png{% if asset_version is defined %}?v={{ asset_version }}{% endif %}">
 <link rel="manifest" href="/site.webmanifest">
 <link rel="stylesheet" href="/static/style.css{% if asset_version is defined %}?v={{ asset_version }}{% endif %}">
-{% if turnstile_site_key() %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{% if turnstile_site_key is defined and turnstile_site_key() %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 {% endif %}<script src="/static/nav.js{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" defer></script>
 <script src="/static/progress.js{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" defer></script>
 {%- if scripts is defined %}

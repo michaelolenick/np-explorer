@@ -32,7 +32,7 @@
 <label for="gi-email">Email</label>
 <input id="gi-email" name="email" type="email" maxlength="254" required autocomplete="email" value="{{ email }}">
 <input type="hidden" name="t" value="{{ token }}">
-{%- if turnstile_site_key() %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key() }}" data-appearance="interaction-only" data-theme="auto"></div>{% endif %}
+{%- if turnstile_site_key is defined and turnstile_site_key() %}<div class="cf-turnstile" data-sitekey="{{ turnstile_site_key() }}" data-appearance="interaction-only" data-theme="auto"></div>{% endif %}
 <div class="hp" aria-hidden="true"><label for="gi-website">Leave this empty</label><input id="gi-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
 <button type="submit">SUBSCRIBE</button>
 <p class="ideas-signup-status" role="status" aria-live="polite"></p>
