@@ -203,12 +203,12 @@ def retry(step: str, payload: dict, timeout: float, usable, first_model: str, wh
         direct = model.startswith("openai:")
         if direct and not openai_compat.enabled():
             continue
-        if not direct and not (os.environ.get("OPENROUTER_API_KEY") and openrouter_gate.allowed()):
-            # Owner, 2026-11-17: never OpenRouter automatically. Skip it, ask once, and say so.
-            out["error"] = "OpenRouter was not used: it needs the owner's approval, and the owner has been asked."
+        if not direct and not (os.environ.get("OPENROUTER_API_KEY") and openrouter_gate.backup_ok()):
+            # Owner, 2026-12-01: OpenRouter is the backup for people only (openrouter_gate.backup_ok); a script, a
+            # pasted hint or a request past the daily cap gets the normal error, and no email for a non-person.
+            out["error"] = "OpenRouter was not used: it is the backup for people only, within a daily cap."
             if not asked:
                 asked = True
-                openrouter_gate.ask_owner(f"{step}: no other model answered; next in the list was {model}")
                 log_attempt(step, model, "needs approval")
                 out["attempts"].append((model, "needs approval"))
             continue

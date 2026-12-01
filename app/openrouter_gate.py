@@ -10,6 +10,7 @@ shows or logs that the owner was asked; nothing is retried through OpenRouter in
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
 import re
@@ -63,3 +64,58 @@ def ask_owner(what: str) -> bool:
     except Exception:  # noqa: BLE001 - asking must never break a page
         log.exception("llm: approval email")
         return False
+
+
+# --- OpenRouter as the BACKUP for people (owner, 2026-12-01: "switch to open router as a backup but do try to filter
+# out scrapers or other similar requests by non-humans") ---------------------------------------------------------
+# The standing yes covers ONLY a search or question typed by what looks like a person, after every other model
+# failed, up to a daily cap. Batch jobs (loader.ntee, loader.formd_order) and the LLM_VIA small calls still need the
+# dated openrouter_ok.txt. Off switch: a file ~/furp-config/openrouter_backup_off.txt (any content).
+human = contextvars.ContextVar("openrouter_human", default=False)
+DAILY_CAP = int(os.environ.get("OPENROUTER_BACKUP_DAILY", "200"))
+_PASTED_HINT = re.compile(r"^\s*try a\b|\[place\]|\[name\]|\[state\]", re.I)
+
+
+def pasted_site_text(question: str) -> bool:
+    """Our own hint or placeholder text pasted back into the box (2026-12-01: 'Try a census search like ... [place]')."""
+    return bool(_PASTED_HINT.search(question or "")) or len(question or "") > 400
+
+
+def looks_human(request) -> bool:
+    """A browser a person is using: a browser user agent, not judged a script, with the headers every real browser
+    sends. Not the cookie: a first visit from a shared link has none."""
+    try:
+        from app import analytics
+        h = request.headers
+        if analytics.classify_ua(h.get("user-agent", "")) != "human":
+            return False
+        if getattr(request.state, "bot_reason", None):
+            return False
+        if analytics.bot_reason(request, has_cookie=bool(request.cookies.get(analytics.COOKIE))):
+            return False
+        return bool(h.get("sec-fetch-mode")) or bool(h.get("accept-language"))
+    except Exception:  # noqa: BLE001 - unsure means not a person
+        return False
+
+
+def _used_today() -> int:
+    try:
+        from app import db
+        with db.conn() as conn:
+            return conn.execute("SELECT count(*) AS n FROM llm_attempts WHERE at::date = current_date "
+                                "AND model NOT LIKE 'openai:%%' AND outcome <> 'needs approval'").fetchone()["n"]
+    except Exception:  # noqa: BLE001
+        return DAILY_CAP
+
+
+def backup_ok() -> bool:
+    """May this request use OpenRouter as the backup? The dated approval always counts; otherwise only a request
+    flagged human (set by the search route), with the off switch absent and under the daily cap."""
+    if allowed():
+        return True
+    if not human.get() or (_dir() / "openrouter_backup_off.txt").exists():
+        return False
+    if _used_today() >= DAILY_CAP:
+        ask_owner(f"the daily cap of {DAILY_CAP} OpenRouter backup calls was reached")
+        return False
+    return True

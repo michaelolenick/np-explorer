@@ -74,7 +74,7 @@ def test_fallback_skips_openrouter_without_approval_and_uses_openai(monkeypatch,
     monkeypatch.setattr(fb.httpx, "post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("OpenRouter was called")))
     out = fb.retry("t", {"model": "m", "messages": []}, 5, lambda b: True, "m")
     assert out["model"] == "openai:gpt-test" and called == ["gpt-test"] and not asked
-    # OpenAI fails: the next model is OpenRouter, which is not called; the owner is asked, once
+    # OpenAI fails: the next model is OpenRouter, which is not called for a request not flagged human (2026-12-01)
     monkeypatch.setattr(openai_compat, "post", lambda p, t, use_model=None: openai_compat.Resp(401, {"error": {"message": "expired"}}))
     out = fb.retry("t", {"model": "m", "messages": []}, 5, lambda b: True, "m")
-    assert out["body"] is None and "needs the owner's approval" in out["error"] and len(asked) == 1
+    assert out["body"] is None and "backup for people only" in out["error"] and not asked

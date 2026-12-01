@@ -802,6 +802,8 @@ def nl_search(request: Request, q: str, structured: bool = False):
     if structured:
         parsed = {**_intent_from_form(request.query_params), "how": "edited"}
     else:
+        from app import openrouter_gate
+        openrouter_gate.human.set(openrouter_gate.looks_human(request))   # OpenRouter backup: people only
         parsed = ask.parse(q, _client_ip(request))
     if parsed["intent"] == "documents" and not structured:
         # Uploaded documents are per reader (marks), so never through the shared result cache (owner, 2026-11-12).
