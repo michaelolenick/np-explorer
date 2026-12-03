@@ -1,0 +1,23 @@
+{% set page_path = "/maib/occurrences" %}
+{% set page_title = "UK marine accidents" ~ ((": " ~ event) if event else "") ~ ((" at " ~ port) if port else "") ~ ((" " ~ year) if year else "") %}
+{% set page_description = "UK marine accidents and incidents reported to the MAIB, filtered by event, vessel type, port, severity and year, each linked to its full record." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/maib">UK marine accidents (MAIB)</a></p>
+<h1>Occurrences <span class="muted">{{ total | num }}</span></h1>
+<form class="filters" action="/maib/occurrences" method="get" role="search">
+<label>Words <input name="q" value="{{ q }}"></label>
+<label>Year <select name="year"><option value="">Any</option>{% for y in facets.years %}<option value="{{ y }}"{% if year == y | string %} selected{% endif %}>{{ y }}</option>{% endfor %}</select></label>
+<label>Event <select name="event"><option value="">Any</option>{% for e in facets.events %}<option{% if event == e %} selected{% endif %}>{{ e }}</option>{% endfor %}</select></label>
+<label>Vessel type <select name="type"><option value="">Any</option>{% for e in facets.types %}<option{% if vtype == e %} selected{% endif %}>{{ e }}</option>{% endfor %}</select></label>
+<label>Severity <select name="severity"><option value="">Any</option>{% for e in severities %}<option{% if severity == e %} selected{% endif %}>{{ e }}</option>{% endfor %}</select></label>
+{% if port %}<input type="hidden" name="port" value="{{ port }}">{% endif %}{% if flag %}<input type="hidden" name="flag" value="{{ flag }}">{% endif %}
+<button>Filter</button></form>
+{% if port or flag %}<p class="muted">{% if port %}Port: {{ port }}. {% endif %}{% if flag %}Flag state: {{ flag | title }}. {% endif %}<a href="/maib/occurrences">Clear</a></p>{% endif %}
+<div class="scroll"><table class="sortable"><thead><tr><th>Month</th><th>Severity</th><th>Event</th><th>What happened</th><th>Where</th><th class="n">Vessels</th><th class="n">Deaths</th><th></th></tr></thead>
+<tbody>{% for r in rows %}<tr><td>{{ r.month.strftime("%b %Y") if r.month else "" }}</td><td>{{ r.severity }}</td><td>{{ r.event or "" }}</td><td><a href="/maib/occurrence/{{ r.occurrence_id }}">{{ r.summary or "(no summary)" }}</a></td><td>{% if r.port %}<a href="{{ maib.link(port=r.port) }}">{{ r.port }}</a>{% else %}{{ r.region or "" }}{% endif %}</td><td class="n">{{ r.n_vessels }}</td><td class="n">{{ r.deaths | num }}</td><td>{% if r.report %}<a href="{{ r.report }}" rel="noopener">report&nbsp;&#8599;</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% set base = maib.link(q=q, year=year, event=event, port=port, type=vtype, severity=severity, flag=flag) %}
+{% if pages > 1 %}<p>Page {{ page }} of {{ pages }}{% if page > 1 %} &middot; <a href="{{ base }}{{ '&' if '?' in base else '?' }}page={{ page - 1 }}">previous</a>{% endif %}{% if page < pages %} &middot; <a href="{{ base }}{{ '&' if '?' in base else '?' }}page={{ page + 1 }}">next</a>{% endif %}</p>{% endif %}
+{% endblock %}

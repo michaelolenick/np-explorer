@@ -1,0 +1,44 @@
+{% set page_path = "/maib" %}
+{% set page_title = "UK marine accidents (MAIB)" %}
+{% set page_description = "Every accident and incident reported to the UK Marine Accident Investigation Branch since " ~ totals.y0 ~ ": " ~ (totals.occurrences | num) ~ " occurrences, " ~ (totals.vessels | num) ~ " vessels and " ~ (totals.people | num) ~ " people injured or killed, by event type, vessel type, port and year." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>UK marine accidents</h1>
+<p>{{ page_description }} Every row links to the incidents behind it.</p>
+<dl class="facts">
+<dt>Occurrences</dt><dd><a href="/maib/occurrences">{{ totals.occurrences | num }}</a>, {{ totals.y0 }} to {{ totals.y1 }}</dd>
+<dt>Vessels involved</dt><dd>{{ totals.vessels | num }}; {{ totals.sunk | num }} sank; {{ totals.pollution | num }} caused pollution</dd>
+<dt>Deaths and injuries</dt><dd>{{ totals.deaths | num }} deaths, {{ totals.injuries | num }} injuries</dd>
+<dt>Published investigation reports</dt><dd>{{ totals.reports | num }} <span class="muted">(each linked from its incident)</span></dd>
+</dl>
+<form class="filters" action="/maib/occurrences" method="get" role="search"><label>Search the descriptions <input name="q" placeholder="e.g. fishing vessel capsized"></label> <button>Search</button></form>
+
+<h2>By year</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Year</th><th class="n">Occurrences</th><th class="n">Serious or very serious</th><th class="n">Deaths</th></tr></thead>
+<tbody>{% for r in by_year %}<tr><td>{{ r.k }}</td><td class="n"><a href="{{ maib.link(year=r.k) }}">{{ r.n | num }}</a></td><td class="n">{{ r.serious | num }}</td><td class="n">{{ r.deaths | num }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">The latest year is partial.</p>
+
+<h2>By severity</h2>
+<p>{% for r in by_sev %}<a href="{{ maib.link(severity=r.k) }}">{{ r.k }}</a> {{ r.n | num }}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
+
+<h2>By main event</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Event</th><th class="n">Occurrences</th><th class="n">Deaths</th></tr></thead>
+<tbody>{% for r in by_event %}<tr><td><a href="{{ maib.link(event=r.k) }}">{{ r.k }}</a></td><td class="n">{{ r.n | num }}</td><td class="n">{{ r.deaths | num }}</td></tr>{% endfor %}</tbody></table></div>
+
+<h2>By vessel type</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Vessel type</th><th class="n">Vessels</th><th class="n">Deaths</th><th class="n">Sank</th></tr></thead>
+<tbody>{% for r in by_type %}<tr><td><a href="{{ maib.link(type=r.k) }}">{{ r.k }}</a></td><td class="n">{{ r.n | num }}</td><td class="n">{{ r.deaths | num }}</td><td class="n">{{ r.sunk | num }}</td></tr>{% endfor %}</tbody></table></div>
+
+<h2>Ports with the most occurrences</h2>
+<p>{% for r in ports %}<a href="{{ maib.link(port=r.k) }}">{{ r.k }}</a> {{ r.n | num }}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
+
+<h2>Flag states of the vessels</h2>
+<p>{% for r in flags %}<a href="{{ maib.link(flag=r.k) }}">{{ r.k | title }}</a> {{ r.n | num }}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
+
+<h2>Injuries to people</h2>
+<p>{% for r in injuries %}{{ r.k }} {{ r.n | num }}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
+
+<p class="muted">Source: the UK Department for Transport&rsquo;s MAIB Data Portal, <a href="{{ maib.SOURCE }}" rel="noopener">occurrences, vessels and affected persons</a>, under the Open Government Licence v3.0. Vessel names are not published and dates are rounded to the month.</p>
+{% endblock %}

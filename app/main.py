@@ -1609,6 +1609,8 @@ templates.env.globals["fara"] = fara_mod                   # _person_fara.html, 
 templates.env.globals["fara_public"] = fara_mod.PUBLIC
 from app import ipos as ipos_mod  # noqa: E402  (IPO registrations, S-1 and F-1: app/ipos.py; owner, 2026-11-12)
 app.include_router(ipos_mod.router)                       # /ipos, /ipos/filings, /ipos/companies, /ipos/by/..., /ipos/<cik>
+from app import maib as maib_mod  # noqa: E402  (UK marine accidents, MAIB open data: app/maib.py)
+app.include_router(maib_mod.router)                       # /maib, /maib/occurrences, /maib/occurrence/<id>
 from app import s1_xref as s1_xref_mod  # noqa: E402  (people and holders named in S-1s: app/s1_xref.py)
 app.include_router(s1_xref_mod.router)                    # /ipos/person/<pid>, /ipos/holder/<key>
 templates.env.globals["ipos"] = ipos_mod                   # paths, form labels, the IPO marker on insider tables

@@ -1,0 +1,42 @@
+{% set page_path = "/maib/occurrence/" ~ o.occurrence_id %}
+{% set page_title = (o.short_description or "Marine occurrence") | truncate(70) ~ " (" ~ (o.local_date_main_event.strftime("%B %Y") if o.local_date_main_event else o.year_reported | string) ~ ")" %}
+{% set page_description = (o.short_description or "") ~ " UK Marine Accident Investigation Branch record: vessels involved, people affected and the investigation report." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/maib">UK marine accidents (MAIB)</a> &middot; <a href="/maib/occurrences">All occurrences</a></p>
+<h1>{{ o.short_description or "Marine occurrence" }}</h1>
+<dl class="facts">
+<dt>When</dt><dd>{{ o.local_date_main_event.strftime("%B %Y") if o.local_date_main_event else o.year_reported }}{% if o.date_main_event_unconfirmed == "Yes" %} <span class="muted">(date not confirmed)</span>{% endif %}</dd>
+<dt>Severity</dt><dd><a href="{{ maib.link(severity=o.occurrence_severity) }}">{{ o.occurrence_severity }}</a></dd>
+<dt>Event</dt><dd><a href="{{ maib.link(event=o.main_event_l1) }}">{{ o.main_event_l1 }}</a>{% for e in (o.main_event_l2, o.main_event_l3) if e %} &rarr; {{ e }}{% endfor %}</dd>
+{% if o.port_of_accident_l2 %}<dt>Port</dt><dd><a href="{{ maib.link(port=o.port_of_accident_l2) }}">{{ o.port_of_accident_l2 }}</a>{% if o.port_of_accident_l1 %}, {{ o.port_of_accident_l1 | title }}{% endif %}</dd>{% endif %}
+<dt>Where</dt><dd>{{ o.occurrence_location or "" }}{% if o.national_location_l2 %}, {{ o.national_location_l2 }}{% endif %}{% if o.coastal_state_affected %} <span class="muted">({{ o.coastal_state_affected | title }})</span>{% endif %}{% if o.latitude is not none %} &middot; <a href="https://www.openstreetmap.org/?mlat={{ o.latitude }}&amp;mlon={{ o.longitude }}#map=10/{{ o.latitude }}/{{ o.longitude }}" rel="noopener">map&nbsp;&#8599;</a>{% endif %}</dd>
+{% if o.weather or o.sea_state or o.visibility %}<dt>Conditions</dt><dd>{{ [o.weather, o.sea_state, o.visibility, o.natural_light] | select | join("; ") }}</dd>{% endif %}
+<dt>Casualties</dt><dd>{{ deaths | num }} deaths, {{ injuries | num }} injuries, {{ vessels | length }} {{ "vessel" if vessels | length == 1 else "vessels" }}</dd>
+{% if o.published_report_website_link %}<dt>Investigation report</dt><dd><a href="{{ o.published_report_website_link }}" rel="noopener">{{ o.publication_no or "MAIB report" }}&nbsp;&#8599;</a></dd>{% endif %}
+</dl>
+{% if o.description and o.description != o.short_description %}<p>{{ o.description }}</p>{% endif %}
+<h2>Vessels <span class="muted">{{ vessels | length }}</span></h2>
+{% for v in vessels %}
+<h3>{{ v.ship_craft_type_l1 or v.vessel_category_l1 or "Vessel" }}{% if v.ship_craft_type_l2 %}: {{ v.ship_craft_type_l2 }}{% endif %}</h3>
+<dl class="facts">
+<dt>Flag</dt><dd><a href="{{ maib.link(flag=v.flag_state) }}">{{ (v.flag_state or "unknown") | title }}</a></dd>
+<dt>Size</dt><dd>{% if v.loa_length_overall_in_metres %}{{ v.loa_length_overall_in_metres | round(0) | int }} m long{% endif %}{% if v.gt_gross_tonnage %}, {{ v.gt_gross_tonnage | round(0) | int | num }} gross tonnes{% endif %}{% if v.year_built %}, built {{ v.year_built }}{% endif %}{% if v.hull_material %}, {{ v.hull_material }} hull{% endif %}</dd>
+<dt>Outcome</dt><dd>{{ v.loss_of_vessel_damage or "" }}{% if v.did_the_vessel_sink == "Yes" %}; sank{% endif %}{% if v.vessel_abandoned == "Yes" %}; abandoned{% endif %}{% if v.pollution_result and v.pollution_result != "No Pollution" %}; {{ v.pollution_result }}{% endif %}</dd>
+<dt>Deaths and injuries</dt><dd>{{ v.deaths_total or 0 }} deaths, {{ v.injuries_total or 0 }} injuries</dd>
+{% if v.damage_description %}<dt>Damage</dt><dd>{{ v.damage_description }}</dd>{% endif %}
+</dl>
+{% set ppl = by_vessel.get(v.vessel_profile_id, []) %}
+{% if ppl %}<div class="scroll"><table><thead><tr><th>Person</th><th class="n">Age</th><th>Condition</th><th>Injury</th><th>Body part</th><th>Where on board</th></tr></thead>
+<tbody>{% for p in ppl %}<tr><td>{{ p.affected_person_type or "" }}{% if p.rank %} ({{ p.rank }}){% endif %}{% if p.gender %}, {{ p.gender }}{% endif %}{% if p.nationality %}, {{ p.nationality }}{% endif %}</td><td class="n">{{ p.age or "" }}</td><td>{{ p.physical_condition_l1 or "" }}{% if p.physical_condition_l2 %}: {{ p.physical_condition_l2 }}{% endif %}</td><td>{{ p.injury_type_l1 or "" }}</td><td>{{ p.parts_of_body_injured or "" }}</td><td>{{ p.affected_person_place_on_board_l1 or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% endfor %}
+{% if same_port %}<h2>Other occurrences at {{ o.port_of_accident_l2 }}</h2>
+<ul>{% for r in same_port %}<li>{{ r.month.strftime("%b %Y") if r.month else "" }}: <a href="/maib/occurrence/{{ r.occurrence_id }}">{{ r.summary }}</a></li>{% endfor %}</ul>
+<p><a href="{{ maib.link(port=o.port_of_accident_l2) }}">All occurrences at {{ o.port_of_accident_l2 }}</a></p>{% endif %}
+{% if same_event %}<h2>Similar occurrences ({{ o.main_event_l1 }}{% if o.main_event_l2 %} &rarr; {{ o.main_event_l2 }}{% endif %})</h2>
+<ul>{% for r in same_event %}<li>{{ r.month.strftime("%b %Y") if r.month else "" }}: <a href="/maib/occurrence/{{ r.occurrence_id }}">{{ r.summary }}</a></li>{% endfor %}</ul>
+<p><a href="{{ maib.link(event=o.main_event_l1) }}">All {{ o.main_event_l1 }} occurrences</a></p>{% endif %}
+<p class="muted">Source: UK Department for Transport, MAIB Data Portal, Open Government Licence v3.0. Vessel names are not published and the date is rounded to the month.</p>
+{% endblock %}
