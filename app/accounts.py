@@ -70,8 +70,9 @@ def google_enabled() -> bool:
 
 
 def normalize_email(email: str | None) -> str | None:
-    e = (email or "").strip().lower()
-    return e if EMAIL_RE.match(e) and len(e) <= 254 else None
+    from app import emailcheck
+    clean, problem = emailcheck.check(email)
+    return None if problem else clean.lower()
 
 
 # --- sessions ----------------------------------------------------------------------------------
@@ -188,6 +189,7 @@ async def login_email(request: Request):
                         VALUES (%s, %s, now() + make_interval(mins => %s), %s)""",
                      (_hash(token), email, LINK_MINUTES, _client_ip(request)))
     link = f"{SITE_URL}/auth/magic?" + urlencode({"t": token, "next": nxt})
+    mailer._last.code = None
     sent = mailer.send({
         "From": mailer.address("login", "FURP"), "To": email, "Subject": "Your FURP login link",
         "TextBody": (f"Log in to FURP:\n\n{link}\n\nThe link works once and expires in {LINK_MINUTES} minutes. "
@@ -195,7 +197,8 @@ async def login_email(request: Request):
         "MessageStream": "outbound"})
     if not sent:
         log.warning("magic link: send failed")
-        return RedirectResponse("/login?" + urlencode({"error": "send", "next": nxt}), status_code=303)
+        bad = getattr(mailer._last, "code", None) == 300      # Postmark: illegal address; say so, not "mail failed"
+        return RedirectResponse("/login?" + urlencode({"error": "email" if bad else "send", "next": nxt}), status_code=303)
     # The same answer whether or not the address has an account.
     return RedirectResponse("/login?" + urlencode({"sent": 1, "next": nxt}), status_code=303)
 

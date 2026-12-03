@@ -20,7 +20,7 @@ def _form():
 def _fresh(monkeypatch):
     reporters.SIGNUP_LIMIT.hits.clear()
     reporters.SIGNUP_DAY_LIMIT.hits.clear()
-    monkeypatch.setattr(reporters, "signup", lambda email, src: True)
+    monkeypatch.setattr(reporters, "signup_result", lambda email, src: "ok")
     monkeypatch.setattr(reporters.is_bot_signup.__globals__["contact"], "token_age", lambda t, now=None: 60)
 
 

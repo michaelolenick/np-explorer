@@ -37,6 +37,7 @@ import os
 import random
 import re
 import secrets
+import threading
 import sys
 from urllib.parse import parse_qs, quote
 
@@ -60,6 +61,7 @@ POSTMARK = "https://api.postmarkapp.com"
 BATCH = 400                     # Postmark takes up to 500 messages per batch call
 SIGNUP_LIMIT = contact.HourlyLimit(2)                     # per IP: 2 an hour ...
 SIGNUP_DAY_LIMIT = contact.HourlyLimit(3, 86400)        # ... and 3 a day (a household or an office is not 24 in a week)
+BOT_GMAIL_LIMIT = contact.HourlyLimit(1)
 ALLIANCE_URL = f"{SITE_URL}/contact?topic=Join+the+FURP+Alliance"
 SOURCES = {"share": "shared links", "home": "front page", "results": "result pages", "person": "result pages", "org": "result pages",
            "leaderboard": "result pages", "footer": "footer", "page": "signup page", "today": "today page"}
@@ -129,6 +131,9 @@ def share_html(campaign: str) -> str:
 def _event(conn, kind: str, sub_id: int | None, detail: str | None = None) -> None:
     conn.execute("INSERT INTO idea_email_events (kind, subscriber_id, detail) VALUES (%s, %s, %s)",
                  (kind, sub_id, detail))
+
+
+_tl = threading.local()                                  # the Postmark ErrorCode of this thread's last welcome send
 
 
 def _postmark(path: str, payload) -> tuple[int, object]:
@@ -216,7 +221,11 @@ def send_welcome(sub_id: int, email: str, token: str) -> bool:
             _event(conn, "welcome_sent", sub_id)
         else:
             code = resp.get("ErrorCode") if isinstance(resp, dict) else None
+            _tl.code = code
             _event(conn, "welcome_failed", sub_id, f"{status} {code}")
+            if code == 300:                                  # Postmark: illegal address. Never retried; the person is told
+                conn.execute("UPDATE idea_subscribers SET status = 'unsubscribed', unsubscribed = now() WHERE id = %s", (sub_id,))
+                _event(conn, "unsubscribed", sub_id, "postmark 300 invalid address")
             if code == 406:                                  # Postmark: inactive recipient (bounced or unsubscribed there)
                 conn.execute("UPDATE idea_subscribers SET status = 'unsubscribed', unsubscribed = now() WHERE id = %s", (sub_id,))
                 _event(conn, "unsubscribed", sub_id, "postmark inactive recipient")
@@ -226,14 +235,36 @@ def send_welcome(sub_id: int, email: str, token: str) -> bool:
 def signup(email: str, src: str = "page") -> bool:
     """Single opt-in: the address is active at once and gets a welcome email with a one-click unsubscribe. True when the
     welcome went out (or the address is already active, which gets nothing new)."""
-    email = email.strip().lower()
+    return signup_result(email, src) == "ok"
+
+
+def signup_result(email: str, src: str = "page") -> str:
+    """"ok", "invalid" (not a sendable address: validated here again, and Postmark's 300 lands here too) or "failed"."""
+    from app import emailcheck
+    clean, problem = emailcheck.check(email)
+    if problem:
+        return "invalid"
+    email = clean.lower()
+    _tl.code = None
     with db.conn() as conn:
         if blocked(conn, email):
-            return True                                      # looks like it worked; nothing is ever sent
+            return "ok"                                      # looks like it worked; nothing is ever sent
+        if emailcheck.bot_like(email):
+            log.warning("signup: dot-salted gmail address flagged")
+        # One inbox, one subscription: Gmail dot and plus variants count as the address already on the list.
+        twin = None
+        if emailcheck.canonical(email) != email or email.split("@")[1] in emailcheck.GMAIL:
+            twin = conn.execute("""SELECT id, status FROM idea_subscribers WHERE email <> %s AND email ~* '@(gmail|googlemail)\\.com$'
+                                   AND replace(split_part(split_part(lower(email), '@', 1), '+', 1), '.', '') = %s
+                                   AND status = 'active' LIMIT 1""",
+                                (email, emailcheck.canonical(email).split("@")[0])).fetchone()
+        if twin:
+            _event(conn, "signup_repeat", twin["id"], f"{src} (same inbox, other spelling)")
+            return "ok"
         row = conn.execute("SELECT id, status, token FROM idea_subscribers WHERE email = %s", (email,)).fetchone()
         if row and row["status"] == "active":
             _event(conn, "signup_repeat", row["id"], src)
-            return True
+            return "ok"
         if row:
             conn.execute("""UPDATE idea_subscribers SET status = 'active', confirmed = now(), created = now(),
                             unsubscribed = NULL WHERE id = %s""", (row["id"],))
@@ -244,7 +275,9 @@ def signup(email: str, src: str = "page") -> bool:
                                      RETURNING id""", (email, token)).fetchone()["id"]
         _event(conn, "signup", sub_id, src)
     _tell_owner("Email signup", f"{email} subscribed from {src} (active)")
-    return send_welcome(sub_id, email, token)
+    if send_welcome(sub_id, email, token):
+        return "ok"
+    return "invalid" if getattr(_tl, "code", None) == 300 else "failed"
 
 
 def activate_pending(days: int = 30, status=print, only: list[str] | None = None) -> dict:
@@ -512,16 +545,23 @@ async def submit(request: Request):
 
     if is_bot_signup(raw):
         return answer(True, CHECK_EMAIL)                                     # look like it worked
-    email = (raw.get("email") or "").strip()[:254]
-    if not contact._EMAIL.match(email):
-        return answer(False, "Enter your email address.", 400)
+    from app import emailcheck
+    email, problem = emailcheck.check((raw.get("email") or "")[:300])
+    if problem:
+        return answer(False, problem, 400)
     ip = request.client.host if request.client else "unknown"
     if not turnstile.is_e2e(request.headers.get("x-furp-e2e", "")):          # our own nightly test skips both checks
         if not await run_in_threadpool(turnstile.verify, raw.get("cf-turnstile-response", ""), ip):
             return answer(False, "We couldn't confirm you're not a robot. Please try again.", 400)
         if not (SIGNUP_LIMIT.allow(ip) and SIGNUP_DAY_LIMIT.allow(ip)):
             return answer(False, "Too many signups from your connection. Please try again later.", 429)
-    if not await run_in_threadpool(signup, email, src):
+    if emailcheck.bot_like(email) and not BOT_GMAIL_LIMIT.allow(ip):     # dot-salted Gmail: logged, and one try an hour
+        log.warning("signup: dot-salted gmail limited")
+        return answer(False, "Too many signups from your connection. Please try again later.", 429)
+    result = await run_in_threadpool(signup_result, email, src)
+    if result == "invalid":
+        return answer(False, "Please check your email address.", 400)
+    if result != "ok":
         if inline:
             return JSONResponse({"ok": False, "message": f"Sorry, our mail service didn't answer. Please try again "
                                                         f"in a few minutes, or email {INFO_EMAIL}."}, status_code=502)

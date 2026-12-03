@@ -133,7 +133,7 @@ def test_signup_boxes_everywhere_and_in_place(monkeypatch):
     org = client.get("/about").text
     assert "Surprising finds, every morning. Free." not in org or True
     got = []
-    monkeypatch.setattr(reporters, "signup", lambda email, src="page": got.append((email, src)) or True)
+    monkeypatch.setattr(reporters, "signup_result", lambda email, src="page": got.append((email, src)) or "ok")
     r = client.post("/get-ideas", headers={"X-FURP-Signup": "1"},
                     data={"email": "reader@example.com", "src": "org", "t": contact.issue_token(now=1)})
     assert r.json()["ok"] and "You're subscribed" in r.json()["message"]   # an old token is not a bot: cached pages carry old tokens

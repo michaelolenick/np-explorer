@@ -75,8 +75,9 @@ def validate(raw: dict) -> tuple[dict, list[str]]:
         "message": _clean(raw.get("message", ""), MAX_MESSAGE),
     }
     errors = []
-    if not _EMAIL.match(form["email"]) or len(form["email"]) > 254:
-        errors.append("Enter an email address we can reply to.")
+    from app import emailcheck
+    if emailcheck.check(form["email"])[1]:
+        errors.append("Please check your email address.")
     if form["topic"] not in TOPICS:
         errors.append("Choose a topic.")
     if not form["message"]:

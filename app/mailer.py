@@ -26,6 +26,10 @@ def report_subject(summary: str) -> str:
     return f"FURP Report: {summary}"
 
 
+import threading as _threading
+_last = _threading.local()                  # ErrorCode of this thread's last failed send (300 = illegal address)
+
+
 def send(payload: dict, timeout: float = 20) -> bool:
     """One message through Postmark's API. True when Postmark accepted it. Logs status and error code only."""
     import logging
@@ -43,6 +47,7 @@ def send(payload: dict, timeout: float = 20) -> bool:
         return False
     if r.status_code != 200 or body.get("ErrorCode"):
         logging.getLogger("np.mailer").warning("mail: postmark %s code %s", r.status_code, body.get("ErrorCode"))
+        _last.code = body.get("ErrorCode")
         return False
     return True
 
