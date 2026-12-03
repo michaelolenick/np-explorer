@@ -1,0 +1,18 @@
+{% set page_path = "/ipos/person/" ~ pid %}
+{% set page_title = p.name ~ ": named in S-1 filings" %}
+{% set page_description = p.name ~ " as named in SEC registration statements (S-1, F-1): " ~ (p.companies | length) ~ " compan" ~ ("y" if p.companies | length == 1 else "ies") ~ ", with role, age, stake and background." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/ipos">IPO registrations (S-1, F-1)</a></p>
+<h1>{{ p.name }}</h1>
+<p>Named in the registration statements of {{ p.companies | length }} {{ "company" if p.companies | length == 1 else "companies" }}:
+{% for c in p.companies %}<a href="{{ c.path }}">{{ c.company }}</a>{% if not loop.last %}, {% endif %}{% endfor %}.
+<a href="{{ p.who }}">Every record that names {{ p.name }}, across all of FURP</a>.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Company</th><th>Filed</th><th>Role</th><th class="n">Age</th><th>Stake</th><th>Background in the filing</th><th></th></tr></thead>
+<tbody>{% for r in p.records %}<tr><td><a href="{{ r.path }}">{{ r.company }}</a>{% if r.state %} <span class="muted">{{ r.state }}</span>{% endif %}</td><td>{{ r.year or "" }}</td><td>{{ r.role or r.kind }}</td><td class="n">{{ r.age or "" }}</td><td>{{ r.holding or "" }}</td><td>{{ r.bio or "" }}</td><td><a href="{{ r.edgar }}" rel="noopener">filing&nbsp;&#8599;</a></td></tr>{% endfor %}</tbody></table></div>
+{% if p.others_same_name %}<p class="muted">{{ p.others_same_name | length }} other {{ "person" if p.others_same_name | length == 1 else "people" }} named {{ p.name }} in S-1 filings, judged a different individual by age and career:
+{% for o in p.others_same_name[:8] %}<a href="/ipos/person/{{ o }}">{{ o.rsplit("-", 1)[1] }}</a>{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+<p class="muted">Read from each company&rsquo;s latest S-1 or F-1 by Claude Haiku (management and principal stockholders sections); whether two records are one person was also judged by Claude from roles, ages and careers, so check the filing before relying on it.</p>
+{% endblock %}

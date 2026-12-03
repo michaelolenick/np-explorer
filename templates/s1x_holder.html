@@ -1,0 +1,16 @@
+{% set page_path = "/ipos/holder/" ~ (h.name | lower | replace(" ", "-")) %}
+{% set page_title = h.name ~ ": stockholder named in S-1 filings" %}
+{% set page_description = h.name ~ " as a stockholder named in SEC registration statements (S-1, F-1): " ~ (h.records | length) ~ " compan" ~ ("y" if h.records | length == 1 else "ies") ~ "." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/ipos">IPO registrations (S-1, F-1)</a></p>
+<h1>{{ h.name }}</h1>
+<p>Named as a stockholder in {{ h.records | length }} {{ "registration statement" if h.records | length == 1 else "registration statements" }}.
+{% if h.registrant %}It also filed its own registration: <a href="{{ h.registrant.path }}">{{ h.registrant.name }}</a>. {% endif %}
+<a href="{{ h.who }}">Search FURP for {{ h.name }}</a>.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Company</th><th>State</th><th>Stake</th><th></th></tr></thead>
+<tbody>{% for r in h.records %}<tr><td><a href="{{ r.path }}">{{ r.company }}</a></td><td>{{ r.state or "" }}</td><td>{{ r.holding or "" }}</td><td><a href="https://www.sec.gov/Archives/edgar/data/{{ r.cik | int }}/{{ r.accession.replace('-', '') }}/" rel="noopener">filing&nbsp;&#8599;</a></td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Read from each company&rsquo;s latest S-1 or F-1 by Claude Haiku (principal stockholders section). Institutions are matched by name.</p>
+{% endblock %}

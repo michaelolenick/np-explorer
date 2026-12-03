@@ -1,0 +1,20 @@
+{% if s1x %}
+{% if s1x.people %}
+<h2 id="s1-people">People named in the S-1 <span class="muted">{{ s1x.people | length }}</span></h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Person</th><th>Role</th><th class="n">Age</th><th>Stake</th><th>Background</th><th>Also named in</th><th>More</th></tr></thead>
+<tbody>{% for p in s1x.people %}<tr><td><a href="{{ p.url }}">{{ p.name }}</a></td><td>{{ p.role or p.kind }}</td><td class="n">{{ p.age or "" }}</td><td>{{ p.holding or "" }}</td><td>{{ p.bio or "" }}</td>
+<td>{% for c in p.others[:4] %}<a href="{{ c.path }}">{{ c.name }}</a>{% if not loop.last %}; {% endif %}{% endfor %}{% if p.others | length > 4 %} <span class="muted">+{{ p.others | length - 4 }}</span>{% endif %}</td>
+<td><a href="{{ p.who }}">all records</a>{% if p.insider %} &middot; <a href="{{ p.insider }}">insider filings</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% if s1x.holders %}
+<h2 id="s1-holders">Institutional stockholders named in the S-1 <span class="muted">{{ s1x.holders | length }}</span></h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Holder</th><th>Stake</th><th>Also a stockholder in</th><th>More</th></tr></thead>
+<tbody>{% for e in s1x.holders %}<tr><td><a href="{{ e.url }}">{{ e.name }}</a>{% if e.registrant %} <span class="muted">(filed its own: <a href="{{ e.registrant.path }}">{{ e.registrant.name }}</a>)</span>{% endif %}</td><td>{{ e.holding or "" }}</td>
+<td>{% for c in e.others[:4] %}<a href="{{ c.path }}">{{ c.name }}</a>{% if not loop.last %}; {% endif %}{% endfor %}{% if e.others | length > 4 %} <span class="muted">+{{ e.others | length - 4 }}</span>{% endif %}</td><td><a href="{{ e.who }}">search</a></td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% if s1x.shared %}
+<h2 id="s1-linked">Companies linked through people and holders <span class="muted">{{ s1x.shared | length }}</span></h2>
+<ul>{% for c in s1x.shared %}<li><a href="{{ ipos.path(c.cik, c.name) }}">{{ c.name }}</a> <span class="muted">{% if c.n_people %}{{ c.n_people }} shared {{ "person" if c.n_people == 1 else "people" }}{% if c.people %} ({{ c.people | join(", ") }}){% endif %}{% endif %}{% if c.n_people and c.n_holders %}; {% endif %}{% if c.n_holders %}{{ c.n_holders }} shared {{ "holder" if c.n_holders == 1 else "holders" }}{% endif %}</span></li>{% endfor %}</ul>
+{% endif %}
+<p class="muted">People and holders are read from the company&rsquo;s latest S-1 or F-1 by Claude Haiku; same-name records are judged one person or several from roles, ages and careers. Check the filing before relying on a link.</p>
+{% endif %}

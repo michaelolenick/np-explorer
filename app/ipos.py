@@ -5,6 +5,8 @@ Shown unless IPOS_PUBLIC=0 (the pages answer 404 while the tables are missing)."
 
 from __future__ import annotations
 
+import logging
+
 import os
 import re
 import sys
@@ -15,6 +17,7 @@ from fastapi.responses import HTMLResponse
 from app import db
 
 router = APIRouter()
+log = logging.getLogger("np.ipos")
 PUBLIC = os.environ.get("IPOS_PUBLIC", "1") == "1"
 SOURCE = ("Data: SEC EDGAR. The quarterly full index (every S-1, S-1/A, F-1 and F-1/A since 1993, with the pricing "
           "prospectus, notice of effectiveness and withdrawal request of each registrant) and the company submissions "
@@ -447,4 +450,10 @@ def company_page(request: Request, key: str):
     data = company(cik)
     if not data:
         raise HTTPException(404)
-    return _render(request, "ipos_company.html", **data)
+    try:
+        from app import s1_xref
+        s1x = s1_xref.for_company(cik, data.get("insiders"))     # people and holders named in the S-1 (owner, 2026-12-03)
+    except Exception:  # noqa: BLE001 - the block is extra; the page never fails for it
+        log.exception("s1 xref")
+        s1x = None
+    return _render(request, "ipos_company.html", s1x=s1x, **data)
