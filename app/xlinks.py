@@ -26,6 +26,7 @@ SOURCES = {
     "ipo_company": ("IPO registrations (S-1, F-1)", "IPO registrant", lambda k: f"/ipos/{k}"),
     "space_doc": ("Documents (public uploads to the FURP space)", "Public document", lambda k: f"/docs/{k}"),   # app/space_ingest.py
     # loader/xref.py (2026-11-13)
+    "maib_report": ("UK marine accidents (MAIB)", "MAIB report or publication naming this organisation", lambda k: f"/maib/report/{k}"),   # loader/maib_reports.py
     "org": ("Nonprofits (IRS Form 990)", "Nonprofit", lambda k: f"/org/{k}"),
     "person": ("People (Form 990 officers, directors and employees)", "Person page", lambda k: f"/person/{k}"),
     "biz": ("State business registries", "Business registration", lambda k: "/business/" + k.split(":", 1)[0] + "/" + quote(k.split(":", 1)[1], safe="")),

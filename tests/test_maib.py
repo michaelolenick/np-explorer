@@ -25,3 +25,20 @@ def test_pages_with_real_data():
     assert c.get("/maib/occurrences?q=capsized&page=2").status_code == 200
     assert c.get(f"/maib/occurrence/{oid}").status_code == 200
     assert c.get("/maib/occurrence/not-an-id").status_code == 404
+
+
+def test_report_pages_with_real_data():
+    db.pool.open(wait=True)
+    with db.conn() as conn:
+        if not conn.execute("SELECT to_regclass('maib.documents') AS t").fetchone()["t"]:
+            pytest.skip("MAIB reports not loaded")
+        row = conn.execute("SELECT slug FROM maib.documents WHERE slug IS NOT NULL LIMIT 1").fetchone()
+    if not row:
+        pytest.skip("no MAIB documents yet")
+    from app.main import app
+    c = TestClient(app)
+    assert c.get("/maib/reports").status_code == 200
+    assert c.get("/maib/reports?q=trawler&format=maib_report&year=2020&page=2").status_code == 200
+    assert c.get(f"/maib/report/{row['slug']}").status_code == 200
+    assert c.get("/maib/report/Not_A_Slug").status_code == 404
+    assert c.get("/maib/entity/company/no-such-company").status_code == 404

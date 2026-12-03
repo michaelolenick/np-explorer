@@ -1,0 +1,31 @@
+{% set page_path = "/maib/report/" ~ d.slug %}
+{% set page_title = d.title | truncate(80) %}
+{% set page_description = (d.description or d.title) ~ " MAIB " ~ (label | lower) ~ ": the vessels, companies and people it names, cross-referenced to other FURP records." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/maib">UK marine accidents (MAIB)</a> &middot; <a href="/maib/reports">Reports and publications</a></p>
+<h1>{{ d.title }}</h1>
+<dl class="facts">
+<dt>Kind</dt><dd>{{ label }}{% if d.report_type %}, {{ d.report_type | replace("-", " ") }}{% endif %}</dd>
+{% if d.date_of_occurrence %}<dt>Date of the accident</dt><dd>{{ d.date_of_occurrence }}</dd>{% endif %}
+{% if d.published %}<dt>Published</dt><dd>{{ d.published.date() }}</dd>{% endif %}
+{% if d.vessel_types %}<dt>Vessel type</dt><dd>{{ d.vessel_types | join(", ") | replace("-", " ") }}</dd>{% endif %}
+{% if d.description %}<dt>Summary</dt><dd>{{ d.description }}</dd>{% endif %}
+{% for f in files if f.content_type == "application/pdf" %}<dt>{{ "Report (PDF)" if loop.first else "PDF" }}</dt><dd><a href="{{ f.url }}" rel="noopener">{{ f.title or "document" }}&nbsp;&#8599;</a>{% if f.bytes %} <span class="muted">{{ (f.bytes / 1000000) | round(1) }} MB</span>{% endif %}</dd>{% endfor %}
+<dt>On GOV.UK</dt><dd><a href="https://www.gov.uk{{ d.link }}" rel="noopener">{{ d.link }}&nbsp;&#8599;</a></dd>
+{% for o in occ %}<dt>In the incident data</dt><dd><a href="/maib/occurrence/{{ o.occurrence_id }}">{{ o.short_description }}</a></dd>{% endfor %}
+</dl>
+{% for kind in ["vessel", "company", "person"] %}{% set items = groups[kind] %}{% if items %}
+<h2>{{ kind_labels[kind] }} named <span class="muted">{{ items | length }}</span></h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Name</th><th>{{ "Type" if kind == "vessel" else "Role" }}</th>{% if kind == "vessel" %}<th>Details</th>{% endif %}<th class="n">MAIB documents naming it</th><th>More</th></tr></thead>
+<tbody>{% for e in items %}<tr><td>{% if e.url %}<a href="{{ e.url }}">{{ e.name }}</a>{% else %}{{ e.name }}{% endif %}</td><td>{{ e.role or "" }}</td>{% if kind == "vessel" %}<td>{{ e.detail or "" }}</td>{% endif %}<td class="n">{{ e.n_reports }}</td><td>{% if e.who %}<a href="{{ e.who }}">every record naming this person</a>{% elif kind == "company" %}<a href="/search?q={{ e.name | urlencode }}">search FURP</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}{% endfor %}
+{% if matched %}
+<h2>Matched elsewhere on FURP <span class="muted">{{ matched | length }}</span></h2>
+<ul>{% for m in matched %}<li><a href="{{ m.url }}">{{ m.name }}</a> <span class="muted">{{ m.label }}. {{ m.how }}</span></li>{% endfor %}</ul>
+<p class="muted">Companies are matched to other records by name, so check that a match is the same organisation.</p>
+{% endif %}
+<p class="muted">Source: UK Marine Accident Investigation Branch on GOV.UK, Open Government Licence v3.0. Names were read from the report by Claude Haiku; check the report before relying on them.</p>
+{% endblock %}
