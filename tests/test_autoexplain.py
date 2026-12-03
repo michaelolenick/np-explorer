@@ -106,3 +106,32 @@ def test_report_definitions_and_script():
     js = open("static/site.js").read()
     assert '"/explain/auto?u="' in js and '"X-FURP-Explain": path' in js and "pointermove" in js and "1500" in js
     assert "nl_explain_url" in open("migrations/versions/0073_explain_log.py").read()
+
+
+def test_cap_switches_to_haiku_instead_of_stopping(monkeypatch):
+    from app import autoexplain as a, explain
+    monkeypatch.setattr(a, "spent", lambda conn, day=None: a.DAILY_CAP - 0.01)
+    assert a.model_now(None) == explain.MODEL
+    monkeypatch.setattr(a, "spent", lambda conn, day=None: a.DAILY_CAP + 0.01)
+    assert a.model_now(None) == a.HAIKU == "claude-haiku-5-5"
+    monkeypatch.setattr(a, "stopped", lambda conn: False)
+    assert a.enforce_cap(None) is True                           # over the cap is no longer a stop
+
+
+def test_haiku_call_has_no_thinking_or_effort(monkeypatch):
+    from app import ask, autoexplain as a
+    seen = {}
+
+    class R:
+        status_code = 200
+        def json(self):
+            return {"usage": {"input_tokens": 10, "output_tokens": 5}, "content": [{"type": "text", "text": "{\"explanation\": \"x\"}"}]}
+    monkeypatch.setattr(ask, "enabled", lambda: True)
+    monkeypatch.setattr(ask, "post", lambda **kw: seen.update(kw["payload"]) or R())
+    monkeypatch.setattr(ask, "_usage", lambda **k: None)
+    reply, usage = a._call("/org/1", "", {}, a.HAIKU)
+    assert seen["model"] == a.HAIKU and "thinking" not in seen and "effort" not in seen["output_config"]
+    assert reply == {"explanation": "x"}
+    seen.clear()
+    a._call("/org/1", "", {}, "claude-sonnet-5-5")
+    assert seen["thinking"] == {"type": "adaptive"} and seen["output_config"]["effort"] == "low"

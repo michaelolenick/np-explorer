@@ -845,7 +845,9 @@ def details(m: dict) -> str:
                 f"{star(ex['human_views'])} human views, {star(ex['bots_blocked'])} bot or over-limit attempts blocked"
                 + (f", {star(ex['refused_while_stopped'])} refused while stopped" if ex["refused_while_stopped"] else ""),
                 f"  Cost today ${ex['cost_today_usd']:.2f} (cap ${ex['daily_cap_usd']:.2f}), 7-day total ${ex['cost_7_day_usd']:.2f}"
-                + ("; GENERATION IS STOPPED (the cap was passed; the emailed link resumes it)" if ex["stopped"] else "")]
+                + ("; GENERATION IS STOPPED BY HAND (the emailed link or the resume command restarts it)" if ex["stopped"] else ""),
+                f"  Haiku (after the cap): {star(ex['haiku_generations'])} generated, cost ${ex['haiku_cost_usd']:.2f}"
+                + ("; new explanations are on Haiku until midnight Indianapolis time" if ex["on_haiku"] else "")]
     nl = m.get("nl_usage")
     if nl:
         out += ["", "NATURAL-LANGUAGE SEARCH COST",

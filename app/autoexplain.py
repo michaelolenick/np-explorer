@@ -37,7 +37,8 @@ from app.contact import HourlyLimit
 log = logging.getLogger("np.autoexplain")
 
 TZ = ZoneInfo("America/Indianapolis")
-DAILY_CAP = float(os.environ.get("EXPLAIN_DAILY_CAP", "5"))
+DAILY_CAP = float(os.environ.get("EXPLAIN_DAILY_CAP", "5"))     # $ a day on the main model; past it new text is written by Haiku
+HAIKU = "claude-haiku-5-5"
 PRICES = {"claude-sonnet-5-5": (2.00, 10.00), "claude-haiku-5-5": (0.10, 0.50)}    # $ per million tokens in, out
 ANTE_MS = 1500                            # the page must be open this long before the script asks
 HEADER = "x-furp-explain"                 # the script's header; its value is the page path
@@ -162,9 +163,23 @@ def day_window(day: dt.date) -> tuple[dt.datetime, dt.datetime]:
 
 def spent(conn, day: dt.date | None = None) -> float:
     s, e = day_window(day or today())
-    row = conn.execute("SELECT coalesce(sum(cost), 0) AS c FROM explain_log WHERE outcome = 'generated' AND ts >= %s AND ts < %s",
-                       (s, e)).fetchone()
-    return float(row["c"] or 0)
+    row = conn.execute("""SELECT coalesce(sum(cost), 0) AS c FROM explain_log
+                          WHERE outcome = 'generated' AND model <> %s AND ts >= %s AND ts < %s""", (HAIKU, s, e)).fetchone()
+    return float(row["c"] or 0)               # the main model's spend; Haiku's is counted apart (haiku_spent)
+
+
+def haiku_spent(conn, day: dt.date | None = None) -> tuple[int, float]:
+    s, e = day_window(day or today())
+    row = conn.execute("""SELECT count(*) AS n, coalesce(sum(cost), 0) AS c FROM explain_log
+                          WHERE outcome = 'generated' AND model = %s AND ts >= %s AND ts < %s""", (HAIKU, s, e)).fetchone()
+    return int(row["n"]), float(row["c"] or 0)
+
+
+def model_now(conn) -> str:
+    """The main model until today's $DAILY_CAP is spent on it, then Haiku until midnight Indianapolis time (owner, 2026-12-03:
+    when the cap is reached keep generating, on Haiku, instead of stopping)."""
+    from app import explain
+    return explain.MODEL if spent(conn) < DAILY_CAP else HAIKU
 
 
 def day_report(conn, day: dt.date | None = None) -> dict:
@@ -216,11 +231,11 @@ def alert_text(rep: dict, link: str) -> tuple[str, str]:
 
 
 def enforce_cap(conn) -> bool:
-    """True when generation may proceed. Past the cap: stop, email once, refuse."""
+    """True when generation may proceed. Only a manual stop (`python -m app.autoexplain stop`) refuses now: the daily
+    cap switches the model to Haiku instead (model_now). The old stop-and-email below is kept for the manual path."""
     if stopped(conn):
         return False
-    if spent(conn) < DAILY_CAP:
-        return True
+    return True
     link = stop(conn, f"daily cap ${DAILY_CAP:.2f} passed")
     conn.commit() if hasattr(conn, "commit") else None
     try:
@@ -315,7 +330,8 @@ def generate(request, path: str) -> dict:
         if not enforce_cap(conn):
             _log(conn, "stopped", path, ip, vid)
             return {"status": "stopped", "html": have}
-    reply, usage = _call(path, q, c)
+        model = model_now(conn)
+    reply, usage = _call(path, q, c, model)
     text = (reply or {}).get("explanation", "").strip() if reply else ""
     from app import answer
     out = ""
@@ -323,26 +339,32 @@ def generate(request, path: str) -> dict:
         import html as html_mod
         out = f"<p>{html_mod.escape(answer.no_em_dash(text))}</p>"
         explain._log_flags(path, version, (reply or {}).get("flags") or [])
-    cost = cost_of(explain.MODEL, usage)
+    cost = cost_of(model, usage)
     with db.conn() as conn:
         conn.execute("""INSERT INTO nl_explain (key, url, version, html) VALUES (%s, %s, %s, %s)
                         ON CONFLICT (key) DO UPDATE SET html = excluded.html, created = now()""", (key, path[:2000], version, out))
-        _log(conn, "generated", path, ip, vid, explain.MODEL, usage, cost)
+        _log(conn, "generated", path, ip, vid, model, usage, cost)
         enforce_cap(conn)                 # this one may have crossed the line: stop and email now, not at the next ask
     with _lock:
         _checked[path] = now
     return {"status": "generated", "html": out}
 
 
-def _call(path: str, q: str, c: dict) -> tuple[dict | None, dict]:
+def _call(path: str, q: str, c: dict, model: str | None = None) -> tuple[dict | None, dict]:
     """app.explain's model call, with the usage kept for the cost log."""
     from app import ask, explain
     import httpx
+    model = model or explain.MODEL
     if not ask.enabled():
         return None, {}
+    cfg = {"format": {"type": "json_schema", "schema": explain.SCHEMA}}
+    extra = {}
+    if model != HAIKU:                        # adaptive thinking and effort are for the main model; Haiku just writes
+        cfg["effort"] = "low"
+        extra["thinking"] = {"type": "adaptive"}
     try:
-        r = ask.post(timeout=45, payload={"model": explain.MODEL, "max_tokens": 4000, "thinking": {"type": "adaptive"},
-                                          "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": explain.SCHEMA}},
+        r = ask.post(timeout=45, payload={"model": model, "max_tokens": 4000, **extra,
+                                          "output_config": cfg,
                                           "system": explain.SYSTEM,
                                           "messages": [{"role": "user", "content": f"Page: {path}\nSearch typed: {q or '(none)'}\n\n"
                                                                                    f"DATA: {json.dumps(c, default=str)}"}]})
@@ -361,10 +383,10 @@ def _call(path: str, q: str, c: dict) -> tuple[dict | None, dict]:
     except ValueError:
         from app import llm_fallback as fallback
         if fallback.is_refusal_text(text):      # owner, 2026-11-12: a refusal is retried through the fallback models
-            fb = fallback.retry("autoexplain", {"model": explain.MODEL, "max_tokens": 4000, "system": explain.SYSTEM,
+            fb = fallback.retry("autoexplain", {"model": model, "max_tokens": 4000, "system": explain.SYSTEM,
                                                 "messages": [{"role": "user", "content": f"Page: {path}\nSearch typed: {q or '(none)'}\n\n"
                                                                                          f"DATA: {json.dumps(c, default=str)}"}]},
-                                45, lambda b: isinstance(json.loads(fallback.text_of(b)), dict), explain.MODEL)
+                                45, lambda b: isinstance(json.loads(fallback.text_of(b)), dict), model)
             if fb["body"]:
                 return json.loads(fallback.text_of(fb["body"])), fb["body"].get("usage") or usage
         return None, usage
@@ -383,10 +405,11 @@ def report_numbers(conn, day: dt.date) -> dict:
     week = conn.execute("SELECT coalesce(sum(cost), 0) AS c FROM explain_log WHERE outcome = 'generated' AND ts >= %s AND ts < %s",
                         (s - dt.timedelta(days=6), e)).fetchone()["c"]
     human_views = row["generated"] + row["cached"]
-    return {"generations": row["generated"], "cache_hits": row["cached"], "human_views": human_views,
+    hn, hc = haiku_spent(conn, day)
+    return {"haiku_generations": hn, "haiku_cost_usd": round(hc, 4), "on_haiku": spent(conn, day) >= DAILY_CAP,"generations": row["generated"], "cache_hits": row["cached"], "human_views": human_views,
             "cache_hit_rate_pct": round(100 * row["cached"] / human_views, 1) if human_views else None,
             "bots_blocked": row["blocked"], "refused_while_stopped": row["stopped"],
-            "cost_today_usd": round(float(row["cost"]), 2), "cost_7_day_usd": round(float(week), 2),
+            "cost_today_usd": round(float(row["cost"]) - hc, 2), "cost_7_day_usd": round(float(week), 2),
             "stopped": bool(state(conn).get("stopped_at")), "daily_cap_usd": DAILY_CAP}
 
 

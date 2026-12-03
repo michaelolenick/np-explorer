@@ -23,8 +23,10 @@ def check(raw: str | None) -> tuple[str | None, str | None]:
         return None, PROBLEM
     try:
         v = validate_email(e, check_deliverability=False, allow_smtputf8=False, allow_quoted_local=False,
-                           allow_domain_literal=False, allow_empty_local=False)
+                           allow_domain_literal=False, allow_empty_local=False, globally_deliverable=False, test_environment=True)
     except EmailNotValidError:
+        return None, PROBLEM
+    if "." not in v.domain:
         return None, PROBLEM
     local = e.rsplit("@", 1)[0]
     if not _ASCII_LOCAL.match(local) or ".." in local or local.startswith(".") or local.endswith("."):
