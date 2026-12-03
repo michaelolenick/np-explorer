@@ -205,3 +205,20 @@ def test_signup_says_to_check_spam_and_mark_not_spam():
     w = reporters.welcome_message("a@b.org", "tok")
     assert "Not spam" in w["TextBody"] and "Not spam" in w["HtmlBody"] and "ideas@furp.org" in w["TextBody"]
     assert "Check your spam folder" in client.get("/get-ideas?sent=1").text
+
+
+def test_welcome_shows_the_finds_in_the_email_then_a_click_for_more():
+    w = reporters.welcome_message("a@b.org", "tok", POOL[:5])
+    for i in range(1, 6):
+        assert f"Question {i}?" in w["TextBody"] and f"Question {i}?" in w["HtmlBody"]
+        assert f"https://furp.org/ask?intent=x&id={i}" in w["TextBody"]
+    assert "SEE MORE FINDS" in w["HtmlBody"] and "https://furp.org/today" in w["TextBody"]
+    bare = reporters.welcome_message("a@b.org", "tok")                   # no finds ready: the button alone
+    assert "SEE TODAY'S FINDS" in bare["HtmlBody"]
+
+
+def test_welcome_has_a_visible_unsubscribe_link_at_the_bottom():
+    w = reporters.welcome_message("a@b.org", "tok9", POOL[:5])
+    assert w["HtmlBody"].count("get-ideas/unsubscribe?t=tok9") == 1 and ">Unsubscribe</a>" in w["HtmlBody"]
+    assert w["TextBody"].rstrip().splitlines()[-1].startswith("Unsubscribe: https://furp.org/get-ideas/unsubscribe?t=tok9")
+    assert "List-Unsubscribe" in [h["Name"] for h in w["Headers"]]

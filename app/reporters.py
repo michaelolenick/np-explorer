@@ -158,33 +158,59 @@ def blocked(conn, email: str) -> bool:
 NEVER_EMAIL = {"lschust1@oberlin.edu"}
 
 
-def welcome_message(email: str, token: str) -> dict:
+WELCOME_FINDS = 5
+
+
+def welcome_message(email: str, token: str, ideas: list[dict] | None = None) -> dict:
+    """The welcome email. Owner, 2026-12-03: show the finds IN the email, then a click to see more."""
     unsub = f"{SITE_URL}/get-ideas/unsubscribe?t={token}"
     camp = "welcome"
+    ideas = ideas or []
+    more_url = f"{SITE_URL}/today"
+    sender = FROM.split('<')[-1].rstrip('>')
+    finds_text = ("Here are a few finds to start with, each linked to a search that has already been run and checked:\n\n"
+                  + "\n\n".join(f"{i + 1}. {x['question']}\n   {SITE_URL}{x['url']}" for i, x in enumerate(ideas))
+                  + f"\n\nSee more finds: {more_url}\n\n") if ideas else f"See today's finds: {more_url}\n\n"
     text = (f"You're subscribed. Every morning you'll get a few surprising finds from public records on furp.org "
-            f"({SITE_URL}), each linked to a search that has already been run and checked. Your first email arrives "
-            f"tomorrow morning.\n\nWant to see one now? {SITE_URL}/today\n\n"
-            f"If this landed in spam, please click \u201cNot spam\u201d and add {FROM.split('<')[-1].rstrip('>')} to your contacts, so the daily email reaches your inbox.\n\n"
-            f"Didn't sign up, or changed your mind? One click and it stops: {unsub}\n\n"
+            f"({SITE_URL}). More arrive tomorrow morning.\n\n{finds_text}"
+            f"If this landed in spam, please click \u201cNot spam\u201d and add {sender} to your contacts, so the daily email reaches your inbox.\n\n"
+            f"Didn't sign up, or changed your mind? Use the unsubscribe link at the bottom: one click and it stops.\n\n"
             f"{share_text(camp)}\n\n"
-            f"Questions? Reply to this email or write to {REPLY_TO}.\n\n{footer_text(unsub, with_unsub=False)}")
+            f"Questions? Reply to this email or write to {REPLY_TO}.\n\n{footer_text(unsub)}")
+    items = "".join(f'<li style="margin:0 0 10px"><a href="{html.escape(SITE_URL + x["url"])}" style="color:#000">'
+                    f'{html.escape(x["question"])}</a></li>' for x in ideas)
+    finds_html = (f'<p style="font-size:16px;font-weight:bold">A few finds to start with</p>'
+                  f'<p>Each is linked to a search that has already been run and checked.</p>'
+                  f'<ol style="padding-left:24px">{items}</ol>'
+                  f'<p><a href="{more_url}" style="{BUTTON}">SEE MORE FINDS</a></p>') if ideas else \
+        f'<p><a href="{more_url}" style="{BUTTON}">SEE TODAY\'S FINDS</a></p>'
     body = _wrap(f"""<p><strong>You're subscribed.</strong></p>
-<p>Every morning you'll get a few surprising finds from public records on furp.org, each linked to a search that has
-already been run and checked. Your first email arrives tomorrow morning.</p>
-<p><a href="{SITE_URL}/today" style="{BUTTON}">SEE TODAY'S FINDS</a></p>
-<p>If this landed in spam, please click &ldquo;Not spam&rdquo; and add {html.escape(FROM.split('<')[-1].rstrip('>'))} to your contacts, so the daily email reaches your inbox.</p>
-<p>Didn't sign up, or changed your mind? <a href="{html.escape(unsub)}" style="color:#000">Unsubscribe in one click</a>.</p>
+<p>Every morning you'll get a few surprising finds from public records on furp.org. More arrive tomorrow morning.</p>
+{finds_html}
+<p>If this landed in spam, please click &ldquo;Not spam&rdquo; and add {html.escape(sender)} to your contacts, so the daily email reaches your inbox.</p>
+<p>Didn't sign up, or changed your mind? Use <strong>Unsubscribe</strong> at the bottom: one click and it stops.</p>
 {share_html(camp)}
-<hr style="border:0;border-top:2px solid #000;margin:20px 0">{footer_html(unsub, with_unsub=False)}""")
+<hr style="border:0;border-top:2px solid #000;margin:20px 0">{footer_html(unsub)}""")
     return {"From": FROM, "To": email, "ReplyTo": REPLY_TO, "Subject": "You're subscribed: surprising finds from public records",
             "TextBody": text, "HtmlBody": body, "MessageStream": "outbound", "Tag": "welcome",
             "Headers": [{"Name": "List-Unsubscribe", "Value": f"<{unsub}>"},
                         {"Name": "List-Unsubscribe-Post", "Value": "List-Unsubscribe=One-Click"}]}
 
 
+def welcome_finds(sub_id: int) -> list[dict]:
+    """Today's finds for a new reader (the same kind the daily email carries); empty when none are ready."""
+    try:
+        from app.ideas import pool_date
+        day = pool_date()
+        pool = _pool(day)
+        return pick(pool, sub_id, day, WELCOME_FINDS) if len(pool) >= WELCOME_FINDS else []
+    except Exception:  # noqa: BLE001 - the welcome still goes out, with the button
+        return []
+
+
 def send_welcome(sub_id: int, email: str, token: str) -> bool:
     """The welcome email; records welcome_sent or welcome_failed. A refused (inactive) address is unsubscribed."""
-    status, resp = _postmark("/email", welcome_message(email, token))
+    status, resp = _postmark("/email", welcome_message(email, token, welcome_finds(sub_id)))
     with db.conn() as conn:
         if status == 200:
             _event(conn, "welcome_sent", sub_id)
