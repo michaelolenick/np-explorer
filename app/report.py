@@ -846,6 +846,8 @@ def details(m: dict) -> str:
                 + (f", {star(ex['refused_while_stopped'])} refused while stopped" if ex["refused_while_stopped"] else ""),
                 f"  Cost today ${ex['cost_today_usd']:.2f} (cap ${ex['daily_cap_usd']:.2f}), 7-day total ${ex['cost_7_day_usd']:.2f}"
                 + ("; GENERATION IS STOPPED BY HAND (the emailed link or the resume command restarts it)" if ex["stopped"] else ""),
+                f"  \"Explain this\" button clicks {star(ex['button_clicks'])}; generations triggered by clicks {star(ex['generations'])} "
+                f"(explanations are made only on a click now); cache hits {star(ex['cache_hits'])}",
                 f"  Haiku (after the cap): {star(ex['haiku_generations'])} generated, cost ${ex['haiku_cost_usd']:.2f}"
                 + ("; new explanations are on Haiku until midnight Indianapolis time" if ex["on_haiku"] else "")]
     nl = m.get("nl_usage")

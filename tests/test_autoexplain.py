@@ -91,8 +91,11 @@ def test_page_has_the_cached_text_and_the_hook(monkeypatch):
     if r.status_code != 200:
         pytest.skip("no organization page on this database")
     path = r.url.path
-    assert path.startswith("/org/") and f'<div class="explain" data-auto="{path}">' in r.text and "A cached explanation." in r.text
+    assert path.startswith("/org/") and "A cached explanation." in r.text
     assert "explain-btn" not in r.text[r.text.index('class="explain"'):r.text.index("</main>")]
+    monkeypatch.setattr(ax, "cached_for", lambda path: "")           # nothing cached: a button, no auto-generation
+    r2 = c.get(path)
+    assert f'data-ondemand="{path}"' in r2.text and ">Explain this</button>" in r2.text and "data-auto" not in r2.text
     # the endpoint refuses anything that is not a person's browser, and non-entity paths
     assert c.post("/explain/auto?u=/search").status_code == 400
     j = c.post("/explain/auto?u=/org/530196605", headers={"user-agent": "curl/8"}).json()
@@ -104,7 +107,7 @@ def test_report_definitions_and_script():
     from app import report
     assert "explanations" in report.DEFINITIONS
     js = open("static/site.js").read()
-    assert '"/explain/auto?u="' in js and '"X-FURP-Explain": path' in js and "pointermove" in js and "1500" in js
+    assert '"/explain/auto?u="' in js and '"X-FURP-Explain": path' in js and "pointermove" not in js and 'method: "POST"' in js
     assert "nl_explain_url" in open("migrations/versions/0073_explain_log.py").read()
 
 

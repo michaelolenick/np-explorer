@@ -305,6 +305,8 @@ def generate(request, path: str) -> dict:
         return blocked(why, path, ip)
     if not (PER_VISITOR.allow(vid) and PER_IP.allow(ip or "?") and SITEWIDE.allow("all")):
         return blocked("rate limit", path, ip)
+    with db.conn() as conn:                   # a person's click on "Explain this" (reported daily)
+        _log(conn, "click", path, ip, vid)
     # Fresh in the cache? (the data hash is checked at most every RECHECK_SECONDS per page)
     now = time.monotonic()
     with _lock:
@@ -400,13 +402,14 @@ def report_numbers(conn, day: dt.date) -> dict:
                                  count(*) FILTER (WHERE outcome = 'cached') AS cached,
                                  count(*) FILTER (WHERE outcome = 'blocked') AS blocked,
                                  count(*) FILTER (WHERE outcome = 'stopped') AS stopped,
+                                 count(*) FILTER (WHERE outcome = 'click') AS clicks,
                                  coalesce(sum(cost) FILTER (WHERE outcome = 'generated'), 0) AS cost
                           FROM explain_log WHERE ts >= %s AND ts < %s""", (s, e)).fetchone()
     week = conn.execute("SELECT coalesce(sum(cost), 0) AS c FROM explain_log WHERE outcome = 'generated' AND ts >= %s AND ts < %s",
                         (s - dt.timedelta(days=6), e)).fetchone()["c"]
     human_views = row["generated"] + row["cached"]
     hn, hc = haiku_spent(conn, day)
-    return {"haiku_generations": hn, "haiku_cost_usd": round(hc, 4), "on_haiku": spent(conn, day) >= DAILY_CAP,"generations": row["generated"], "cache_hits": row["cached"], "human_views": human_views,
+    return {"button_clicks": row["clicks"], "haiku_generations": hn, "haiku_cost_usd": round(hc, 4), "on_haiku": spent(conn, day) >= DAILY_CAP,"generations": row["generated"], "cache_hits": row["cached"], "human_views": human_views,
             "cache_hit_rate_pct": round(100 * row["cached"] / human_views, 1) if human_views else None,
             "bots_blocked": row["blocked"], "refused_while_stopped": row["stopped"],
             "cost_today_usd": round(float(row["cost"]) - hc, 2), "cost_7_day_usd": round(float(week), 2),
