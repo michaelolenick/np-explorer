@@ -139,6 +139,31 @@ def _cluster_tables(conn) -> list[tuple[str, str]]:
     return [(s, n) for s, n in rows if not n.startswith(SKIP_CASCADE) and n not in ("person_cluster_members",)]
 
 
+def _person_index(conn, req: str, name: str, norm: str, dry_run: bool) -> int:
+    """person_index rows (loader/people_index.py) with this name: same surname key, first name and middle name."""
+    p = conn.execute("SELECT pk_parts(%s)", (name,)).fetchone()[0] or []          # text[]: {first, last, mid}
+    first, last, mid = (p[0] if len(p) > 0 else "") or "", (p[1] if len(p) > 1 else "") or "", (p[2] if len(p) > 2 else "") or ""
+    if not first or not last:
+        return 0
+    where = "sk = pk_skey(%s) AND first = %s AND coalesce(lower(mid), '') = %s"      # the whole middle name: David is not D
+    params = (last, first, mid.lower())
+    if dry_run:
+        return conn.execute(f"SELECT count(*) FROM person_index WHERE {where}", params).fetchone()[0]
+    return _archive(conn, req, "person_index", where, params)
+
+
+def _xlinks(conn, req: str, name: str, norm: str, dry_run: bool) -> int:
+    """Cross-reference rows that carry the person's name (people sources: payroll, donors, ...)."""
+    from app.names import normalize_name
+    where = "(src_name IS NOT NULL AND src_name ILIKE ANY(%s)) OR (dst_name IS NOT NULL AND dst_name ILIKE ANY(%s))"
+    parts = name.replace(".", "").split()
+    forms = [name, " ".join(parts), f"{parts[-1]}, {' '.join(parts[:-1])}"] if len(parts) >= 2 else [name]
+    params = (forms, forms)
+    if dry_run:
+        return conn.execute(f"SELECT count(*) FROM xlinks WHERE {where}", params).fetchone()[0]
+    return _archive(conn, req, "xlinks", where, params)
+
+
 def sweep(conn=None, status=print, dry_run: bool = False, how: str = "sweep") -> dict[str, int]:
     """Remove every suppressed name that has (re)appeared; log each removal as a hit. Returns {table: rows}."""
     own = conn is None
@@ -196,6 +221,16 @@ def sweep(conn=None, status=print, dry_run: bool = False, how: str = "sweep") ->
                         n = _archive(conn, req, tbl, f"{col} = %s", (norm,))
                 except Exception as e:  # noqa: BLE001 - one missing or locked table must not stop the rest
                     conn.rollback()
+                    status(f"suppression: {tbl} skipped ({type(e).__name__}: {str(e)[:120]})")
+                    continue
+                if n:
+                    hits[tbl] = n
+            # tables keyed by first/last/middle rather than name_norm (the people index, 2026-12-03), and derived link tables
+            for tbl, fn in (("person_index", _person_index), ("xlinks", _xlinks)):
+                try:
+                    with conn.transaction():          # a savepoint: a failure here must not undo the removals above
+                        n = fn(conn, req, name, norm, dry_run)
+                except Exception as e:  # noqa: BLE001
                     status(f"suppression: {tbl} skipped ({type(e).__name__}: {str(e)[:120]})")
                     continue
                 if n:

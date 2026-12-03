@@ -399,6 +399,8 @@ def search(q: str, state: str | None = None) -> dict:
     if state:
         fec = [r for r in fec if (r["state"] or "").upper() == state.upper()]
     rows = rows + fec
+    from app import suppress                                   # the suppression list applies here too (2026-12-03)
+    rows = [r for r in rows if not suppress.is_suppressed_name(r.get("name") or "")]
     decorate(rows, qf, ql, variants)
     rows = [r for r in rows if r["tier"] <= 4]
     cards = person_cards(rows)

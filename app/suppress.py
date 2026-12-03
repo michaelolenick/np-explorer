@@ -76,3 +76,25 @@ def gone():
     """410 Gone: no content, and told not to index."""
     from fastapi.responses import Response
     return Response(status_code=410, headers={"X-Robots-Tag": "noindex, nofollow, noarchive", "Cache-Control": "no-store"})
+
+
+_norms: dict = {"at": 0.0, "set": set()}
+
+
+def norms() -> set:
+    """The normalized names on the suppression list (cached a minute)."""
+    if time.time() - _norms["at"] > 60:
+        from app import db
+        try:
+            with db.pool.connection() as c:
+                _norms.update(set={r["name_norm"] for r in c.execute("SELECT name_norm FROM suppressed_people WHERE active")}, at=time.time())
+        except Exception:  # noqa: BLE001 - keep the last list
+            _norms["at"] = time.time()
+    return _norms["set"]
+
+
+def is_suppressed_name(name: str) -> bool:
+    """True when this record's name (any order, e.g. "READ, MATTHEW D") is on the suppression list."""
+    from app.names import normalize_name
+    n = norms()
+    return bool(n) and normalize_name(name or "") in n
