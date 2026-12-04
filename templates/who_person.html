@@ -12,6 +12,13 @@
 <h2>{{ gl }} ({{ rows | length }})</h2>
 {% include "_who_rows.html" %}
 {% endif %}{% endfor %}
+{% if also %}
+<h2>Probably the same person ({{ also | length }})</h2>
+<p class="muted">Other records an AI cross-check tied to this person, each confirmed by two separate readings. They are not certain: check the record.</p>
+<ul>
+{% for r in also %}<li><a href="/who/person/{{ r.id }}">{{ r.name }}</a>: {{ r.src_label }}{% if r.role %}, {{ r.role }}{% endif %}{% if r.org %}, {{ r.org }}{% endif %}{% if r.place %} ({{ r.place }}){% endif %}{% if r.years %}, {{ r.years }}{% endif %}. <span class="muted">{{ r.reason }}</span></li>
+{% endfor %}</ul>
+{% endif %}
 <p class="muted">Records are linked by name plus a shared company, address, city or birth month. A shared name alone is not enough, so a different person with the same name can appear on its own card in <a href="/who?q={{ q | urlencode }}">the full results</a>.</p>
 {% endif %}
 {% endblock %}

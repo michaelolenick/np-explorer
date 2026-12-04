@@ -476,7 +476,9 @@ def who_person(request: Request, anchor: int):
     cards = person_cards(rows)
     card = cards[0] if cards else None
     q = (a["first"] + " " + a["last"]).title()
-    return _render(request, "who_person.html", card=card, groups=GROUPS, q=q, pname=card["name"] if card else q)
+    from app import person_links
+    also = person_links.for_records([r["id"] for r in rows])
+    return _render(request, "who_person.html", card=card, groups=GROUPS, q=q, pname=card["name"] if card else q, also=also)
 
 
 @router.get("/who/company", response_class=HTMLResponse)

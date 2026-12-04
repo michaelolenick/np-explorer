@@ -469,6 +469,12 @@ def compute(conn, day: date, days: int = 1, light: bool = False) -> dict:
         conn.rollback() if hasattr(conn, "rollback") else None
         m["explanations"] = None
     try:
+        from app import credit_report
+        m["credit_run"] = credit_report.numbers(conn)
+    except Exception:  # noqa: BLE001
+        conn.rollback() if hasattr(conn, "rollback") else None
+        m["credit_run"] = None
+    try:
         from app import news
         m["news_referrals"] = news.news_referrals(start, end)
     except Exception:  # noqa: BLE001 - logs unreadable here (dev) or missing
@@ -850,6 +856,15 @@ def details(m: dict) -> str:
                 f"{star(ex['bots_blocked'])} bot or over-limit attempts blocked"
                 + (f", {star(ex['refused_while_stopped'])} refused while stopped" if ex["refused_while_stopped"] else "")
                 + ("; GENERATION IS STOPPED BY HAND (the emailed link or the resume command restarts it)" if ex["stopped"] else "")]
+    cr = m.get("credit_run")
+    if cr:
+        out += ["", "ANTHROPIC CREDIT RUN (expires " + cr["expires"] + ")",
+                f"  Spent ${cr['spent']:.2f} of ${cr['credit_total']:.2f}, ${cr['running']:.2f} in batches still running, about ${cr['remaining']:.2f} left "
+                f"(new batches stop near $5 left). Estimated completion: {cr['eta']}",
+                f"  Baseline explanations written {star(cr['baseline_written'])} ({star(cr['baseline_day'])} in the last day; "
+                f"{star(cr['baseline_rejected'])} failed the number check and were left for later), {star(cr['pages_pending'])} pages still queued",
+                f"  Person cross-index: {star(cr['groups_proposed'])} name groups sent, links published {star(cr['links_published'])}, "
+                f"kept for review {star(cr['links_review'])}"]
     nl = m.get("nl_usage")
     if nl:
         out += ["", "NATURAL-LANGUAGE SEARCH COST",
