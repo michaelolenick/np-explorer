@@ -85,7 +85,7 @@ def test_page_has_the_cached_text_and_the_hook(monkeypatch):
         db.pool.open(wait=False)
     except Exception:  # noqa: BLE001
         pass
-    monkeypatch.setattr(ax, "cached_for", lambda path: "<p>A cached explanation.</p>" if path.startswith("/org/") else "")
+    monkeypatch.setattr(ax, "cached_for", lambda path, tier="base": "<p>A cached explanation.</p>" if path.startswith("/org/") and tier == "base" else "")
     c = TestClient(main.app)
     r = c.get("/org/530196605")                                    # redirects to its readable address
     if r.status_code != 200:
@@ -93,9 +93,9 @@ def test_page_has_the_cached_text_and_the_hook(monkeypatch):
     path = r.url.path
     assert path.startswith("/org/") and "A cached explanation." in r.text
     assert "explain-btn" not in r.text[r.text.index('class="explain"'):r.text.index("</main>")]
-    monkeypatch.setattr(ax, "cached_for", lambda path: "")           # nothing cached: a button, no auto-generation
+    monkeypatch.setattr(ax, "cached_for", lambda path, tier="base": "")           # nothing cached: a button, no auto-generation
     r2 = c.get(path)
-    assert f'data-ondemand="{path}"' in r2.text and ">Explain this</button>" in r2.text and "data-auto" not in r2.text
+    assert f'data-base="{path}"' in r2.text and f'data-more="{path}"' in r2.text and ">Explain more</button>" in r2.text
     # the endpoint refuses anything that is not a person's browser, and non-entity paths
     assert c.post("/explain/auto?u=/search").status_code == 400
     j = c.post("/explain/auto?u=/org/530196605", headers={"user-agent": "curl/8"}).json()
@@ -107,34 +107,59 @@ def test_report_definitions_and_script():
     from app import report
     assert "explanations" in report.DEFINITIONS
     js = open("static/site.js").read()
-    assert '"/explain/auto?u="' in js and '"X-FURP-Explain": path' in js and "pointermove" not in js and 'method: "POST"' in js
+    assert '"/explain/auto?u="' in js and '"X-FURP-Explain": path' in js and "pointermove" in js and "/explain/more?u=" in js and 'method: "POST"' in js
     assert "nl_explain_url" in open("migrations/versions/0073_explain_log.py").read()
 
 
-def test_cap_switches_to_haiku_instead_of_stopping(monkeypatch):
-    from app import autoexplain as a, explain
+def test_deep_model_falls_back_to_baseline_past_the_opus_cap(monkeypatch):
+    from app import autoexplain as a
     monkeypatch.setattr(a, "spent", lambda conn, day=None: a.DAILY_CAP - 0.01)
-    assert a.model_now(None) == explain.MODEL
+    assert a.deep_model(None) == a.OPUS == "claude-opus-5-5"
     monkeypatch.setattr(a, "spent", lambda conn, day=None: a.DAILY_CAP + 0.01)
-    assert a.model_now(None) == a.HAIKU == "claude-haiku-5-5"
+    assert a.deep_model(None) == a.BASE_MODEL == "claude-haiku-5-5"
     monkeypatch.setattr(a, "stopped", lambda conn: False)
     assert a.enforce_cap(None) is True                           # over the cap is no longer a stop
 
 
-def test_haiku_call_has_no_thinking_or_effort(monkeypatch):
+def test_call_uses_tier_settings(monkeypatch):
     from app import ask, autoexplain as a
     seen = {}
 
     class R:
         status_code = 200
         def json(self):
-            return {"usage": {"input_tokens": 10, "output_tokens": 5}, "content": [{"type": "text", "text": "{\"explanation\": \"x\"}"}]}
+            return {"usage": {"input_tokens": 10, "output_tokens": 5}, "content": [{"type": "text", "text": "{\"explanation\": \"x\", \"flags\": []}"}]}
     monkeypatch.setattr(ask, "enabled", lambda: True)
     monkeypatch.setattr(ask, "post", lambda **kw: seen.update(kw["payload"]) or R())
     monkeypatch.setattr(ask, "_usage", lambda **k: None)
-    reply, usage = a._call("/org/1", "", {}, a.HAIKU)
-    assert seen["model"] == a.HAIKU and "thinking" not in seen and "effort" not in seen["output_config"]
-    assert reply == {"explanation": "x"}
-    seen.clear()
-    a._call("/org/1", "", {}, "claude-sonnet-5-5")
-    assert seen["thinking"] == {"type": "adaptive"} and seen["output_config"]["effort"] == "low"
+    a._call("/org/1", "", {}, a.BASE_MODEL, False, "")
+    assert seen["model"] == "claude-haiku-5-5" and seen["output_config"]["effort"] == "low" and "FULLER" not in seen["system"]
+    a._call("/org/1", "", {}, a.OPUS, True, "A short summary.")
+    assert seen["model"] == "claude-opus-5-5" and seen["output_config"]["effort"] == "medium" and "FULLER" in seen["system"]
+    assert "A short summary." in seen["messages"][0]["content"]
+
+
+def test_tiers_are_cached_apart_and_a_baseline_is_never_redone(monkeypatch):
+    from app import autoexplain as a, db
+    db.pool.open(wait=True)
+    path = "/org/999999991"
+    with db.conn() as conn:
+        conn.execute("DELETE FROM nl_explain WHERE url = %s", (path,))
+        conn.execute("INSERT INTO nl_explain (key, url, version, html) VALUES ('t-old', %s, 'abc123', '<p>legacy</p>')", (path,))
+    try:
+        assert a.cached_for(path) == "<p>legacy</p>" and a.cached_for(path, "deep") == ""      # legacy rows count as baseline
+        with db.conn() as conn:
+            conn.execute("INSERT INTO nl_explain (key, url, version, html) VALUES ('t-deep', %s, 'deep', '<p>deeper</p>')", (path,))
+        assert a.cached_for(path) == "<p>legacy</p>" and a.cached_for(path, "deep") == "<p>deeper</p>"
+    finally:
+        with db.conn() as conn:
+            conn.execute("DELETE FROM nl_explain WHERE url = %s", (path,))
+
+
+def test_explain_more_is_post_only_and_blocks_non_browsers():
+    from fastapi.testclient import TestClient
+    from app import main
+    c = TestClient(main.app)
+    assert c.get("/explain/more?u=/org/1").status_code in (404, 405)
+    assert c.post("/explain/more?u=/search").status_code == 400
+    assert c.post("/explain/more?u=/org/530196605", headers={"user-agent": "curl/8"}).json() == {"status": "blocked", "html": ""}

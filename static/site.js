@@ -548,40 +548,62 @@
   }).catch(function () { box.parentNode.removeChild(box); });
 })();
 
+// Entity pages (app/autoexplain.py), tier 1: when the page carries no cached short explanation, a person's browser asks
+// for one after a real interaction (pointer move, scroll, key, touch) at least 1.5 s after load. The request carries a
+// header with the page path; the server checks the browser, the visitor cookie and the rate limits. Written once.
+(function () {
+  var box = document.querySelector(".explain-box[data-base]");
+  if (!box) return;
+  var path = box.getAttribute("data-base"), armed = false, asked = false, t0 = Date.now();
+  function ask() {
+    if (asked || !armed || Date.now() - t0 < 1500) return;
+    asked = true;
+    fetch("/explain/auto?u=" + encodeURIComponent(path), {method: "POST", credentials: "same-origin",
+          headers: {"X-FURP-Explain": path}})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d && d.html) { box.innerHTML = d.html; box.hidden = false; } })
+      .catch(function () {});
+  }
+  function arm() { armed = true; setTimeout(ask, Math.max(0, 1500 - (Date.now() - t0))); }
+  ["pointermove", "scroll", "keydown", "touchstart"].forEach(function (ev) {
+    window.addEventListener(ev, arm, {once: true, passive: true});
+  });
+})();
+
+// Tier 2, "Explain more": a POST on click; the deeper explanation opens below and is cached for everyone.
+document.addEventListener("click", function (e) {
+  var btn = e.target.closest && e.target.closest(".explain-more-link");
+  if (!btn) return;
+  var box = btn.parentNode.querySelector(".explain-deep");
+  if (box.getAttribute("data-html")) {                       // fetched already: just open or close it
+    box.hidden = !box.hidden; btn.setAttribute("aria-expanded", box.hidden ? "false" : "true"); return;
+  }
+  if (btn.disabled) return;
+  var path = btn.getAttribute("data-more");
+  box.hidden = false; box.textContent = "Reading this page more closely\u2026"; btn.disabled = true;
+  btn.setAttribute("aria-expanded", "true");
+  fetch("/explain/more?u=" + encodeURIComponent(path), {method: "POST", credentials: "same-origin",
+        headers: {"X-FURP-Explain": path}})
+    .then(function (r) { return r.status === 429 ? {status: "limit"} : (r.ok ? r.json() : null); })
+    .then(function (d) {
+      if (d && d.html) { box.innerHTML = d.html; box.setAttribute("data-html", "1"); }
+      else box.innerHTML = d && d.status === "limit"
+        ? "<p>Too many explanations from your connection right now. Try again in a little while.</p>"
+        : "<p>Sorry, there isn't more to explain for this page yet.</p>";
+    })
+    .catch(function () { box.textContent = "Sorry, that didn't work. Try again."; })
+    .then(function () { btn.disabled = false; });
+});
+
 // "Explain what I'm seeing" (app/explain.py): on click only, fetch a plain-English explanation of this page's data.
 document.addEventListener("click", function (e) {
   var btn = e.target.closest && e.target.closest(".explain-btn");
   if (!btn) return;
   var box = btn.parentNode.querySelector(".explain-box");
-  if (!box.hidden && box.getAttribute("data-done")) { box.hidden = true; box.removeAttribute("data-done"); btn.setAttribute("aria-expanded", "false"); return; }
-  if (box.getAttribute("data-html") && btn.getAttribute("data-ondemand")) {      // already fetched: just open it again
-    box.hidden = false; box.setAttribute("data-done", "1"); btn.setAttribute("aria-expanded", "true"); return;
-  }
+  if (!box.hidden && box.getAttribute("data-done")) { box.hidden = true; box.removeAttribute("data-done"); return; }
   box.hidden = false;
   box.textContent = "Reading this page\u2026";
   btn.disabled = true;
-  var path = btn.getAttribute("data-ondemand");
-  if (path) {
-    // Entity pages (app/autoexplain.py, owner 2026-12-03): generated on a click, by POST. The header carries the page
-    // path; the server checks the browser, the visitor cookie and the rate limits.
-    fetch("/explain/auto?u=" + encodeURIComponent(path), {method: "POST", credentials: "same-origin",
-          headers: {"X-FURP-Explain": path}})
-      .then(function (r) { return r.status === 429 ? {status: "limit"} : (r.ok ? r.json() : null); })
-      .then(function (d) {
-        if (d && d.html) {
-          box.innerHTML = d.html; box.classList.add("explain-auto"); box.setAttribute("data-html", "1");
-          btn.setAttribute("aria-expanded", "true");
-        } else {
-          box.innerHTML = d && d.status === "limit"
-            ? "<p>Too many explanations from your connection right now. Try again in a little while.</p>"
-            : "<p>Sorry, there isn't a clear explanation for this page yet.</p>";
-        }
-        box.setAttribute("data-done", "1");
-      })
-      .catch(function () { box.textContent = "Sorry, that didn't work. Try again."; })
-      .then(function () { btn.disabled = false; });
-    return;
-  }
   fetch("/explain?u=" + encodeURIComponent(btn.getAttribute("data-explain")), {credentials: "same-origin"})
     .then(function (r) { return r.status === 429 ? "<p>Too many explanations from your connection right now. Try again in a little while.</p>" : (r.ok ? r.text() : ""); })
     .then(function (h) {

@@ -121,6 +121,7 @@ def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLRe
         if autoexplain.is_entity(request.url.path):          # the cached explanation, in the HTML (owner, 2026-11-08)
             ctx.setdefault("auto_entity", True)
             ctx.setdefault("auto_explanation", autoexplain.cached_for(request.url.path))
+            ctx.setdefault("auto_deep", autoexplain.cached_for(request.url.path, "deep"))
     resp = templates.TemplateResponse(request, name, ctx, status_code=status_code)
     if status_code == 200 and not name.startswith("_"):
         from app import chat
@@ -1701,6 +1702,22 @@ async def explain_auto(request: Request, u: str = ""):
         out = autoexplain.generate(request, u)
     except Exception:  # noqa: BLE001 - an explanation never breaks anything
         log.exception("explain/auto: %s", u)
+        out = {"status": "none", "html": ""}
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/explain/more", include_in_schema=False)
+async def explain_more(request: Request, u: str = ""):
+    """"Explain more" on an entity page: the deeper Opus explanation, by POST only (a crawler following links never
+    triggers it), cached for everyone after (app/autoexplain.py, tier "deep")."""
+    from starlette.concurrency import run_in_threadpool
+    from app import autoexplain
+    if not u.startswith("/") or u.startswith("//") or len(u) > 500 or not autoexplain.is_entity(u):
+        return JSONResponse({"status": "blocked", "html": ""}, status_code=400)
+    try:
+        out = await run_in_threadpool(autoexplain.generate, request, u, "deep")
+    except Exception:  # noqa: BLE001
+        log.exception("explain/more: %s", u)
         out = {"status": "none", "html": ""}
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
 

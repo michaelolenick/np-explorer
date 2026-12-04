@@ -840,16 +840,16 @@ def details(m: dict) -> str:
     ex = m.get("explanations")
     if ex:
         out += ["", "AI EXPLANATIONS (entity pages, app/autoexplain.py)",
-                f"  {star(ex['generations'])} generated, {star(ex['cache_hits'])} served from the cache "
-                f"(hit rate {ex['cache_hit_rate_pct'] if ex['cache_hit_rate_pct'] is not None else '-'}%), "
-                f"{star(ex['human_views'])} human views, {star(ex['bots_blocked'])} bot or over-limit attempts blocked"
-                + (f", {star(ex['refused_while_stopped'])} refused while stopped" if ex["refused_while_stopped"] else ""),
-                f"  Cost today ${ex['cost_today_usd']:.2f} (cap ${ex['daily_cap_usd']:.2f}), 7-day total ${ex['cost_7_day_usd']:.2f}"
-                + ("; GENERATION IS STOPPED BY HAND (the emailed link or the resume command restarts it)" if ex["stopped"] else ""),
-                f"  \"Explain this\" button clicks {star(ex['button_clicks'])}; generations triggered by clicks {star(ex['generations'])} "
-                f"(explanations are made only on a click now); cache hits {star(ex['cache_hits'])}",
-                f"  Haiku (after the cap): {star(ex['haiku_generations'])} generated, cost ${ex['haiku_cost_usd']:.2f}"
-                + ("; new explanations are on Haiku until midnight Indianapolis time" if ex["on_haiku"] else "")]
+                f"  Baseline (Haiku, automatic): {star(ex['baseline_generations'])} generated, cost ${ex['baseline_cost_usd']:.2f}",
+                f"  \"Explain more\": {star(ex['button_clicks'])} clicks; Opus {star(ex['opus_generations'])} generated, cost ${ex['opus_cost_usd']:.2f} "
+                f"(cap ${ex['daily_cap_usd']:.2f} a day)",
+                f"  Cache hits {star(ex['cache_hits'])}; fallback to the baseline model: {star(ex['fallback_activations'])} activations, "
+                f"{star(ex['fallback_generations'])} generated, cost ${ex['fallback_cost_usd']:.2f}"
+                + ("; Opus is spent for today, Explain more runs on the baseline model until midnight Indianapolis time" if ex["on_fallback"] else ""),
+                f"  Total cost today ${ex['cost_today_usd']:.2f}, 7-day total ${ex['cost_7_day_usd']:.2f}; "
+                f"{star(ex['bots_blocked'])} bot or over-limit attempts blocked"
+                + (f", {star(ex['refused_while_stopped'])} refused while stopped" if ex["refused_while_stopped"] else "")
+                + ("; GENERATION IS STOPPED BY HAND (the emailed link or the resume command restarts it)" if ex["stopped"] else "")]
     nl = m.get("nl_usage")
     if nl:
         out += ["", "NATURAL-LANGUAGE SEARCH COST",

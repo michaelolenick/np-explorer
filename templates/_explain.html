@@ -1,18 +1,27 @@
 {#- "Explain what I'm seeing" (app/explain.py): only data pages; nothing runs until the button is clicked.
-    Entity pages (app/autoexplain.py): the cached explanation is in the HTML for everyone, search engines included.
-    When there is none (owner, 2026-12-03: on demand, not on page load) an "Explain this" button POSTs to /explain/auto
-    when clicked; the answer opens in the box below and is cached, so every later visitor sees it inline. A POST, so a
-    crawler following links never triggers one. -#}
+    Entity pages (app/autoexplain.py), two tiers (owner, 2026-12-03):
+    1. Baseline: a short explanation from a cheap model, in the HTML for everyone (search engines included) once it
+       exists. When it does not yet, a person's browser asks /explain/auto after a real interaction and it appears here.
+       Bots never cause a generation. Once written it is never regenerated.
+    2. "Explain more": a deeper Opus explanation. A POST to /explain/more on click (so a crawler following links never
+       triggers it); cached, and then rendered inline in an expandable <details> for everyone. -#}
 {%- set auto_html = auto_explanation if auto_explanation is defined else "" %}
+{%- set deep_html = auto_deep if auto_deep is defined else "" %}
 <div class="explain">
+{%- if auto_entity is defined and auto_entity %}
 {%- if auto_html %}
 <div class="explain-box explain-auto" aria-live="polite">{{ auto_html | safe }}</div>
 {%- else %}
-{%- if auto_entity is defined and auto_entity %}
-<button type="button" class="explain-btn" data-ondemand="{{ request.url.path }}" aria-expanded="false">Explain this</button>
+<div class="explain-box explain-auto" data-base="{{ request.url.path }}" hidden aria-live="polite"></div>
+{%- endif %}
+{%- if deep_html %}
+<details class="explain-more"><summary>Explain more</summary><div class="explain-box explain-deep">{{ deep_html | safe }}</div></details>
+{%- else %}
+<button type="button" class="explain-more-link" data-more="{{ request.url.path }}" aria-expanded="false">Explain more</button>
+<div class="explain-box explain-deep" hidden aria-live="polite"></div>
+{%- endif %}
 {%- else %}
 <button type="button" class="explain-btn" data-explain="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">Explain what I&rsquo;m seeing</button>
-{%- endif %}
 <div class="explain-box" hidden aria-live="polite"></div>
 {%- endif %}
 </div>

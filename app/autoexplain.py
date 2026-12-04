@@ -37,11 +37,16 @@ from app.contact import HourlyLimit
 log = logging.getLogger("np.autoexplain")
 
 TZ = ZoneInfo("America/Indianapolis")
-DAILY_CAP = float(os.environ.get("EXPLAIN_DAILY_CAP", "5"))     # $ a day on the main model; past it new text is written by Haiku
+DAILY_CAP = float(os.environ.get("EXPLAIN_DAILY_CAP", "5"))     # $ a day on Opus ("Explain more"); past it that falls back to BASE_MODEL
 HAIKU = "claude-haiku-5-5"
-PRICES = {"claude-sonnet-5-5": (2.00, 10.00), "claude-haiku-5-5": (0.10, 0.50)}    # $ per million tokens in, out
+BASE_MODEL = os.environ.get("EXPLAIN_BASE_MODEL", HAIKU)        # the automatic short explanation on every entity page
+OPUS = os.environ.get("EXPLAIN_DEEP_MODEL", "claude-opus-5-5")  # the "Explain more" explanation
+PRICES = {"claude-sonnet-5-5": (2.00, 10.00), "claude-haiku-5-5": (0.10, 0.50), "claude-opus-5-5": (4.00, 20.00)}    # $ per million tokens in, out
 ANTE_MS = 1500                            # the page must be open this long before the script asks
 HEADER = "x-furp-explain"                 # the script's header; its value is the page path
+PER_IP_DEEP = HourlyLimit(6)              # "Explain more" generations an IP may cause in an hour
+PER_VISITOR_DEEP = HourlyLimit(4)         # ... one visitor cookie
+SITEWIDE_DEEP = HourlyLimit(60)           # ... the whole site
 PER_IP = HourlyLimit(12)                  # generations an IP may cause in an hour
 PER_VISITOR = HourlyLimit(6)              # ... and one visitor cookie
 SITEWIDE = HourlyLimit(120)               # ... and the whole site (a scraper farm cannot burn the day's cap in minutes)
@@ -92,13 +97,16 @@ def cost_of(model: str, usage: dict) -> float:
 
 # --- the cache, as the page renders ----------------------------------------------------------------
 
-def cached_for(path: str) -> str:
-    """The latest cached explanation for an entity page, for the server-rendered HTML ("" when none)."""
+def cached_for(path: str, tier: str = "base") -> str:
+    """The cached explanation for an entity page, for the server-rendered HTML ("" when none). tier "base" is the
+    automatic short one (rows from before the tiers count as base: a cached baseline is never regenerated); "deep" is
+    the Opus "Explain more" text."""
     if not is_entity(path):
         return ""
+    cond = "version = 'deep'" if tier == "deep" else "version <> 'deep'"
     try:
         with db.conn() as conn:
-            row = conn.execute("SELECT html FROM nl_explain WHERE url = %s AND html <> '' ORDER BY created DESC LIMIT 1",
+            row = conn.execute(f"SELECT html FROM nl_explain WHERE url = %s AND html <> '' AND {cond} ORDER BY created DESC LIMIT 1",
                                (path,)).fetchone()
         return row["html"] if row else ""
     except Exception:  # noqa: BLE001 - never breaks a page
@@ -162,24 +170,16 @@ def day_window(day: dt.date) -> tuple[dt.datetime, dt.datetime]:
 
 
 def spent(conn, day: dt.date | None = None) -> float:
+    """Opus spend today ("Explain more" on the deep model); the cap applies to this."""
     s, e = day_window(day or today())
     row = conn.execute("""SELECT coalesce(sum(cost), 0) AS c FROM explain_log
-                          WHERE outcome = 'generated' AND model <> %s AND ts >= %s AND ts < %s""", (HAIKU, s, e)).fetchone()
-    return float(row["c"] or 0)               # the main model's spend; Haiku's is counted apart (haiku_spent)
+                          WHERE outcome = 'deep' AND model = %s AND ts >= %s AND ts < %s""", (OPUS, s, e)).fetchone()
+    return float(row["c"] or 0)
 
 
-def haiku_spent(conn, day: dt.date | None = None) -> tuple[int, float]:
-    s, e = day_window(day or today())
-    row = conn.execute("""SELECT count(*) AS n, coalesce(sum(cost), 0) AS c FROM explain_log
-                          WHERE outcome = 'generated' AND model = %s AND ts >= %s AND ts < %s""", (HAIKU, s, e)).fetchone()
-    return int(row["n"]), float(row["c"] or 0)
-
-
-def model_now(conn) -> str:
-    """The main model until today's $DAILY_CAP is spent on it, then Haiku until midnight Indianapolis time (owner, 2026-12-03:
-    when the cap is reached keep generating, on Haiku, instead of stopping)."""
-    from app import explain
-    return explain.MODEL if spent(conn) < DAILY_CAP else HAIKU
+def deep_model(conn) -> str:
+    """Opus until today's $DAILY_CAP is spent on it, then the baseline model until midnight Indianapolis time."""
+    return OPUS if spent(conn) < DAILY_CAP else BASE_MODEL
 
 
 def day_report(conn, day: dt.date | None = None) -> dict:
@@ -294,82 +294,93 @@ def human_request(request) -> str | None:
     return None
 
 
-def generate(request, path: str) -> dict:
-    """The explanation for an entity page, generating it when a person asks and the cache has no fresh one:
-    {status: cached | generated | blocked | stopped | none, html}."""
+DEEP_SYSTEM_ADD = """
+
+THIS REQUEST ASKS FOR THE FULLER EXPLANATION. The reader already has a short summary and wants more. Ignore the \
+length limit above: write 2 to 4 short paragraphs (about 120 to 250 words in all), separated by a blank line. Go beyond the \
+summary: who or what this is, how the people and organizations on the page are tied together, what the key numbers \
+mean and how they compare with each other, and why it matters. All the other rules above still apply (only names and \
+numbers from DATA, no new totals, neutral wording, no em dashes, plain text)."""
+
+
+def _paragraphs(text: str) -> str:
+    import html as html_mod
+    from app import answer
+    parts = [p.strip() for p in re.split(r"\n\s*\n", answer.no_em_dash(text)) if p.strip()]
+    return "".join(f"<p>{html_mod.escape(p)}</p>" for p in parts)
+
+
+def generate(request, path: str, tier: str = "base") -> dict:
+    """The explanation for an entity page: tier "base" (automatic, short, cheap model, written once and never redone)
+    or "deep" ("Explain more", Opus until the daily cap, then the baseline model). Only a person's browser can cause
+    either. {status: cached | generated | blocked | stopped | none, html}."""
     from app import analytics, explain
+    deep = tier == "deep"
     ip = analytics._client_ip(request)
     vid = request.cookies.get(analytics.COOKIE) or ""
     why = human_request(request)
     if why:
         return blocked(why, path, ip)
-    if not (PER_VISITOR.allow(vid) and PER_IP.allow(ip or "?") and SITEWIDE.allow("all")):
+    limits = (PER_VISITOR_DEEP.allow(vid) and PER_IP_DEEP.allow(ip or "?") and SITEWIDE_DEEP.allow("all")) if deep \
+        else (PER_VISITOR.allow(vid) and PER_IP.allow(ip or "?") and SITEWIDE.allow("all"))
+    if not limits:
         return blocked("rate limit", path, ip)
-    with db.conn() as conn:                   # a person's click on "Explain this" (reported daily)
-        _log(conn, "click", path, ip, vid)
-    # Fresh in the cache? (the data hash is checked at most every RECHECK_SECONDS per page)
-    now = time.monotonic()
-    with _lock:
-        recently = now - _checked.get(path, 0) < RECHECK_SECONDS
-    have = cached_for(path)
-    if have and recently:
+    if deep:
+        with db.conn() as conn:               # a person's click on "Explain more" (reported daily)
+            _log(conn, "click", path, ip, vid)
+    have = cached_for(path, tier)
+    if have:
         with db.conn() as conn:
             _log(conn, "cached", path, ip, vid)
         return {"status": "cached", "html": have}
     data, q = explain.page_data(path)
     if not data:
-        return {"status": "none", "html": have}
+        return {"status": "none", "html": ""}
     c = explain.compact(data)
-    version = hashlib.sha256(json.dumps(c, sort_keys=True, default=str).encode()).hexdigest()[:16]
-    key = hashlib.sha256(f"{path}|{version}|{explain.PROMPT_VERSION}".encode()).hexdigest()
+    key = hashlib.sha256(f"{'deep' if deep else 'base'}|{path}|{explain.PROMPT_VERSION if deep else ''}".encode()).hexdigest()
     with db.conn() as conn:
-        row = conn.execute("SELECT html FROM nl_explain WHERE key = %s AND html <> ''", (key,)).fetchone()
-        if row:
-            with _lock:
-                _checked[path] = now
-            _log(conn, "cached", path, ip, vid)
-            return {"status": "cached", "html": row["html"]}
-        if not enforce_cap(conn):
+        if not enforce_cap(conn):             # a manual stop only
             _log(conn, "stopped", path, ip, vid)
-            return {"status": "stopped", "html": have}
-        model = model_now(conn)
-    reply, usage = _call(path, q, c, model)
+            return {"status": "stopped", "html": ""}
+        model = deep_model(conn) if deep else BASE_MODEL
+        if deep and model != OPUS:            # Opus is spent for today: this one is written by the baseline model
+            _log(conn, "fallback", path, ip, vid, model)
+    base_text = ""
+    if deep:
+        import re as _re
+        base_text = _re.sub(r"<[^>]+>", " ", cached_for(path, "base")).strip()
+    reply, usage = _call(path, q, c, model, deep, base_text)
     text = (reply or {}).get("explanation", "").strip() if reply else ""
     from app import answer
     out = ""
     if text and answer.numbers_ok(text, c):
-        import html as html_mod
-        out = f"<p>{html_mod.escape(answer.no_em_dash(text))}</p>"
-        explain._log_flags(path, version, (reply or {}).get("flags") or [])
+        out = _paragraphs(text) if deep else f"<p>{__import__('html').escape(answer.no_em_dash(text))}</p>"
+        explain._log_flags(path, "deep" if deep else "base", (reply or {}).get("flags") or [])
     cost = cost_of(model, usage)
     with db.conn() as conn:
         conn.execute("""INSERT INTO nl_explain (key, url, version, html) VALUES (%s, %s, %s, %s)
-                        ON CONFLICT (key) DO UPDATE SET html = excluded.html, created = now()""", (key, path[:2000], version, out))
-        _log(conn, "generated", path, ip, vid, model, usage, cost)
-        enforce_cap(conn)                 # this one may have crossed the line: stop and email now, not at the next ask
-    with _lock:
-        _checked[path] = now
+                        ON CONFLICT (key) DO UPDATE SET html = excluded.html, created = now()""",
+                     (key, path[:2000], "deep" if deep else "base", out))
+        _log(conn, "deep" if deep else "generated", path, ip, vid, model, usage, cost)
     return {"status": "generated", "html": out}
 
 
-def _call(path: str, q: str, c: dict, model: str | None = None) -> tuple[dict | None, dict]:
-    """app.explain's model call, with the usage kept for the cost log."""
+def _call(path: str, q: str, c: dict, model: str | None = None, deep: bool = False, base_text: str = "") -> tuple[dict | None, dict]:
+    """app.explain's model call, with the usage kept for the cost log. The baseline runs at low effort on its small
+    model; "Explain more" at medium effort on the deep model, with the short summary in the prompt so it adds, not repeats."""
     from app import ask, explain
     import httpx
-    model = model or explain.MODEL
+    model = model or BASE_MODEL
     if not ask.enabled():
         return None, {}
-    cfg = {"format": {"type": "json_schema", "schema": explain.SCHEMA}}
-    extra = {}
-    if model != HAIKU:                        # adaptive thinking and effort are for the main model; Haiku just writes
-        cfg["effort"] = "low"
-        extra["thinking"] = {"type": "adaptive"}
+    system = explain.SYSTEM + (DEEP_SYSTEM_ADD if deep else "")
+    note = f"\nThe reader already sees this short summary (do not repeat it, add to it): {base_text}" if (deep and base_text) else ""
+    user = f"Page: {path}\nSearch typed: {q or '(none)'}{note}\n\nDATA: {json.dumps(c, default=str)}"
+    cfg = {"effort": "medium" if deep else "low", "format": {"type": "json_schema", "schema": explain.SCHEMA}}
     try:
-        r = ask.post(timeout=45, payload={"model": model, "max_tokens": 4000, **extra,
-                                          "output_config": cfg,
-                                          "system": explain.SYSTEM,
-                                          "messages": [{"role": "user", "content": f"Page: {path}\nSearch typed: {q or '(none)'}\n\n"
-                                                                                   f"DATA: {json.dumps(c, default=str)}"}]})
+        r = ask.post(timeout=90 if deep else 45, payload={"model": model, "max_tokens": 6000 if deep else 4000,
+                                                          "thinking": {"type": "adaptive"}, "output_config": cfg,
+                                                          "system": system, "messages": [{"role": "user", "content": user}]})
     except httpx.HTTPError as e:
         log.warning("autoexplain: call failed (%s)", type(e).__name__)
         return None, {}
@@ -385,9 +396,8 @@ def _call(path: str, q: str, c: dict, model: str | None = None) -> tuple[dict | 
     except ValueError:
         from app import llm_fallback as fallback
         if fallback.is_refusal_text(text):      # owner, 2026-11-12: a refusal is retried through the fallback models
-            fb = fallback.retry("autoexplain", {"model": model, "max_tokens": 4000, "system": explain.SYSTEM,
-                                                "messages": [{"role": "user", "content": f"Page: {path}\nSearch typed: {q or '(none)'}\n\n"
-                                                                                         f"DATA: {json.dumps(c, default=str)}"}]},
+            fb = fallback.retry("autoexplain", {"model": model, "max_tokens": 4000, "system": system,
+                                                "messages": [{"role": "user", "content": user}]},
                                 45, lambda b: isinstance(json.loads(fallback.text_of(b)), dict), model)
             if fb["body"]:
                 return json.loads(fallback.text_of(fb["body"])), fb["body"].get("usage") or usage
@@ -398,21 +408,28 @@ def _call(path: str, q: str, c: dict, model: str | None = None) -> tuple[dict | 
 
 def report_numbers(conn, day: dt.date) -> dict:
     s, e = day_window(day)
-    row = conn.execute("""SELECT count(*) FILTER (WHERE outcome = 'generated') AS generated,
+    row = conn.execute("""SELECT count(*) FILTER (WHERE outcome = 'generated') AS base_n,
+                                 coalesce(sum(cost) FILTER (WHERE outcome = 'generated'), 0) AS base_cost,
+                                 count(*) FILTER (WHERE outcome = 'click') AS clicks,
+                                 count(*) FILTER (WHERE outcome = 'deep' AND model = %s) AS opus_n,
+                                 coalesce(sum(cost) FILTER (WHERE outcome = 'deep' AND model = %s), 0) AS opus_cost,
+                                 count(*) FILTER (WHERE outcome = 'deep' AND model <> %s) AS deep_fallback_n,
+                                 coalesce(sum(cost) FILTER (WHERE outcome = 'deep' AND model <> %s), 0) AS deep_fallback_cost,
+                                 count(*) FILTER (WHERE outcome = 'fallback') AS fallbacks,
                                  count(*) FILTER (WHERE outcome = 'cached') AS cached,
                                  count(*) FILTER (WHERE outcome = 'blocked') AS blocked,
-                                 count(*) FILTER (WHERE outcome = 'stopped') AS stopped,
-                                 count(*) FILTER (WHERE outcome = 'click') AS clicks,
-                                 coalesce(sum(cost) FILTER (WHERE outcome = 'generated'), 0) AS cost
-                          FROM explain_log WHERE ts >= %s AND ts < %s""", (s, e)).fetchone()
-    week = conn.execute("SELECT coalesce(sum(cost), 0) AS c FROM explain_log WHERE outcome = 'generated' AND ts >= %s AND ts < %s",
-                        (s - dt.timedelta(days=6), e)).fetchone()["c"]
-    human_views = row["generated"] + row["cached"]
-    hn, hc = haiku_spent(conn, day)
-    return {"button_clicks": row["clicks"], "haiku_generations": hn, "haiku_cost_usd": round(hc, 4), "on_haiku": spent(conn, day) >= DAILY_CAP,"generations": row["generated"], "cache_hits": row["cached"], "human_views": human_views,
-            "cache_hit_rate_pct": round(100 * row["cached"] / human_views, 1) if human_views else None,
+                                 count(*) FILTER (WHERE outcome = 'stopped') AS stopped
+                          FROM explain_log WHERE ts >= %s AND ts < %s""", (OPUS, OPUS, OPUS, OPUS, s, e)).fetchone()
+    week = conn.execute("""SELECT coalesce(sum(cost), 0) AS c FROM explain_log WHERE outcome IN ('generated', 'deep')
+                           AND ts >= %s AND ts < %s""", (s - dt.timedelta(days=6), e)).fetchone()["c"]
+    total = float(row["base_cost"]) + float(row["opus_cost"]) + float(row["deep_fallback_cost"])
+    return {"baseline_generations": row["base_n"], "baseline_cost_usd": round(float(row["base_cost"]), 4),
+            "button_clicks": row["clicks"], "opus_generations": row["opus_n"], "opus_cost_usd": round(float(row["opus_cost"]), 2),
+            "fallback_activations": row["fallbacks"], "fallback_generations": row["deep_fallback_n"],
+            "fallback_cost_usd": round(float(row["deep_fallback_cost"]), 4), "cache_hits": row["cached"],
             "bots_blocked": row["blocked"], "refused_while_stopped": row["stopped"],
-            "cost_today_usd": round(float(row["cost"]) - hc, 2), "cost_7_day_usd": round(float(week), 2),
+            "cost_today_usd": round(total, 2), "cost_7_day_usd": round(float(week), 2),
+            "on_fallback": spent(conn, day) >= DAILY_CAP,
             "stopped": bool(state(conn).get("stopped_at")), "daily_cap_usd": DAILY_CAP}
 
 
