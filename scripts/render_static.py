@@ -21,7 +21,7 @@ import sys
 sys.path.insert(0, str(ROOT))
 from app import boards, colleges  # noqa: E402
 from app.fmt import current_year  # noqa: E402
-from app.config import GA_MEASUREMENT_ID, SITE_URL  # noqa: E402
+from app.config import GA_MEASUREMENT_ID, NONPROFIT_LINE, SITE_URL  # noqa: E402
 
 # Shared template context. The FastAPI app should pass the same values.
 CONTEXT = {
@@ -31,6 +31,7 @@ CONTEXT = {
     "site_url": SITE_URL,   # from .env, so the dev box renders its own address
     "github_url": "https://github.com/michaelolenick/np-explorer",
     "info_email": "info@furp.org",
+    "nonprofit_line": NONPROFIT_LINE,   # the footer line (app/config.py)
     "corrections_email": "corrections@furp.org",
     "asset_version": __import__("hashlib").sha1(
         b"".join((Path(__file__).resolve().parent.parent / "static" / n).read_bytes()
@@ -58,8 +59,6 @@ def main() -> None:
     env.globals["record_count"] = record_count.total      # the home page's record total (2026-11-13); None without a DB
     env.globals["record_short"] = record_count.short
     env.globals["ideas_token"] = contact.issue_token   # the daily-finds signup box (templates/_ideas_signup.html)
-    from app.config import NONPROFIT_LINE
-    env.globals["nonprofit_line"] = NONPROFIT_LINE      # the footer line on every page (app/config.py; owner 2026-12-03)
 
     # Render into a temp dir, then swap it in so nginx never serves a half-written site.
     tmp = Path(tempfile.mkdtemp(prefix=".public-", dir=ROOT))
