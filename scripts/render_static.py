@@ -58,6 +58,8 @@ def main() -> None:
     env.globals["record_count"] = record_count.total      # the home page's record total (2026-11-13); None without a DB
     env.globals["record_short"] = record_count.short
     env.globals["ideas_token"] = contact.issue_token   # the daily-finds signup box (templates/_ideas_signup.html)
+    from app.config import NONPROFIT_LINE
+    env.globals["nonprofit_line"] = NONPROFIT_LINE      # the footer line on every page (app/config.py; owner 2026-12-03)
 
     # Render into a temp dir, then swap it in so nginx never serves a half-written site.
     tmp = Path(tempfile.mkdtemp(prefix=".public-", dir=ROOT))
