@@ -276,7 +276,12 @@ def donate_page(request: Request):
     return render(request, "donate.html", link=link, tax_text=DONATE_TAX_TEXT, email=DONATE_EMAIL)
 
 
-@app.get("/collective", response_class=HTMLResponse)
+@app.get("/collective")
+def collective_old():
+    return RedirectResponse("/team/collective", status_code=301)
+
+
+@app.get("/team/collective", response_class=HTMLResponse)
 def collective_page(request: Request):
     return render(request, "collective.html", intro=COLLECTIVE_INTRO, countries=COLLECTIVE_COUNTRIES)
 

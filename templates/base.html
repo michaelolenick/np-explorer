@@ -82,7 +82,7 @@
 {%- if nav_current == "/boards" or nav_current.startswith("/boards/") %}{% set nav_current = "/more" %}{% endif %}
 {%- if nav_current.startswith("/institution/") or nav_current.startswith("/student-loans") or nav_current.startswith("/schools") %}{% set nav_current = "/more" %}{% endif %}
 {%- if nav_current.startswith("/politics") or nav_current.startswith("/federal-spending") or nav_current.startswith("/corporate") or nav_current.startswith("/lobbying") or nav_current.startswith("/recalls") or nav_current.startswith("/boards/politics") %}{% set nav_current = "/more" %}{% endif %}
-{%- if nav_current.startswith(("/about", "/team", "/contact", "/collective")) %}{% set nav_current = "/about" %}{% endif %}
+{%- if nav_current.startswith(("/about", "/team", "/contact")) %}{% set nav_current = "/about" %}{% endif %}
 {%- if nav_current.startswith(("/deep", "/login", "/signup")) %}{% set nav_current = "/more" %}{% endif %}
 {%- if nav_section is defined and nav_section %}{% set nav_current = nav_section %}{% endif %}
 <nav class="site-nav" aria-label="Site">
@@ -95,7 +95,7 @@
 <span class="nav-drop-menu">
 <a href="/about">About</a>
 <a href="/team">Team</a>
-<a href="/collective">The FURP Collective</a>
+<a class="nav-drop-sub" href="/team/collective">The FURP Collective</a>
 <a href="/about/news">FURP in the News</a>
 <a href="/about/daily">Daily Interesting Things</a>
 <a href="/contact">Contact</a>
