@@ -70,6 +70,7 @@ from app import slugs as _slugs  # noqa: E402
 
 templates.env.globals["entity_path"] = _slugs.canonical
 from app.config import NONPROFIT_LINE, DONATE_TAX_TEXT, DONATE_EMAIL, DONATE_PAYMENT_LINK
+from app.config import COLLECTIVE_INTRO, COLLECTIVE_COUNTRIES
 templates.env.globals.update(beta=BETA, support_email=SUPPORT_EMAIL, nonprofit_line=NONPROFIT_LINE)   # the BETA tag and footer line (app/config.BETA)
 from app import seo as _seo  # noqa: E402
 
@@ -273,6 +274,11 @@ def donate_page(request: Request):
     config: DONATE_PAYMENT_LINK), plain tax-status text. /support keeps its own Checkout buttons."""
     link = DONATE_PAYMENT_LINK if DONATE_PAYMENT_LINK.startswith("https://") else ""
     return render(request, "donate.html", link=link, tax_text=DONATE_TAX_TEXT, email=DONATE_EMAIL)
+
+
+@app.get("/collective", response_class=HTMLResponse)
+def collective_page(request: Request):
+    return render(request, "collective.html", intro=COLLECTIVE_INTRO, countries=COLLECTIVE_COUNTRIES)
 
 
 @app.get("/support", response_class=HTMLResponse)

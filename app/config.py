@@ -70,3 +70,19 @@ BOARD_MIN_REVENUE = int(os.environ.get("NP_BOARD_MIN_REVENUE", "10000000"))
 BOARD_MIN_ASSETS = int(os.environ.get("NP_BOARD_MIN_ASSETS", "50000000"))
 # Person-level boards (Revolving Door, Family Plan) are built but not shown until this is true.
 BOARDS_PERSON_LEVEL = os.environ.get("NP_BOARDS_PERSON_LEVEL", "false").lower() in ("1", "true", "yes")
+
+
+# The FURP Collective page (owner, 2026-12-04): countries where FURP collaborators are based. Countries only, no names.
+# To add one, add a line: (country, detail or ""). Shown in this order.
+COLLECTIVE_INTRO = "FURP is built by volunteers and collaborators around the world."
+COLLECTIVE_COUNTRIES = [
+    ("United States", "Indiana, Texas"),
+    ("Austria", "Vienna"),
+    ("Brazil", ""),
+    ("Canada", ""),
+    ("Ireland", ""),
+    ("North Macedonia", ""),
+    ("South Africa", ""),
+    ("Spain", "Madrid"),
+    ("United Kingdom", ""),
+]

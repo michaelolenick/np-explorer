@@ -1,0 +1,17 @@
+{% set page_path = "/collective" %}
+{% set page_title = "The FURP Collective" %}
+{% set page_description = "FURP is built by volunteers and collaborators around the world." %}
+{% extends "base.html" %}
+{% block content %}
+<h1>The FURP Collective</h1>
+
+<p>{{ intro }}</p>
+
+<ul>
+{%- for country, detail in countries %}
+<li>{{ country }}{% if detail %} ({{ detail }}){% endif %}</li>
+{%- endfor %}
+</ul>
+
+<p><a href="/contact">Join us! Let's add you!</a></p>
+{% endblock %}
