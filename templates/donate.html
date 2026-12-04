@@ -1,0 +1,23 @@
+{% set page_path = "/donate" %}
+{% set page_title = "Donate" %}
+{% set page_description = "Donate to support public records: FURP keeps billions of public records free, cross-referenced and understandable." %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Donate to support public records</h1>
+
+<p>FURP keeps billions of public records free, cross-referenced and understandable, for reporters, researchers, fundraisers and anyone else. Donations pay for servers, data and AI explanations.</p>
+
+<h2>Give</h2>
+{%- if link %}
+<p><a class="explain-btn" href="{{ link }}" rel="noopener">Donate (one-time or monthly)</a></p>
+{%- else %}
+<p><strong>[PLACEHOLDER: the Stripe Payment Link has not been set yet. The Donate button will appear here.]</strong></p>
+{%- endif %}
+<p>One-time or monthly. Suggested amounts: $25, $50, $100, or another amount.</p>
+
+<h2>Tax status</h2>
+<p>{{ tax_text }}</p>
+
+<h2>Larger gifts, grants and partnerships</h2>
+<p>Email <a href="mailto:{{ email }}">{{ email }}</a>.</p>
+{% endblock %}
