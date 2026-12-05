@@ -1,0 +1,26 @@
+{% set page_path = "/districts" %}
+{% set page_title = "US school districts" %}
+{% set page_description = "Every US public school district (" ~ (totals.n | num) ~ "): enrollment, staff, finances and poverty, from the federal Common Core of Data, Census school finance survey and SAIPE." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>US school districts</h1>
+<p>{{ page_description }}</p>
+<form class="filters" action="/districts" method="get" role="search"><label>District name <input name="q" value="{{ q }}" placeholder="e.g. Los Altos"></label> <button>Search</button></form>
+{% if q %}
+<h2>Districts matching &ldquo;{{ q }}&rdquo;</h2>
+{% if found %}<ul>{% for r in found %}<li><a href="/district/{{ r.leaid }}">{{ r.name }}</a> <span class="muted">{{ r.city or "" }}, {{ r.state }}{% if r.enrollment and r.enrollment > 0 %} &middot; {{ r.enrollment | num }} students{% endif %}</span></li>{% endfor %}</ul>
+{% else %}<p>No district matches that name.</p>{% endif %}
+{% endif %}
+<dl class="facts">
+<dt>Districts and agencies</dt><dd>{{ totals.n | num }} in {{ totals.states }} states and territories ({{ totals.regular | num }} regular local districts)</dd>
+<dt>Students</dt><dd>{{ totals.students | num }}</dd>
+</dl>
+<h2>By state</h2>
+<p>{% for r in by_state %}<a href="/districts/{{ r.st }}">{{ states.get(r.st, r.st) }}</a> {{ r.n | num }}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
+<h2>Largest districts</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>District</th><th>City</th><th>State</th><th class="n">Students</th></tr></thead>
+<tbody>{% for r in biggest %}<tr><td><a href="/district/{{ r.leaid }}">{{ r.name }}</a></td><td>{{ r.city or "" }}</td><td>{{ r.state }}</td><td class="n">{{ r.enrollment | num }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Source: the <a href="{{ kd.SOURCE }}" rel="noopener">Urban Institute Education Data Portal</a>, which republishes the National Center for Education Statistics Common Core of Data, the Census Bureau&rsquo;s school system finance survey (F-33) and Small Area Income and Poverty Estimates (SAIPE). Public data.</p>
+{% endblock %}

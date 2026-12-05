@@ -1,0 +1,13 @@
+{% set page_path = "/districts/" ~ st %}
+{% set page_title = state ~ " school districts" %}
+{% set page_description = "All " ~ (total | num) ~ " public school districts and education agencies in " ~ state ~ ", by enrollment." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/districts">US school districts</a></p>
+<h1>{{ state }} school districts <span class="muted">{{ total | num }}</span></h1>
+<div class="scroll"><table class="sortable"><thead><tr><th>District</th><th>City</th><th>County</th><th class="n">Schools</th><th class="n">Students</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td><a href="/district/{{ r.leaid }}">{{ r.name }}</a></td><td>{{ r.city or "" }}</td><td>{{ r.county or "" }}</td><td class="n">{{ kd.clean(r.schools) | num if kd.clean(r.schools) is not none else "" }}</td><td class="n">{{ kd.clean(r.enrollment) | num if kd.clean(r.enrollment) is not none else "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% if pages > 1 %}<p>Page {{ page }} of {{ pages }}{% if page > 1 %} &middot; <a href="/districts/{{ st }}?page={{ page - 1 }}">previous</a>{% endif %}{% if page < pages %} &middot; <a href="/districts/{{ st }}?page={{ page + 1 }}">next</a>{% endif %}</p>{% endif %}
+{% endblock %}

@@ -1,0 +1,56 @@
+{% set page_path = "/district/" ~ d.leaid %}
+{% set page_title = d.lea_name ~ " (" ~ d.state_location ~ ")" %}
+{% set page_description = d.lea_name ~ ", " ~ (d.city_location or "") ~ ", " ~ state_name ~ ": " ~ ((kd.clean(d.enrollment) | num ~ " students, ") if kd.clean(d.enrollment) is not none else "") ~ "staff, finances and poverty estimates from federal public data." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{%- set c = kd.clean %}
+<p class="muted"><a href="/districts">US school districts</a> &middot; <a href="/districts/{{ d.state_location }}">{{ state_name }}</a></p>
+<h1>{{ d.lea_name }}</h1>
+<dl class="facts">
+<dt>Where</dt><dd>{{ d.street_location or "" }}{% if d.street_location %}, {% endif %}{{ d.city_location or "" }}, {{ d.state_location }} {{ d.zip_location or "" }}{% if d.county_name %} &middot; {{ d.county_name }}{% endif %}</dd>
+{% if d.phone %}<dt>Phone</dt><dd>{{ d.phone }}</dd>{% endif %}
+{% if agency %}<dt>Type</dt><dd>{{ agency }}</dd>{% endif %}
+{% if c(d.enrollment) is not none %}<dt>Students</dt><dd>{{ c(d.enrollment) | num }}{% if c(d.number_of_schools) is not none %} in {{ c(d.number_of_schools) | num }} school{{ "" if c(d.number_of_schools) == 1 else "s" }}{% endif %}</dd>{% endif %}
+{% if d.lowest_grade_offered is not none and d.highest_grade_offered is not none %}<dt>Grades</dt><dd>{{ d.lowest_grade_offered }} to {{ d.highest_grade_offered }} <span class="muted">(coded: -1 pre-K, 0 kindergarten, 13 adult)</span></dd>{% endif %}
+{% if c(d.teachers_total_fte) is not none %}<dt>Teachers</dt><dd>{{ "{:,.0f}".format(c(d.teachers_total_fte)) }} full-time equivalent{% if c(d.enrollment) %} ({{ "%.1f"|format(c(d.enrollment) / c(d.teachers_total_fte)) }} students per teacher){% endif %}</dd>{% endif %}
+{% if c(d.staff_total_fte) is not none %}<dt>All staff</dt><dd>{{ "{:,.0f}".format(c(d.staff_total_fte)) }} full-time equivalent</dd>{% endif %}
+{% if c(d.spec_ed_students) is not none %}<dt>Special education</dt><dd>{{ c(d.spec_ed_students) | num }} students</dd>{% endif %}
+{% if c(d.english_language_learners) is not none %}<dt>English learners</dt><dd>{{ c(d.english_language_learners) | num }} students</dd>{% endif %}
+<dt>Federal ID</dt><dd>NCES {{ d.leaid }}{% if d.state_leaid %} &middot; state {{ d.state_leaid }}{% endif %}</dd>
+</dl>
+
+{% if fin %}
+<h2>Money, fiscal year {{ fin.year }}</h2>
+<div class="scroll"><table><thead><tr><th></th><th class="n">Amount</th></tr></thead><tbody>
+{% for label, key in [("Revenue, all sources", "rev_total"), ("From local sources", "rev_local_total"), ("Local property tax", "rev_local_prop_tax"), ("From the state", "rev_state_total"), ("From the federal government", "rev_fed_total"), ("Spending, all", "exp_total"), ("Spending on instruction", "exp_current_instruction_total"), ("Salaries", "salaries_total"), ("Long-term debt at year end", "debt_longterm_outstand_end_fy")] %}
+{% if c(fin[key]) is not none %}<tr><td>{{ label }}</td><td class="n">${{ "{:,.0f}".format(c(fin[key])) }}</td></tr>{% endif %}{% endfor %}
+{% if c(fin.exp_total) and c(fin.enrollment_fall_responsible) %}<tr><td>Spending per student</td><td class="n">${{ "{:,.0f}".format(c(fin.exp_total) / c(fin.enrollment_fall_responsible)) }}</td></tr>{% endif %}
+</tbody></table></div>
+<p class="muted">Census Bureau annual survey of school system finances (F-33), fiscal year {{ fin.year }}.</p>
+{% endif %}
+
+{% if pov and c(pov.est_population_5_17) %}
+<h2>Poverty in the district</h2>
+<p>About {{ "{:,.0f}".format(pov.est_population_5_17) }} children aged 5 to 17 live in the district{% if pov.est_population_5_17_poverty_pct is not none %}; an estimated {{ "%.1f"|format(pov.est_population_5_17_poverty_pct * 100) }}% are in poverty{% endif %} ({{ pov.year }} SAIPE estimate).</p>
+{% endif %}
+
+{% set area_sec = census.section("district", d.leaid, zip5=d.zip_location, city=d.city_location, state=d.state_location) if census is defined else none %}{% include "_census_area_section.html" %}
+
+{% if orgs %}
+<h2>Nonprofits that support {{ d.lea_name }}</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Organization</th><th>City</th><th class="n">Revenue</th><th class="n">Year</th></tr></thead>
+<tbody>{% for o in orgs %}<tr><td><a href="/org/{{ o.ein }}">{{ o.name }}</a></td><td>{{ o.city or "" }}</td><td class="n">{% if o.revenue is not none %}{{ o.revenue | money }}{% endif %}</td><td class="n">{{ o.year or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Matched by the district&rsquo;s place name and a school-support word in the organization&rsquo;s name, in the same state. A name match, not a confirmed link.</p>
+{% endif %}
+{% if people %}
+<h2>People at those nonprofits</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Person</th><th>Title</th><th>Organization</th><th class="n">Years</th><th class="n">Pay, latest year</th></tr></thead>
+<tbody>{% for p in people %}<tr><td><a href="/person/{{ p.cluster_id }}">{{ p.display_name }}</a></td><td>{{ p.latest_title or "" }}</td><td><a href="/org/{{ p.ein }}">{{ p.org_name }}</a></td><td class="n">{{ p.first_year }}{% if p.last_year != p.first_year %} to {{ p.last_year }}{% endif %}</td><td class="n">{% if p.comp_reported and p.latest_pay is not none %}{{ p.latest_pay | money }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p><a href="/search?q={{ d.lea_name | urlencode }}+foundation">Search for nonprofits and foundations that support {{ d.lea_name }}</a></p>
+{% if nearby %}<h2>Other districts in {{ d.county_name }}</h2>
+<p>{% for r in nearby %}<a href="/district/{{ r.leaid }}">{{ r.name }}</a>{% if c(r.enrollment) is not none %} {{ c(r.enrollment) | num }}{% endif %}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>{% endif %}
+<p class="muted">Source: the <a href="{{ kd.SOURCE }}" rel="noopener">Urban Institute Education Data Portal</a> (National Center for Education Statistics Common Core of Data, Census F-33, SAIPE). Public data.</p>
+{% endblock %}

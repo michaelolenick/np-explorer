@@ -244,7 +244,7 @@ def _pair_orgs(pairs: list[dict], skip: set) -> list[dict]:
 
 def _schools(q: str) -> list[dict]:
     try:
-        return colleges.search(q, 5)
+        return colleges.search(q, 5) + districts_mod.search(q, 5)
     except Exception:  # noqa: BLE001 - schools are an extra; never fail a search
         log.exception("search: schools")
         return []
@@ -1630,6 +1630,8 @@ templates.env.globals["fara"] = fara_mod                   # _person_fara.html, 
 templates.env.globals["fara_public"] = fara_mod.PUBLIC
 from app import ipos as ipos_mod  # noqa: E402  (IPO registrations, S-1 and F-1: app/ipos.py; owner, 2026-11-12)
 app.include_router(ipos_mod.router)                       # /ipos, /ipos/filings, /ipos/companies, /ipos/by/..., /ipos/<cik>
+from app import districts as districts_mod  # noqa: E402  (US school districts: app/districts.py, loader/k12.py)
+app.include_router(districts_mod.router)                   # /districts, /districts/<state>, /district/<leaid>
 from app import maib as maib_mod  # noqa: E402  (UK marine accidents, MAIB open data: app/maib.py)
 app.include_router(maib_mod.router)                       # /maib, /maib/occurrences, /maib/occurrence/<id>
 from app import s1_xref as s1_xref_mod  # noqa: E402  (people and holders named in S-1s: app/s1_xref.py)
