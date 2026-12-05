@@ -18,8 +18,10 @@ def test_menu_has_schools_under_more_data():
     assert links[1] == ("/nearby", "Nearby + Similar")       # then Fake People (class=, not matched here)
     assert links[2] == ("/categories", "Nonprofits by category")   # after Dreamer (its BETA tag is not matched here); owner, 2026-11-05
     assert links[3] == ("/boards", "Leaderboards")             # moved under Research (owner, 2026-11-28)
-    assert links[4:8] == [("/schools/990s", "School 990s"), ("/schools/pay", "School pay data"),
-                         ("/schools/student-loans", "Student loan data"), ("/schools", "All school data")]
+    assert links[4:9] == [("/schools/990s", "School 990s"), ("/schools/pay", "School pay data"),
+                         ("/schools/student-loans", "Student loan data"),
+                         ("/districts", "School districts directory (K-12)"),   # owner, 2026-12-05
+                         ("/schools", "All school data")]
     assert "<summary>Schools</summary>" not in html          # no separate top-level Schools menu
     assert "/static/nav.js" in html
 
