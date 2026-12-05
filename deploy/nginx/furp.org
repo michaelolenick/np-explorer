@@ -28,7 +28,7 @@ server {
     client_header_timeout 10s;
     keepalive_timeout 30s;
     send_timeout 30s;
-    limit_conn np_conn 20;
+    limit_conn np_conn 300;     # 2026-12-05: was 20 per IP; now far above any office network
 
     access_log /var/log/nginx/access.log;
     access_log /var/log/nginx/np-limited.log np_limited if=$np_limited;
@@ -39,12 +39,7 @@ server {
         return 301 https://furp.org$request_uri;
     }
 
-    if ($np_block_ua) {
-        return 403;
-    }
-    if ($np_block_ref) {
-        return 403;
-    }
+    # 2026-12-05: the user-agent and bare-Referer 403 rules were removed (docs/removed-protection-2026-12-05/).
 
     # No add_header inside locations below: that would drop these headers.
     add_header X-Content-Type-Options "nosniff" always;
@@ -59,10 +54,7 @@ server {
     # Search, person and Ask pages (and their JSON): 30 a minute, burst 10. Popups: 120 a minute.
     # Google and Bing crawlers (by published IP range) skip those and get 600 a minute: np-limits.conf.
     location ~ ^/(search|person/|contractors|ask|api/search|api/person/) {
-        limit_req zone=np_scrape burst=20 nodelay;      # the no-Referer person-page scraper: np-limits.conf (2026-11-12)
-        limit_req zone=np_heavy burst=10 nodelay;
-        limit_req zone=np_frag burst=30 nodelay;
-        limit_req zone=np_crawl burst=200 nodelay;
+        limit_req zone=np_ceiling burst=600 nodelay;
         include /etc/nginx/snippets/np-proxy.conf;
     }
 
@@ -72,7 +64,7 @@ server {
     location ~ ^/space/[^/]+/upload$ {
         client_max_body_size 2200m;     # 2 GB uploads (owner, 2026-11-12)
         client_body_timeout 600s;
-        limit_req zone=np_dynamic burst=30 nodelay;
+        limit_req zone=np_ceiling burst=600 nodelay;
         proxy_pass http://np_explorer;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -84,8 +76,7 @@ server {
         proxy_intercept_errors off;
     }
     location / {
-        limit_req zone=np_dynamic burst=30 nodelay;
-        limit_req zone=np_crawl burst=200 nodelay;
+        limit_req zone=np_ceiling burst=600 nodelay;
         include /etc/nginx/snippets/np-proxy.conf;
     }
 

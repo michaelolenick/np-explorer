@@ -1,0 +1,185 @@
+# furp.org (formerly strategystudio.org, which now redirects here)
+# The FastAPI app (np-explorer.service, 127.0.0.1:8000) serves every page.
+# nginx serves /static, the root icon/robots files and the nightly sitemaps
+# itself, and falls back to the pre-rendered public/500.html if the app is down.
+# Rate limits, connection limits and the bad-agent list: np-limits.conf, np-bad-agents.conf.
+
+upstream np_explorer {
+    server 127.0.0.1:8000;
+}
+
+server {
+    server_name furp.org www.furp.org;
+
+    # HTTP/2 (2026-11-12): one connection per visitor for the page and its assets; nginx 1.24 syntax.
+    listen [::]:443 ssl http2 ipv6only=on;
+    listen 443 ssl http2;
+    ssl_certificate /etc/letsencrypt/live/furp.org/fullchain.pem; 
+    ssl_certificate_key /etc/letsencrypt/live/furp.org/privkey.pem; 
+    include /etc/letsencrypt/options-ssl-nginx.conf; 
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem; 
+
+    root /home/michael/np-explorer/public;
+    index index.html;
+    charset utf-8;
+    # Small requests only (the contact form is the one POST), short timeouts, 20 connections per IP.
+    client_max_body_size 64k;
+    client_body_timeout 10s;
+    client_header_timeout 10s;
+    keepalive_timeout 30s;
+    send_timeout 30s;
+    limit_conn np_conn 20;
+
+    access_log /var/log/nginx/access.log;
+    access_log /var/log/nginx/np-limited.log np_limited if=$np_limited;
+    access_log /var/log/nginx/np-bots.log np_bots if=$np_bot_ua;
+
+    # One canonical host: www redirects to the bare domain (one copy of every page for search engines).
+    if ($host = www.furp.org) {
+        return 301 https://furp.org$request_uri;
+    }
+
+    if ($np_block_ua) {
+        return 403;
+    }
+    if ($np_block_ref) {
+        return 403;
+    }
+
+    # No add_header inside locations below: that would drop these headers.
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "same-origin" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; object-src 'none'" always;
+
+    error_page 403 =404 /404.html;
+    error_page 429 /429.html;
+    error_page 502 503 504 /500.html;
+
+    # Search, person and Ask pages (and their JSON): 30 a minute, burst 10. Popups: 120 a minute.
+    # Google and Bing crawlers (by published IP range) skip those and get 600 a minute: np-limits.conf.
+    location ~ ^/(search|person/|contractors|ask|api/search|api/person/) {
+        limit_req zone=np_scrape burst=20 nodelay;      # the no-Referer person-page scraper: np-limits.conf (2026-11-12)
+        limit_req zone=np_heavy burst=10 nodelay;
+        limit_req zone=np_frag burst=30 nodelay;
+        limit_req zone=np_crawl burst=200 nodelay;
+        include /etc/nginx/snippets/np-proxy.conf;
+    }
+
+    # Every other dynamic page: 120 a minute, burst 30.
+    # The FURP space (app/space.py; owner, 2026-11-11): uploads of up to 256 MB a file. The app caps each file;
+    # the proxy snippet's 60 s read timeout is too short for a large upload, so its lines are repeated here.
+    location ~ ^/space/[^/]+/upload$ {
+        client_max_body_size 2200m;     # 2 GB uploads (owner, 2026-11-12)
+        client_body_timeout 600s;
+        limit_req zone=np_dynamic burst=30 nodelay;
+        proxy_pass http://np_explorer;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 600s;
+        proxy_request_buffering off;
+        proxy_intercept_errors off;
+    }
+    location / {
+        limit_req zone=np_dynamic burst=30 nodelay;
+        limit_req zone=np_crawl burst=200 nodelay;
+        include /etc/nginx/snippets/np-proxy.conf;
+    }
+
+    location = /404.html { internal; }
+    location = /500.html { internal; }
+    location = /429.html {
+        internal;
+        # add_header here replaces the server-level headers, so repeat them.
+        add_header Retry-After 60 always;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "same-origin" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; object-src 'none'" always;
+    }
+
+    # Sitemap index and per-type sitemaps, rebuilt nightly (loader/sitemap.py).
+    location = /sitemap.xml {
+        root /data/sitemaps;
+        try_files /sitemap.xml @static_sitemap;
+        expires 1h;
+    }
+
+    location @static_sitemap {
+        root /home/michael/np-explorer/static;
+        try_files /sitemap.xml =404;
+    }
+
+    location /sitemaps/ {
+        alias /data/sitemaps/;
+        types { application/gzip gz; }
+        expires 1h;
+    }
+
+    # Static files: no rate limit, long cache. style.css and site.js are linked with ?v=<hash>,
+    # so a change reaches browsers at once.
+    location /static/ {
+        alias /home/michael/np-explorer/static/;
+        expires 365d;
+    }
+
+    location ~ "^/(favicon\.ico|favicon\.svg|apple-touch-icon\.png|robots\.txt|BingSiteAuth\.xml|[0-9a-f]{32}\.txt)$" {
+        root /home/michael/np-explorer/static;
+        expires 30d;
+    }
+
+    location = /site.webmanifest {
+        root /home/michael/np-explorer/static;
+        default_type application/manifest+json;
+        expires 7d;
+    }
+}
+
+# The old domain: everything moves to furp.org with the same path (301, so search engines carry rankings over).
+# The Stripe webhook stays here, unredirected: Stripe does not follow redirects, and its endpoint is registered
+# under this address. The certificate is still renewed (nginx authenticator) so HTTPS links keep redirecting.
+server {
+    server_name strategystudio.org www.strategystudio.org;
+    listen [::]:443 ssl http2;
+    listen 443 ssl http2;
+    ssl_certificate /etc/letsencrypt/live/strategystudio.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/strategystudio.org/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+    client_max_body_size 64k;
+
+    location = /stripe/webhook {
+        include /etc/nginx/snippets/np-proxy.conf;
+    }
+
+    # ?moved=1 shows a one-line notice that the site has a new address (templates/base.html).
+    location / {
+        set $moved_sep "?";
+        if ($args) { set $moved_sep "&"; }
+        return 301 https://furp.org$request_uri${moved_sep}moved=1;
+    }
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name furp.org www.furp.org;
+    # Certificate renewal (certbot webroot) for furp.org.
+    location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+    location / { return 301 https://furp.org$request_uri; }
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name strategystudio.org www.strategystudio.org;
+    location / {
+        set $moved_sep "?";
+        if ($args) { set $moved_sep "&"; }
+        return 301 https://furp.org$request_uri${moved_sep}moved=1;
+    }
+}

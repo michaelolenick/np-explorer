@@ -86,7 +86,7 @@ templates.env.globals.update(asset_version=_asset_version(), site_url=SITE_URL, 
                              search_types=SEARCH_TYPES, boards=boards, nl_examples=NL_EXAMPLES_HOME)
 # nginx serves /static in production; this is for local runs.
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
-limiter = RateLimiter()
+limiter = RateLimiter(rate=10, burst=300)   # 2026-12-05: was about 1 a second; one high ceiling (owner, urgent)
 
 STATIC_PAGES = {"/": "index.html", "/about": "about.html", "/data": "data.html", "/privacy": "privacy.html",
                 "/terms": "terms.html", "/support": "support.html", "/team": "team.html"}
@@ -1412,7 +1412,7 @@ async def api_rate_limit(request: Request, call_next):
     if (request.url.path.startswith("/api/") and not request.url.path.startswith("/api/docs")
             and request.url.path != "/api/openapi.json") or request.url.path == "/mcp":
         if not limiter.allow(_client_ip(request)):
-            return JSONResponse({"error": "rate limited; slow down to about one request a second"},
+            return JSONResponse({"error": "rate limited; this is an extreme-volume ceiling, please slow down (contact info@furp.org if this is a mistake)"},
                                 status_code=429, headers={"Retry-After": "5"})
     return await call_next(request)
 
