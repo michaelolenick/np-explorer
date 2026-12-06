@@ -1,0 +1,22 @@
+{% set page_path = "/maib/reasons" %}
+{% set page_title = "Reasons for UK marine accidents" %}
+{% set page_description = "Why UK ships, fishing boats and small craft have accidents: fatigue, poor lookout, machinery failure, stability, weather and more, read from the investigators' conclusions in each MAIB report. Most reports have more than one reason." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/maib">UK marine accidents (MAIB)</a></p>
+<h1>Reasons</h1>
+<p>{{ page_description }}</p>
+<p>{{ tot.with_reason | num }} of {{ tot.docs | num }} documents have at least one reason; {{ tot.concl_docs | num }} of those come from a report&rsquo;s own conclusions. The rest are weaker, from the text of shorter documents. Reasons are read by rules, not by a person, so check the report before relying on one.</p>
+{% for g, items in groups.items() %}
+<h2>{{ g }}</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Reason</th><th class="n">Documents</th><th class="n">In conclusions</th></tr></thead>
+<tbody>{% for r in items %}<tr><td><a href="/maib/reason/{{ r.slug }}">{{ r.label }}</a></td><td class="n">{{ r.docs | num }}</td><td class="n">{{ r.concl | num }}</td></tr>{% endfor %}</tbody></table></div>
+{% endfor %}
+{% if pairs %}
+<h2>Reasons that often go together</h2>
+<ul>{% for p in pairs %}<li><a href="/maib/reason/{{ p.a.slug }}">{{ p.a.label }}</a> and <a href="/maib/reason/{{ p.b.slug }}">{{ p.b.label }}</a> <span class="muted">{{ p.n | num }} documents</span></li>{% endfor %}</ul>
+{% endif %}
+<p class="muted">Source: UK Marine Accident Investigation Branch on GOV.UK, Open Government Licence v3.0. <a href="/maib/reports">All reports and publications</a>, filterable by reason.</p>
+{% endblock %}

@@ -60,3 +60,29 @@ def test_entities_index_menu_and_cross_links():
         assert f'href="{href}"' in home, href
     hub = c.get("/maib").text
     assert 'id="ports"' in hub and 'id="flags"' in hub and "/maib/entities?kind=vessel" in hub
+
+
+def test_reasons_pages_menu_and_report_links():
+    db.pool.open(wait=True)
+    with db.conn() as conn:
+        if not conn.execute("SELECT to_regclass('maib.document_reasons') AS t").fetchone()["t"]:
+            pytest.skip("MAIB reasons not built")
+        row = conn.execute("""SELECT d.slug, r.reason FROM maib.document_reasons r JOIN maib.documents d USING (link)
+                              WHERE d.slug IS NOT NULL AND r.basis = 'conclusions' LIMIT 1""").fetchone()
+    if not row:
+        pytest.skip("no reasons")
+    from app.main import app
+    c = TestClient(app)
+    hub = c.get("/maib/reasons")
+    assert hub.status_code == 200 and f"/maib/reason/{row['reason']}" in hub.text
+    page = c.get(f"/maib/reason/{row['reason']}")
+    assert page.status_code == 200 and f"/maib/report/{row['slug']}" in page.text
+    assert c.get(f"/maib/reason/{row['reason']}?basis=conclusions&page=2").status_code == 200
+    assert c.get("/maib/reason/not-a-reason").status_code == 404
+    assert c.get("/maib/reason/Bad_Slug").status_code == 404
+    rep = c.get(f"/maib/report/{row['slug']}").text
+    assert f"/maib/reason/{row['reason']}" in rep
+    flt = c.get(f"/maib/reports?reason={row['reason']}")
+    assert flt.status_code == 200 and f"/maib/report/{row['slug']}" in flt.text
+    assert c.get("/maib/reports?reason=bogus").status_code == 200
+    assert 'href="/maib/reasons"' in c.get("/about").text

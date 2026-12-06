@@ -1,0 +1,19 @@
+{% set page_path = "/maib/reason/" ~ r.slug %}
+{% set page_title = r.label ~ ": UK marine accidents" %}
+{% set page_description = "MAIB reports where the reason was " ~ (r.label | lower) ~ ": " ~ (total | num) ~ " documents, with the other reasons each one has, the vessels and companies named, and the investigators' own words." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/maib">UK marine accidents (MAIB)</a> &middot; <a href="/maib/reasons">Reasons</a></p>
+<h1>{{ r.label }} <span class="muted">{{ total | num }}</span></h1>
+<p>{{ r.group }}. Documents where this was a reason, newest first. <a href="/maib/reports?reason={{ r.slug }}">Filter these by kind, year or vessel type</a>.</p>
+<p class="muted">Show: <a href="/maib/reason/{{ r.slug }}">all</a> &middot; <a href="/maib/reason/{{ r.slug }}?basis=conclusions">in the report&rsquo;s conclusions</a> &middot; <a href="/maib/reason/{{ r.slug }}?basis=text">mentioned in the text only (weaker)</a></p>
+{% if alongside %}<p>Often found with: {% for a in alongside %}<a href="/maib/reason/{{ a.slug }}">{{ a.label }}</a> <span class="muted">{{ a.n | num }}</span>{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>{% endif %}
+{% if by_year %}<p class="muted">By year: {% for y in by_year %}{{ y.y }} {{ y.n }}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>{% endif %}
+<div class="scroll"><table class="sortable"><thead><tr><th>Date</th><th>Title</th><th>Vessel type</th><th>Basis</th><th>Other reasons</th></tr></thead>
+<tbody>{% for x in rows %}<tr><td>{{ (x.date_of_occurrence or x.published.date()) if (x.date_of_occurrence or x.published) else "" }}</td><td><a href="/maib/report/{{ x.slug }}">{{ x.title }}</a>{% if x.evidence %}<br><span class="muted">{{ x.evidence }}</span>{% endif %}</td><td>{{ (x.vessel_types or []) | join(", ") | replace("-", " ") }}</td><td>{{ "conclusions" if x.basis == "conclusions" else "text" }}</td><td>{% for k in (x.others or "").split(",") if k and k in defs %}<a href="/maib/reason/{{ k }}">{{ defs[k].label }}</a>{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>{% endfor %}</tbody></table></div>
+{% set base = "/maib/reason/" ~ r.slug ~ "?" ~ ("basis=" ~ basis if basis else "") %}
+{% if pages > 1 %}<p>Page {{ page }} of {{ pages }}{% if page > 1 %} &middot; <a href="{{ base }}&amp;page={{ page - 1 }}">previous</a>{% endif %}{% if page < pages %} &middot; <a href="{{ base }}&amp;page={{ page + 1 }}">next</a>{% endif %}</p>{% endif %}
+<p class="muted">Source: UK Marine Accident Investigation Branch on GOV.UK, Open Government Licence v3.0. Reasons are read by rules from the text; check the report before relying on one.</p>
+{% endblock %}

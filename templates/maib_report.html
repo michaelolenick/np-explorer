@@ -17,6 +17,11 @@
 <dt>On GOV.UK</dt><dd><a href="https://www.gov.uk{{ d.link }}" rel="noopener">{{ d.link }}&nbsp;&#8599;</a></dd>
 {% for o in occ %}<dt>In the incident data</dt><dd><a href="/maib/occurrence/{{ o.occurrence_id }}">{{ o.short_description }}</a></dd>{% endfor %}
 </dl>
+{% if reasons %}
+<h2>Reasons <span class="muted">{{ reasons | length }}</span></h2>
+<p class="muted">Why it happened, read by rules from {% if reasons[0].basis == "conclusions" %}the report&rsquo;s own conclusions{% else %}the text of this document{% endif %}. A report can have several reasons. Each links to every document with that reason.</p>
+<ul>{% for r in reasons %}<li><a href="/maib/reason/{{ r.slug }}">{{ r.label }}</a> <span class="muted">{{ "in the conclusions" if r.basis == "conclusions" else "mentioned in the text (weaker)" }}; {{ r.n_docs | num }} documents</span>{% if r.evidence %}<br><span class="muted">{{ r.evidence }}</span>{% endif %}</li>{% endfor %}</ul>
+{% endif %}
 {% for kind in ["vessel", "company", "person"] %}{% set items = groups[kind] %}{% if items %}
 <h2>{{ kind_labels[kind] }} named <span class="muted">{{ items | length }}</span></h2>
 <div class="scroll"><table class="sortable"><thead><tr><th>Name</th><th>{{ "Type" if kind == "vessel" else "Role" }}</th>{% if kind == "vessel" %}<th>Details</th>{% endif %}<th class="n">MAIB documents naming it</th><th>More</th></tr></thead>
@@ -27,5 +32,5 @@
 <ul>{% for m in matched %}<li><a href="{{ m.url }}">{{ m.name }}</a> <span class="muted">{{ m.label }}. {{ m.how }}</span></li>{% endfor %}</ul>
 <p class="muted">Companies are matched to other records by name, so check that a match is the same organisation.</p>
 {% endif %}
-<p class="muted">Source: UK Marine Accident Investigation Branch on GOV.UK, Open Government Licence v3.0. Names were read from the report&rsquo;s own vessel-details table; check the report before relying on them.</p>
+<p class="muted">Source: UK Marine Accident Investigation Branch on GOV.UK, Open Government Licence v3.0. Names were read from the report&rsquo;s own vessel-details table and reasons from its conclusions, both by rules; check the report before relying on them.</p>
 {% endblock %}

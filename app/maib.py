@@ -188,8 +188,15 @@ def _slug_of_url(url: str | None) -> str | None:
     return re.sub(r"[^a-z0-9-]+", "-", url.rstrip("/").split("/")[-1].lower()) or None
 
 
-def reports(q: str, fmt: str, year: str, vtype: str, page: int) -> dict | None:
+def _reasons_ok(conn) -> bool:
+    return conn.execute("SELECT to_regclass('maib.document_reasons') AS t").fetchone()["t"] is not None
+
+
+def reports(q: str, fmt: str, year: str, vtype: str, page: int, reason: str = "") -> dict | None:
     where, args = ["d.slug IS NOT NULL"], []
+    if reason:
+        where.append("EXISTS (SELECT 1 FROM maib.document_reasons r WHERE r.link = d.link AND r.reason = %s)")
+        args.append(reason)
     if fmt:
         where.append("d.format = %s")
         args.append(fmt)
@@ -218,6 +225,60 @@ def reports(q: str, fmt: str, year: str, vtype: str, page: int) -> dict | None:
             "types": [r["k"] for r in types], "years": [r["y"] for r in years if r["y"]]}
 
 
+def _reason_defs() -> dict:
+    from loader.maib_reasons import REASONS
+    return {s: {"slug": s, "label": l, "group": g} for s, l, g, _ in REASONS}
+
+
+def reasons_hub() -> dict | None:
+    """Every reason with the number of documents (and of full investigation reports with it in their conclusions)."""
+    defs = _reason_defs()
+    with db.conn() as conn:
+        if not _docs_ok(conn) or not _reasons_ok(conn):
+            return None
+        counts = {r["reason"]: r for r in conn.execute("""SELECT reason, count(*) AS docs, count(*) FILTER (WHERE basis = 'conclusions') AS concl
+                 FROM maib.document_reasons GROUP BY 1""").fetchall()}
+        tot = conn.execute("""SELECT count(DISTINCT link) AS with_reason, (SELECT count(*) FROM maib.documents WHERE slug IS NOT NULL) AS docs,
+                 (SELECT count(DISTINCT link) FROM maib.document_reasons WHERE basis = 'conclusions') AS concl_docs FROM maib.document_reasons""").fetchone()
+        pairs = conn.execute("""SELECT a.reason AS a, b.reason AS b, count(*) AS n FROM maib.document_reasons a
+                 JOIN maib.document_reasons b ON a.link = b.link AND a.reason < b.reason GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 12""").fetchall()
+    groups: dict[str, list] = {}
+    for slug, d in defs.items():
+        c = counts.get(slug)
+        if c:
+            groups.setdefault(d["group"], []).append({**d, "docs": c["docs"], "concl": c["concl"]})
+    for g in groups.values():
+        g.sort(key=lambda x: -x["docs"])
+    return {"groups": dict(sorted(groups.items(), key=lambda kv: -sum(x["docs"] for x in kv[1]))), "tot": tot,
+            "pairs": [{"a": defs[p["a"]], "b": defs[p["b"]], "n": p["n"]} for p in pairs]}
+
+
+def reason(slug: str, page: int, basis: str) -> dict | None:
+    defs = _reason_defs()
+    if slug not in defs:
+        return None
+    where, args = ["r.reason = %s", "d.slug IS NOT NULL"], [slug]
+    if basis in ("conclusions", "text"):
+        where.append("r.basis = %s")
+        args.append(basis)
+    w = " AND ".join(where)
+    with db.conn() as conn:
+        if not _docs_ok(conn) or not _reasons_ok(conn):
+            return None
+        total = conn.execute(f"SELECT count(*) AS n FROM maib.document_reasons r JOIN maib.documents d USING (link) WHERE {w}", args).fetchone()["n"]
+        rows = conn.execute(f"""SELECT d.slug, d.title, d.format, d.description, d.published, d.date_of_occurrence, d.vessel_types, r.basis, r.hits, r.evidence,
+                  (SELECT string_agg(o.reason, ',' ORDER BY o.basis, o.hits DESC) FROM maib.document_reasons o WHERE o.link = d.link AND o.reason <> r.reason) AS others
+                  FROM maib.document_reasons r JOIN maib.documents d USING (link) WHERE {w}
+                  ORDER BY coalesce(d.date_of_occurrence, d.published::date) DESC, d.slug LIMIT %s OFFSET %s""",
+                            args + [PER_PAGE, (max(page, 1) - 1) * PER_PAGE]).fetchall()
+        alongside = conn.execute("""SELECT b.reason, count(*) AS n FROM maib.document_reasons a JOIN maib.document_reasons b
+                 ON a.link = b.link AND b.reason <> a.reason WHERE a.reason = %s GROUP BY 1 ORDER BY 2 DESC LIMIT 8""", (slug,)).fetchall()
+        by_year = conn.execute("""SELECT extract(year FROM coalesce(d.date_of_occurrence, d.published::date))::int AS y, count(*) AS n
+                 FROM maib.document_reasons r JOIN maib.documents d USING (link) WHERE r.reason = %s GROUP BY 1 ORDER BY 1 DESC LIMIT 12""", (slug,)).fetchall()
+    return {"r": defs[slug], "defs": defs, "basis": basis, "total": total, "rows": rows, "page": max(page, 1), "pages": max(1, -(-total // PER_PAGE)),
+            "alongside": [{**defs[a["reason"]], "n": a["n"]} for a in alongside], "by_year": [y for y in by_year if y["y"]]}
+
+
 def report(slug: str) -> dict | None:
     with db.conn() as conn:
         if not _docs_ok(conn):
@@ -232,6 +293,11 @@ def report(slug: str) -> dict | None:
         if keys:
             for r in conn.execute("""SELECT kind, name_key, count(DISTINCT link) AS n FROM maib.entities WHERE name_key = ANY(%s) GROUP BY 1, 2""", (keys,)).fetchall():
                 counts[(r["kind"], r["name_key"])] = r["n"]
+        reasons = []
+        if _reasons_ok(conn):
+            reasons = conn.execute("""SELECT r.reason, r.basis, r.hits, r.evidence,
+                         (SELECT count(*) FROM maib.document_reasons o WHERE o.reason = r.reason) AS n_docs
+                         FROM maib.document_reasons r WHERE r.link = %s ORDER BY (r.basis = 'conclusions') DESC, r.hits DESC""", (d["link"],)).fetchall()
         occ = conn.execute("SELECT occurrence_id, short_description, local_date_main_event AS month FROM maib.occurrences WHERE published_report_website_link LIKE %s LIMIT 5",
                            ("%" + d["link"],)).fetchall()
         try:
@@ -248,7 +314,9 @@ def report(slug: str) -> dict | None:
         groups[e["kind"]].append({**e, "n_reports": counts.get((e["kind"], e["name_key"]), 1),
                                   "url": f"/maib/entity/{e['kind']}/{_enc(e['name_key'])}" if e["name_key"] else None,
                                   "who": _who(e["name"]) if e["kind"] == "person" else None})
-    return {"d": d, "files": files, "groups": groups, "label": FORMAT_LABEL.get(d["format"], d["format"]), "matched": matched, "occ": occ}
+    defs = _reason_defs()
+    return {"d": d, "files": files, "groups": groups, "label": FORMAT_LABEL.get(d["format"], d["format"]), "matched": matched, "occ": occ,
+            "reasons": [{**defs[r["reason"]], **r} for r in reasons if r["reason"] in defs]}
 
 
 def _enc(k: str) -> str:
@@ -318,11 +386,32 @@ def entities_page(request: Request, kind: str = Query("company", max_length=10),
 
 @router.get("/maib/reports", response_class=HTMLResponse)
 def reports_page(request: Request, q: str = Query("", max_length=100), format: str = Query("", max_length=30),
-                 year: str = Query("", max_length=4), type: str = Query("", max_length=80), page: int = Query(1, ge=1, le=100)):
-    d = reports(q.strip(), format, year, type, page)
+                 year: str = Query("", max_length=4), type: str = Query("", max_length=80), page: int = Query(1, ge=1, le=100),
+                 reason: str = Query("", max_length=40)):
+    d = reports(q.strip(), format, year, type, page, reason if re.fullmatch(r"[a-z-]{1,40}", reason) else "")
     if d is None:
         raise HTTPException(404)
-    return _render(request, "maib_reports.html", q=q, fmt=format, year=year, vtype=type, labels=FORMAT_LABEL, **d)
+    defs = _reason_defs()
+    return _render(request, "maib_reports.html", q=q, fmt=format, year=year, vtype=type, labels=FORMAT_LABEL, reason=reason if reason in defs else "",
+                   defs=defs, **d)
+
+
+@router.get("/maib/reasons", response_class=HTMLResponse)
+def reasons_page(request: Request):
+    d = reasons_hub()
+    if d is None:
+        raise HTTPException(404)
+    return _render(request, "maib_reasons.html", **d)
+
+
+@router.get("/maib/reason/{slug}", response_class=HTMLResponse)
+def reason_page(request: Request, slug: str, page: int = Query(1, ge=1, le=100), basis: str = Query("", max_length=12)):
+    if not re.fullmatch(r"[a-z-]{1,40}", slug):
+        raise HTTPException(404)
+    d = reason(slug, page, basis)
+    if not d:
+        raise HTTPException(404)
+    return _render(request, "maib_reason.html", **d)
 
 
 @router.get("/maib/report/{slug}", response_class=HTMLResponse)
