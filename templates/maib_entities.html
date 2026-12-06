@@ -1,0 +1,18 @@
+{% set page_path = "/maib/entities" %}
+{% set page_title = ("Vessels" if kind == "vessel" else "Companies") ~ " named in MAIB reports" %}
+{% set page_description = "Every " ~ ("vessel" if kind == "vessel" else "company, authority and organisation") ~ " named in the UK Marine Accident Investigation Branch's investigation reports (owners, managers, operators), each linked to its reports, the incident data and, for UK companies, Companies House." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/maib">UK marine accidents (MAIB)</a> &middot; <a href="/maib/reports">Reports and publications</a></p>
+<h1>{{ "Vessels" if kind == "vessel" else "Companies" }} named in MAIB reports</h1>
+<p>{{ page_description }}</p>
+<p><a href="/maib/entities?kind=vessel"{% if kind == "vessel" %} aria-current="page"{% endif %}>Vessels</a> &middot; <a href="/maib/entities?kind=company"{% if kind == "company" %} aria-current="page"{% endif %}>Companies</a></p>
+<form class="filters" action="/maib/entities" method="get" role="search"><input type="hidden" name="kind" value="{{ kind }}"><label>Name <input name="q" value="{{ q }}" maxlength="100"></label> <button>Search</button></form>
+<p class="muted">{{ total | num }} {{ "vessels" if kind == "vessel" else "companies" }}.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Name</th><th>{{ "Type" if kind == "vessel" else "Roles" }}</th>{% if kind == "vessel" %}<th>Details</th>{% endif %}<th class="n">Reports</th><th>Elsewhere on FURP</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td><a href="/maib/entity/{{ kind }}/{{ r.name_key | urlencode }}">{{ r.name }}</a></td><td>{{ (r.roles if kind == "company" else (r.roles or "")) }}</td>{% if kind == "vessel" %}<td>{{ r.detail or "" }}</td>{% endif %}<td class="n">{{ r.reports }}</td><td>{% if r.matched %}matched{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% if pages > 1 %}<p>{% if page > 1 %}<a href="/maib/entities?kind={{ kind }}&q={{ q | urlencode }}&page={{ page - 1 }}">Previous</a>{% endif %} Page {{ page }} of {{ pages }} {% if page < pages %}<a href="/maib/entities?kind={{ kind }}&q={{ q | urlencode }}&page={{ page + 1 }}">Next</a>{% endif %}</p>{% endif %}
+<p class="muted">Source: UK Marine Accident Investigation Branch on GOV.UK, Open Government Licence v3.0. Read from each report&rsquo;s vessel-details table.</p>
+{% endblock %}

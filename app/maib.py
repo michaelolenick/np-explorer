@@ -287,6 +287,35 @@ def entity(kind: str, key: str) -> dict | None:
             "who": _who(name) if kind == "person" else None, "search": "/search?q=" + __import__("urllib.parse", fromlist=["x"]).quote_plus(name)}
 
 
+def entities(kind: str, q: str, page: int) -> dict | None:
+    if kind not in ("vessel", "company"):
+        kind = "company"
+    where, args = ["e.kind = %s", "e.name_key IS NOT NULL"], [kind]
+    if q:
+        where.append("e.name ILIKE %s")
+        args.append(f"%{q}%")
+    w = " AND ".join(where)
+    with db.conn() as conn:
+        if not _docs_ok(conn):
+            return None
+        total = conn.execute(f"SELECT count(DISTINCT e.name_key) AS n FROM maib.entities e WHERE {w}", args).fetchone()["n"]
+        rows = conn.execute(f"""SELECT e.name_key, (array_agg(e.name ORDER BY length(e.name) DESC))[1] AS name, count(DISTINCT e.link) AS reports,
+                   string_agg(DISTINCT nullif(e.role, ''), ', ') AS roles, max(e.detail) AS detail,
+                   EXISTS (SELECT 1 FROM xlinks x JOIN maib.documents d ON d.slug = x.src_key
+                           WHERE x.src_kind = 'maib_report' AND d.link = ANY(array_agg(e.link))) AS matched
+                   FROM maib.entities e WHERE {w} GROUP BY e.name_key ORDER BY count(DISTINCT e.link) DESC, 2
+                   LIMIT %s OFFSET %s""", args + [PER_PAGE, (max(page, 1) - 1) * PER_PAGE]).fetchall()
+    return {"kind": kind, "q": q, "total": total, "rows": rows, "page": max(page, 1), "pages": max(1, -(-total // PER_PAGE))}
+
+
+@router.get("/maib/entities", response_class=HTMLResponse)
+def entities_page(request: Request, kind: str = Query("company", max_length=10), q: str = Query("", max_length=100), page: int = Query(1, ge=1, le=500)):
+    data = entities(kind, q, page)
+    if data is None:
+        raise HTTPException(404)
+    return _render(request, "maib_entities.html", **data)
+
+
 @router.get("/maib/reports", response_class=HTMLResponse)
 def reports_page(request: Request, q: str = Query("", max_length=100), format: str = Query("", max_length=30),
                  year: str = Query("", max_length=4), type: str = Query("", max_length=80), page: int = Query(1, ge=1, le=100)):

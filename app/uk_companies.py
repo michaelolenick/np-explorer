@@ -234,6 +234,10 @@ def company(number: str) -> dict | None:
                 t = xlinks.TARGETS.get(r["dst_kind"])
                 if t:
                     links.append({"label": t[0], "name": r["dst_name"] or r["dst_key"], "url": t[1](r["dst_key"], r["dst_name"]), "how": r["how"]})
+            from app import xlinks as _xl
+            for x in _xl.for_target("uk_company", num):
+                if x["src_kind"] == "maib_report":
+                    links.append({"label": x["label"], "name": x["name"], "url": x["url"], "how": x["how"]})
             for r in conn.execute("""SELECT split_part(src_key, ':', 2) AS psc_id, dst_kind, dst_key, dst_name, how FROM xlinks
                                      WHERE src_kind = 'uk_psc' AND src_key LIKE %s LIMIT 100""", (num + ":%",)).fetchall():
                 t = xlinks.TARGETS.get(r["dst_kind"])

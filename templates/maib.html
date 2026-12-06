@@ -14,6 +14,7 @@
 <dt>Published investigation reports</dt><dd>{{ totals.reports | num }} <span class="muted">(each linked from its incident)</span></dd>
 </dl>
 <p><a href="/maib/reports">Investigation reports and publications</a>: every report, news item and study the MAIB has published, with the vessels, companies and people each names.</p>
+<p>Everything here links together: <a href="/maib/entities?kind=vessel">vessels</a> and <a href="/maib/entities?kind=company">companies</a> named in the reports (owners, managers, operators), each linked to the reports that name it, to the incident data, and, for UK companies, to the <a href="/uk/companies">Companies House record</a>; and from every Companies House record back to the reports that name it.</p>
 <form class="filters" action="/maib/occurrences" method="get" role="search"><label>Search the descriptions <input name="q" placeholder="e.g. fishing vessel capsized"></label> <button>Search</button></form>
 
 <h2>By year</h2>
@@ -32,10 +33,10 @@
 <div class="scroll"><table class="sortable"><thead><tr><th>Vessel type</th><th class="n">Vessels</th><th class="n">Deaths</th><th class="n">Sank</th></tr></thead>
 <tbody>{% for r in by_type %}<tr><td><a href="{{ maib.link(type=r.k) }}">{{ r.k }}</a></td><td class="n">{{ r.n | num }}</td><td class="n">{{ r.deaths | num }}</td><td class="n">{{ r.sunk | num }}</td></tr>{% endfor %}</tbody></table></div>
 
-<h2>Ports with the most occurrences</h2>
+<h2 id="ports">Ports with the most occurrences</h2>
 <p>{% for r in ports %}<a href="{{ maib.link(port=r.k) }}">{{ r.k }}</a> {{ r.n | num }}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
 
-<h2>Flag states of the vessels</h2>
+<h2 id="flags">Flag states of the vessels</h2>
 <p>{% for r in flags %}<a href="{{ maib.link(flag=r.k) }}">{{ r.k | title }}</a> {{ r.n | num }}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
 
 <h2>Injuries to people</h2>

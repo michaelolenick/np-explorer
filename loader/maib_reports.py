@@ -170,6 +170,7 @@ def status() -> None:
 
 
 # --- entities: Claude Haiku reads each document for the vessels, companies and people it names -------------------------
+import hashlib                                             # noqa: E402
 import os                                                  # noqa: E402
 import threading                                           # noqa: E402
 from concurrent.futures import ThreadPoolExecutor, as_completed   # noqa: E402
@@ -207,10 +208,17 @@ def _read(conn, link: str) -> str:
 
 
 def slugs() -> None:
+    """A page slug per document: the last part of its GOV.UK path; when two documents share one, the later gets a short hash."""
     with db.connect() as conn:
         conn.execute("ALTER TABLE maib.documents ADD COLUMN IF NOT EXISTS slug text")
-        conn.execute("""UPDATE maib.documents SET slug = regexp_replace(lower(split_part(link, '/', array_length(string_to_array(link,'/'),1))),
-                        '[^a-z0-9-]+', '-', 'g') WHERE slug IS NULL""")
+        used = {r[0] for r in conn.execute("SELECT slug FROM maib.documents WHERE slug IS NOT NULL").fetchall()}
+        for link, in conn.execute("SELECT link FROM maib.documents WHERE slug IS NULL ORDER BY link").fetchall():
+            base = re.sub(r"[^a-z0-9-]+", "-", link.rstrip("/").split("/")[-1].lower()) or "document"
+            slug = base
+            if slug in used:
+                slug = f"{base}-{hashlib.md5(link.encode()).hexdigest()[:6]}"
+            used.add(slug)
+            conn.execute("UPDATE maib.documents SET slug = %s WHERE link = %s", (slug, link))
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS maib_doc_slug ON maib.documents (slug)")
         conn.commit()
 
@@ -275,7 +283,9 @@ def extract(limit=None, workers=4) -> None:
 
 # --- cross-reference: companies to every FURP record kind (xref_names), people counted in the people index -----------
 def match() -> None:
-    """Company entities -> xlinks rows (src maib_report, dst any xref kind) by name core; people -> records in person_index."""
+    """Company entities -> xlinks rows (src maib_report, dst listed public-company and lobbying kinds) by name core. Name-only matches to US
+    nonprofits, trademarks and plan sponsors are NOT made: "Guiding Light Limited" (UK) is not "Guiding Light Inc" (US). UK companies are
+    matched by loader.maib_rules ukmatch against Companies House."""
     with db.connect() as conn:
         slugs()
         conn.execute("DELETE FROM xlinks WHERE linker = 'maib'")
@@ -284,8 +294,7 @@ def match() -> None:
                    'company named in the report as ' || coalesce(nullif(e.role, ''), 'a party') || ' (' || e.name || '; name match)', 'maib'
             FROM maib.entities e JOIN maib.documents d USING (link)
             JOIN xref_names x ON x.core = e.name_key
-            WHERE e.kind = 'company' AND length(e.name_key) >= 6 AND x.kind IN ('org','sec','ipo_company','contractor','fed','formd','adv',
-                  'lda_client','lda_registrant','fara_registrant','fara_principal','fec_committee','f5500_sponsor','pat_assignee','tm_owner')
+            WHERE e.kind = 'company' AND length(e.name_key) >= 6 AND x.kind IN ('sec','ipo_company','lda_client','lda_registrant','fara_registrant','fara_principal')
               AND (SELECT count(*) FROM xref_names y WHERE y.core = e.name_key) <= 12
             ON CONFLICT DO NOTHING""")
         n = conn.execute("SELECT count(*) FROM xlinks WHERE linker = 'maib'").fetchone()[0]

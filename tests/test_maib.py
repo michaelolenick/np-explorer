@@ -42,3 +42,21 @@ def test_report_pages_with_real_data():
     assert c.get(f"/maib/report/{row['slug']}").status_code == 200
     assert c.get("/maib/report/Not_A_Slug").status_code == 404
     assert c.get("/maib/entity/company/no-such-company").status_code == 404
+
+
+def test_entities_index_menu_and_cross_links():
+    db.pool.open(wait=True)
+    with db.conn() as conn:
+        if not conn.execute("SELECT to_regclass('maib.documents') AS t").fetchone()["t"]:
+            pytest.skip("MAIB documents not loaded")
+    from app.main import app
+    c = TestClient(app)
+    for kind in ("vessel", "company", "nonsense"):
+        r = c.get(f"/maib/entities?kind={kind}")
+        assert r.status_code == 200
+    assert c.get("/maib/entities?kind=company&q=ferries").status_code == 200
+    home = c.get("/about").text
+    for href in ("/maib", "/maib/occurrences", "/maib/reports", "/maib/entities?kind=vessel", "/maib/entities?kind=company", "/maib#ports", "/maib#flags"):
+        assert f'href="{href}"' in home, href
+    hub = c.get("/maib").text
+    assert 'id="ports"' in hub and 'id="flags"' in hub and "/maib/entities?kind=vessel" in hub
