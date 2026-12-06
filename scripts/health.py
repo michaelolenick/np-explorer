@@ -272,6 +272,7 @@ def check_server() -> list[Check]:
     out.append(Check("email", "The daily insights email went out", bool(sent), "" if sent else "no send logged for today"))
     out += check_loads()
     out += check_signups()
+    out += check_snapshot_age()
     # LinkedIn: connected, and not about to expire (reconnecting needs the owner: the connect link).
     exp = int(os.environ.get("LINKEDIN_TOKEN_EXPIRES") or 0)
     left = (exp - time.time()) / 86400
@@ -299,6 +300,32 @@ def last_run(lines: list[str]) -> list[str]:
     """The latest nightly run's lines: everything after its start mark (older runs' errors are not tonight's)."""
     starts = [i for i, line in enumerate(lines) if line.startswith(NIGHTLY_MARK)]
     return lines[starts[-1]:] if starts else lines[-400:]
+
+
+# Snapshot sources that must not go stale: (meta key, label, max age in days). Companies House posts a new file daily and the
+# nightly reloads it, so 3 days without a load means the refresh is broken. Dec 2026: a reporter compared FURP to the live
+# register; make staleness visible before anyone else finds it.
+SNAPSHOT_MAX_AGE = [("table:company", "UK Companies House company data (uk_companies.meta)", 3)]
+
+
+def check_snapshot_age() -> list[Check]:
+    out = []
+    try:
+        import psycopg
+        from app.config import DATABASE_URL
+        with psycopg.connect(DATABASE_URL, connect_timeout=10, autocommit=True) as conn:
+            for key, label, max_days in SNAPSHOT_MAX_AGE:
+                row = conn.execute("SELECT name, loaded, now() - loaded FROM uk_companies.meta WHERE key = %s", (key,)).fetchone()
+                if not row or row[1] is None:
+                    out.append(Check(f"snapshot {key}", label, False, "never loaded", kind="data", urgent=True))
+                    continue
+                age = row[2].total_seconds() / 86400
+                out.append(Check(f"snapshot {key}", label, age <= max_days,
+                                 f"{row[0]} loaded {age:.1f} days ago" + (f" (limit {max_days} days)" if age > max_days else ""),
+                                 kind="data", urgent=age > max_days))
+    except Exception as e:  # noqa: BLE001
+        out.append(Check("snapshot age", "Snapshot freshness", False, f"check failed: {type(e).__name__}: {e}", kind="data"))
+    return out
 
 
 def check_signups() -> list[Check]:
