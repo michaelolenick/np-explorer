@@ -1941,3 +1941,28 @@ from app import ip_firms as ipfmod  # noqa: E402  (firms derived from USPTO reco
 templates.env.globals["ipf"] = ipfmod
 # === END uspto block ===
 # === END linkedin block ===
+
+
+class HeadAsGet:
+    """Answer HEAD for every GET route: run the GET, send the same status and headers, drop the body.
+    Link checkers, crawlers and filter vendors probe with HEAD; FastAPI routes are GET-only by default (405)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "HEAD":
+            return await self.app(scope, receive, send)
+        scope = dict(scope, method="GET")
+
+        async def no_body(message):
+            if message["type"] == "http.response.body":
+                if message.get("more_body"):
+                    return  # drop every chunk; send one empty final body
+                message = {"type": "http.response.body", "body": b""}
+            await send(message)
+
+        await self.app(scope, receive, no_body)
+
+
+app.add_middleware(HeadAsGet)  # added last = outermost
