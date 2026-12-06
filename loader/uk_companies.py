@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import functools
 import io
 import json
 import os
@@ -41,6 +42,7 @@ import zipfile
 from pathlib import Path
 
 from loader import db
+from loader.uk_address import building_key
 from loader.recalls import core
 
 RAW = Path(os.environ.get("UK_COMPANIES_RAW_DIR", "/bulk/companies_house"))
@@ -89,14 +91,14 @@ CREATE TABLE IF NOT EXISTS uk_companies.meta (key text PRIMARY KEY, name text, r
 COMPANY_COLS = ["company_number", "name", "name_core", "care_of", "po_box", "address1", "address2", "town", "county", "country",
                 "postcode", "postcode_area", "region", "category", "status", "country_of_origin", "dissolved", "incorporated",
                 "accounts_category", "accounts_last", "accounts_next", "charges", "charges_outstanding", "lp_gen", "lp_lim",
-                "conf_next", "conf_last", "sic", "sic_text", "previous_names"]
+                "conf_next", "conf_last", "sic", "sic_text", "previous_names", "building_key"]
 COMPANY_DDL = """
 CREATE TABLE uk_companies.company_new (
     company_number text NOT NULL, name text, name_core text, care_of text, po_box text, address1 text, address2 text, town text,
     county text, country text, postcode text, postcode_area text, region text, category text, status text, country_of_origin text,
     dissolved date, incorporated date, accounts_category text, accounts_last date, accounts_next date, charges integer,
     charges_outstanding integer, lp_gen integer, lp_lim integer, conf_next date, conf_last date, sic text[], sic_text text[],
-    previous_names integer);
+    previous_names integer, building_key text);
 CREATE TABLE uk_companies.previous_name_new (company_number text NOT NULL, seq smallint, ceased date, name text, name_core text);
 """
 PSC_COLS = ["psc_id", "company_number", "kind", "name", "name_norm", "name_core", "forename", "surname", "nationality",
@@ -227,6 +229,11 @@ def download(force: bool = False, psc_days: int = 25) -> int:
 
 # --- load: basic company data -------------------------------------------------------------------------------------------
 
+@functools.lru_cache(maxsize=400_000)
+def _bkey(a1, a2, pc):
+    return building_key(a1, a2, pc)
+
+
 def _rows_basic(zpath: Path):
     with zipfile.ZipFile(zpath) as z:
         member = next(n for n in z.namelist() if n.lower().endswith(".csv"))
@@ -262,7 +269,8 @@ def _rows_basic(zpath: Path):
                            intv(g(r, "Mortgages.NumMortCharges")), intv(g(r, "Mortgages.NumMortOutstanding")),
                            intv(g(r, "LimitedPartnerships.NumGenPartners")), intv(g(r, "LimitedPartnerships.NumLimPartners")),
                            d_uk(g(r, "ConfStmtNextDueDate")), d_uk(g(r, "ConfStmtLastMadeUpDate")),
-                           codes or None, descs or None, len(prev))
+                           codes or None, descs or None, len(prev),
+                           _bkey(txt(g(r, "RegAddress.AddressLine1")), txt(g(r, "RegAddress.AddressLine2")), pc))
                 yield company, prev
 
 
@@ -304,6 +312,7 @@ def load(force: bool = False) -> None:
         conn.execute("CREATE INDEX ON uk_companies.company_new (region, status)")
         conn.execute("CREATE INDEX ON uk_companies.company_new USING gin (sic)")
         conn.execute("CREATE INDEX ON uk_companies.company_new (postcode_area)")
+        conn.execute("CREATE INDEX ON uk_companies.company_new (building_key)")
         conn.execute("CREATE INDEX ON uk_companies.previous_name_new (company_number)")
         conn.execute("CREATE INDEX ON uk_companies.previous_name_new (name_core text_pattern_ops)")
         conn.commit()

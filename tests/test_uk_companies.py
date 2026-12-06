@@ -57,6 +57,7 @@ def test_basic_row_parsed(tmp_path):
     assert d["incorporated"] == "2012-09-11" and d["region"] == "Yorkshire and The Humber" and d["sic"] == ["99999", "62020"]
     assert d["sic_text"][1] == "IT consultancy" and d["previous_names"] == 1
     assert prev == [(1, "2026-03-27", "OLD NAME LTD")]
+    assert d["building_key"] == "HG11ND|9 PRINCES SQUARE"
 
 
 def test_psc_row_keeps_no_individual_address():

@@ -190,6 +190,16 @@ def company(number: str) -> dict | None:
         if not c:
             return None
         prev = conn.execute("SELECT name, ceased FROM uk_companies.previous_name WHERE company_number = %s ORDER BY seq", (num,)).fetchall()
+        at_office = None
+        if c.get("building_key") and not c["building_key"].startswith("|"):
+            try:
+                r = conn.execute("""SELECT count(*) AS n, count(*) FILTER (WHERE status = 'Active') AS active,
+                                          count(*) FILTER (WHERE status = 'Active - Proposal to Strike off') AS strike
+                                   FROM uk_companies.company WHERE building_key = %s""", (c["building_key"],)).fetchone()
+                if r and r["n"] > 1:
+                    at_office = dict(r)
+            except Exception:  # noqa: BLE001
+                conn.rollback()
         psc, psc_n = [], None
         if conn.execute("SELECT to_regclass('uk_companies.psc') IS NOT NULL AS t").fetchone()["t"]:
             psc = conn.execute("""SELECT p.psc_id, p.kind, p.name, p.nationality, p.country_of_residence, p.birth_year, p.natures, p.notified_on, p.ceased_on,
@@ -231,7 +241,7 @@ def company(number: str) -> dict | None:
                     psc_links.setdefault(r["psc_id"], []).append({"label": t[0], "name": r["dst_name"] or r["dst_key"], "url": t[1](r["dst_key"], r["dst_name"]), "how": r["how"]})
         except Exception:  # noqa: BLE001
             conn.rollback()
-    return {"c": c, "prev": prev, "psc": psc, "psc_n": psc_n, "charity": charity, "links": links, "psc_links": psc_links,
+    return {"c": c, "prev": prev, "at_office": at_office, "psc": psc, "psc_n": psc_n, "charity": charity, "links": links, "psc_links": psc_links,
             "officers": officers, "officer_state": (officer_n or {}).get("state") if officer_n else None, "prof": prof,
             "sic": list(zip(c["sic"] or [], c["sic_text"] or []))}
 
