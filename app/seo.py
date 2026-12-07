@@ -196,7 +196,7 @@ def website() -> dict:
     from app.config import GITHUB_URL
     return {"@context": "https://schema.org", "@graph": [
         {"@type": "WebSite", "@id": SITE_URL + "/#website", "url": SITE_URL + "/", "name": "FURP",
-         "alternateName": ["furp.org", "For Ur Projects"],
+         "alternateName": ["furp.org", "Find UR People"],
          "description": "A free public-records explorer that cross-references people and organizations across "
                         "nonprofit tax returns, payrolls, campaign contributions, lobbying, federal spending, SEC "
                         "filings, patents, trademarks, state business registries and food recalls.",
@@ -206,7 +206,7 @@ def website() -> dict:
                              "target": {"@type": "EntryPoint",
                                         "urlTemplate": SITE_URL + "/search?type=name&q={search_term_string}"},
                              "query-input": "required name=search_term_string"}},
-        {"@type": "Organization", "@id": SITE_URL + "/#organization", "name": "FURP Alliance", "alternateName": "FURP",
+        {"@type": "Organization", "@id": SITE_URL + "/#organization", "name": "FURP Alliance", "alternateName": ["FURP", "Find UR People"],
          "url": SITE_URL + "/", "logo": SITE_URL + "/static/furp-logo.png", "email": "info@furp.org",
          "sameAs": ["https://www.linkedin.com/company/furp-data", GITHUB_URL]}]}
 

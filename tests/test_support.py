@@ -164,12 +164,13 @@ def test_footer_links_to_sponsor_section():
     from app import main
     client = TestClient(main.app)
     page = client.get("/about").text
-    assert "FURP is sponsored by" in page and "https://stelvioinc.com/" in page and "linkedin.com/in/bradsdavidson" in page
+    assert "Thank you to <a href=\"https://www.microsoft.com/en-us/startups\"" in page and "Microsoft for Startups</a> for the generous funding that makes FURP.org possible." in page
+    assert "stelvio" not in page.lower() and "bradsdavidson" not in page.lower() and "FURP stands for Find UR People." in page and "FURP: Find UR People" in page
     assert '<br><a href="/support#sponsor">We&rsquo;d love to hear from you.</a>' in page     # owner, 2026-11-06: just the invitation
     assert "Want to support open data" not in page
     home = client.get("/").text
     footer = home[home.index('<footer class="home-footer">'):]
-    assert footer.index('class="footer-sister"') < footer.index("FURP is sponsored by")        # the sister-site line comes first
+    assert footer.index('class="footer-sister"') < footer.index("Thank you to")        # the sister-site line comes first
     assert 'See our sister site, <a href="https://vstrat.ai/' in footer and "to form your strategy." in footer
     support = client.get("/support").text
     assert 'id="sponsor"' in support and "never affects the data, search results" in support
@@ -197,8 +198,7 @@ def test_sponsor_links_tracked_and_tagged():
     from fastapi.testclient import TestClient
     from app import analytics, main
     page = TestClient(main.app).get("/about").text
-    assert "https://stelvioinc.com/?utm_source=furp&amp;utm_medium=sponsor&amp;utm_campaign=footer" in page
-    assert 'data-sponsor="stelvio"' in page and 'data-sponsor="brad_linkedin"' in page
+    assert 'href="https://www.microsoft.com/en-us/startups"' in page and 'data-sponsor="microsoft_startups"' in page
     assert "sponsor_click" in analytics.BEACON_EVENTS
     js = (main.ROOT / "static" / "nav.js").read_text()
     assert 'gtag("event", "sponsor_click"' in js and 'sendBeacon("/e", "sponsor_click")' in js
