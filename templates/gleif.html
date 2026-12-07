@@ -1,0 +1,16 @@
+{% set page_path = "/gleif" %}
+{% set page_title = "Legal entity identifiers (LEI) and corporate parents" %}
+{% set page_description = "GLEIF Golden Copy: " ~ ((meta.n_entities or "0") | int | num) ~ " legal entities with LEIs, " ~ ((meta.n_us or "0") | int | num) ~ " in the United States, and " ~ ((meta.n_with_parent or "0") | int | num) ~ " with a reported parent, cross-referenced to lobbying, campaign finance, environmental enforcement and energy dockets." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Legal entity identifiers and corporate parents</h1>
+<p>{{ page_description }} Data: Global Legal Entity Identifier Foundation (GLEIF) Golden Copy, published {{ meta.published }}.</p>
+<form class="filters" action="/gleif/search" method="get" role="search"><label>Company name <input name="q" placeholder="e.g. Chevron, Duke Energy"></label>
+<label>Country <input name="country" size="3" maxlength="2" placeholder="US"></label> <button>Search</button></form>
+<h2>US parents with the most reported subsidiaries</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Ultimate parent</th><th>State</th><th class="n">Entities it ultimately owns</th></tr></thead>
+<tbody>{% for r in biggest %}<tr><td><a href="/gleif/lei/{{ r.lei }}">{{ r.name }}</a></td><td>{{ (r.region or "")[3:] }}</td><td class="n">{{ r.n | num }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Source: <a href="https://www.gleif.org/en/lei-data/gleif-golden-copy" rel="noopener">GLEIF Golden Copy</a>, CC0 1.0 public domain dedication. A parent is whichever entity reports it (directly or ultimately consolidating the accounts); GLEIF does not verify ownership beyond the reporting entity&rsquo;s own statement. Matches to other FURP records are by name and state, or by state registration number (exact), and say how each was made.</p>
+{% endblock %}

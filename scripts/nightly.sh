@@ -101,6 +101,11 @@ src "epa" .venv/bin/python -m loader.epa nightly
 src "ferc" .venv/bin/python -m loader.ferc nightly
 # State utility commission dockets (loader/puc.py): Texas, Florida, New York, California; each state's rows replaced from its public docket system.
 src "puc" .venv/bin/python -m loader.puc nightly
+# GLEIF Golden Copy (loader/gleif.py, owner 2026-12-07): the 5 GB entity file is republished daily; reload weekly (Sunday night), when GLEIF has a newer publish.
+[ "$(date -u +%u)" = 7 ] && { src "gleif" .venv/bin/python -m loader.gleif nightly; }
+# Regulations.gov rulemaking dockets and organization comments (loader/regs.py, owner 2026-12-07): runs only once REGULATIONS_API_KEY (free,
+# api.data.gov) is in .env; without it the command prints how to get one and exits 0.
+src "regulations" .venv/bin/python -m loader.regs nightly
 # Companies House officers and profiles (loader/uk_officers.py, owner 2026-11-14): ONE fetcher runs continuously on dev (dev and prod share one
 # API key and its 600-requests-per-5-minutes limit; a Postgres advisory lock keeps a second copy out). `ensure` restarts it if it is not running
 # (only on the box with ~/claude_scripts/companies_house/RUN_HERE; dev's cron also runs it every 3 minutes). Then officer_stats, the officer

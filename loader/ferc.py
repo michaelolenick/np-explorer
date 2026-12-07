@@ -95,10 +95,10 @@ def call(start: str, end: str, per: int, page: int) -> dict:
 
 def day_hits(day: date) -> list[dict]:
     s = f"{day.year}-{day.month}-{day.day}"
-    d = call(s, s, 500, 0)
+    d = call(s, s, 3000, 0)          # one request returns every hit when the page size is at least the total
     hits = list(d.get("searchHits") or [])
     total = d.get("totalHits") or 0
-    if len(hits) < total:  # more than one page: walk pages of 100
+    if len(hits) < total:  # a page cap applied: walk pages of 100
         hits, seen = [], set()
         for page in range(0, total // 100 + 2):
             time.sleep(PAUSE)
@@ -155,13 +155,13 @@ def store(conn, day: date, hits: list[dict]) -> int:
     return len(docs)
 
 
-def run(frm: date, to: date, force_days: int = 0) -> None:
+def run(frm: date, to: date, force_days: int = 0, max_days: int = 0) -> None:
     conn = db.connect()
     conn.execute(DDL)
     conn.commit()
     done = {r[0] for r in conn.execute("SELECT day FROM ferc.load_days")}
     redo_from = date.today() - timedelta(days=force_days)
-    day, total = to, 0
+    day, total, fetched = to, 0, 0
     while day >= frm:
         if day in done and day < redo_from:
             day -= timedelta(days=1)
@@ -173,6 +173,9 @@ def run(frm: date, to: date, force_days: int = 0) -> None:
             continue
         n = store(conn, day, day_hits(day))
         total += n
+        fetched += 1
+        if max_days and fetched >= max_days:
+            break
         print(day, n, flush=True)
         time.sleep(PAUSE)
         day -= timedelta(days=1)
@@ -240,6 +243,7 @@ if __name__ == "__main__":
         run(opt("--from", START), opt("--to", date.today()))
     elif cmd == "nightly":
         run(date.today() - timedelta(days=21), date.today(), force_days=21)
+        run(START, date.today() - timedelta(days=22), max_days=400)       # finish the backfill a few hundred days a night
         summarize()
     elif cmd == "summarize":
         summarize()

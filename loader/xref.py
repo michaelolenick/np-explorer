@@ -81,7 +81,7 @@ NAME_COLS = ["kind", "key", "ref", "name", "core", "state", "city", "zip5", "str
 # One record per name and state in these kinds (a second record with the same name is a different, ambiguous match);
 # a company has several registrations, PACs, UEIs and lobbying ids, so those kinds allow up to MULTI per name and state.
 UNIQUE_KINDS = ("org", "formd", "adv", "college", "f5500_sponsor", "recallfirm", "op_payer", "op_recipient", "ipo_company",
-                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party")
+                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif")
 MULTI_KINDS = ("epa_facility", "biz", "lda_client", "lda_registrant", "fec_committee", "fed", "fara_registrant")
 MULTI = 12
 STATE_RE = re.compile(r"^[A-Z]{2}$")
@@ -365,6 +365,13 @@ def c_ferc_party(conn, cur, n):
     return [_rec("ferc_party", r[0], r[1]) for r in rows], (rows[-1][0] if rows else None)
 
 
+def c_gleif(conn, cur, n):
+    """Active US legal entities in the GLEIF Golden Copy (loader/gleif.py); region is 'US-DE', the state is the part after the dash."""
+    rows = conn.execute("""SELECT lei, name, street, city, region, postal FROM gleif.entities
+                           WHERE country = 'US' AND status = 'ACTIVE' AND coalesce(category, '') <> 'SOLE_PROPRIETOR' AND lei > %s ORDER BY lei LIMIT %s""", (cur or "", n)).fetchall()
+    return [_rec("gleif", r[0], r[1], (r[4] or "").split("-")[-1], r[3], r[5], r[2]) for r in rows], (rows[-1][0] if rows else None)
+
+
 COLLECTORS = [
     # name, kind, table, function, sweep?
     ("collect:org", "org", "organizations", c_org, True),
@@ -392,6 +399,7 @@ COLLECTORS = [
     ("collect:epa_facility", "epa_facility", "epa.facilities", c_epa_facility, True),
     ("collect:epa_defendant", "epa_defendant", "epa.defendant_totals", c_epa_defendant, True),
     ("collect:ferc_party", "ferc_party", "ferc.parties", c_ferc_party, True),
+    ("collect:gleif", "gleif", "gleif.entities", c_gleif, True),
 ]
 
 
@@ -614,6 +622,53 @@ def l_name_only(conn, since, limit, linker):
           AND (SELECT count(*) FROM (SELECT 1 FROM xref_names u WHERE u.kind = s.kind AND u.core = s.core LIMIT 2) z) = 1
           AND (SELECT count(*) FROM (SELECT 1 FROM xref_names u WHERE u.kind = t.kind AND u.core = t.core LIMIT 4) z) <= 3"""
     return _both_ways(conn, sel, {"sk": list(NAME_ONLY_SOURCES), "tk": list(NAME_ONLY_TARGETS)}, linker), newest
+
+
+
+def l_gleif_ra(conn, since, limit, linker):
+    """GLEIF entities whose registration authority is a state business registry we hold, matched on the registry number (EXACT)."""
+    if not (_has(conn, "gleif.entities") and _has(conn, "biz_entities")):
+        return 0, None
+    n = conn.execute("""
+        INSERT INTO xlinks (src_kind, src_key, src_name, src_state, dst_kind, dst_key, dst_name, how, linker)
+        SELECT 'gleif', e.lei, e.name, split_part(e.region, '-', 2), 'biz', b.state || ':' || b.entity_id, b.name,
+               'same state registration number ' || e.ra_entity_id || ' (EXACT: GLEIF registry ID)', %(linker)s
+        FROM gleif.entities e JOIN gleif_ra_map m ON m.ra_id = e.ra_id
+        JOIN biz_entities b ON b.state = m.state AND b.entity_id = e.ra_entity_id
+        WHERE e.country = 'US' ON CONFLICT DO NOTHING""", {"linker": linker}).rowcount
+    n += conn.execute("""
+        INSERT INTO xlinks (src_kind, src_key, src_name, src_state, dst_kind, dst_key, dst_name, how, linker)
+        SELECT 'biz', b.state || ':' || b.entity_id, b.name, b.state, 'gleif', e.lei, e.name,
+               'same state registration number ' || e.ra_entity_id || ' (EXACT: GLEIF registry ID)', %(linker)s
+        FROM gleif.entities e JOIN gleif_ra_map m ON m.ra_id = e.ra_id
+        JOIN biz_entities b ON b.state = m.state AND b.entity_id = e.ra_entity_id
+        WHERE e.country = 'US' ON CONFLICT DO NOTHING""", {"linker": linker}).rowcount
+    return n, "done"
+
+
+def l_gleif_parent(conn, since, limit, linker):
+    """Through a GLEIF entity matched by name or registry number: its ultimate parent, and the parent's own matched records
+    (SEC filer, lobbying client, campaign committee, federal recipient, nonprofit), for EPA defendants, EPA facilities and FERC parties."""
+    if not _has(conn, "gleif.parents"):
+        return 0, None
+    n = conn.execute("""
+        INSERT INTO xlinks (src_kind, src_key, src_name, src_state, dst_kind, dst_key, dst_name, how, linker)
+        SELECT x.src_kind, x.src_key, x.src_name, x.src_state, 'gleif', p.ultimate_parent, pe.name,
+               'ultimate parent (GLEIF) of ' || e.name || ' (FUZZY: through a name match)', %(linker)s
+        FROM xlinks x JOIN gleif.parents p ON p.child = x.dst_key JOIN gleif.entities pe ON pe.lei = p.ultimate_parent
+        JOIN gleif.entities e ON e.lei = x.dst_key
+        WHERE x.dst_kind = 'gleif' AND x.src_kind IN ('epa_facility', 'epa_defendant', 'ferc_party') AND p.ultimate_parent <> x.dst_key
+        ON CONFLICT DO NOTHING""", {"linker": linker}).rowcount
+    n += conn.execute("""
+        INSERT INTO xlinks (src_kind, src_key, src_name, src_state, dst_kind, dst_key, dst_name, how, linker)
+        SELECT DISTINCT ON (x.src_kind, x.src_key, y.dst_kind, y.dst_key) x.src_kind, x.src_key, x.src_name, x.src_state, y.dst_kind, y.dst_key, y.dst_name,
+               'parent company ' || pe.name || ' (GLEIF ultimate parent of ' || e.name || '; FUZZY: through name matches)', %(linker)s
+        FROM xlinks x JOIN gleif.parents p ON p.child = x.dst_key JOIN gleif.entities pe ON pe.lei = p.ultimate_parent
+        JOIN gleif.entities e ON e.lei = x.dst_key
+        JOIN xlinks y ON y.src_kind = 'gleif' AND y.src_key = p.ultimate_parent AND y.dst_kind IN ('sec', 'lda_client', 'fec_committee', 'fed', 'org')
+        WHERE x.dst_kind = 'gleif' AND x.src_kind IN ('epa_facility', 'epa_defendant', 'ferc_party') AND p.ultimate_parent <> x.dst_key
+        ON CONFLICT DO NOTHING""", {"linker": linker}).rowcount
+    return n, "done"
 
 
 # --- people: a dataset's person records to the one person page with that full name in that state -----------------
@@ -982,6 +1037,9 @@ LINKERS = [
     Linker("sec_name", l_sec_name, "every collected kind", "sec", "an SEC filer's name core, unique among filers and in the other kind (no state on filers)"),
     Linker("name_only", l_name_only, "epa_defendant, ferc_party", "lda_client, fed, org, fec_committee, formd, ipo_company, contractor, op_payer, ...",
            "the same specific company name, no state on the source; unique in its kind, at most three records of the target kind (FUZZY)"),
+    Linker("gleif_ra", l_gleif_ra, "gleif", "biz", "the same state registration number as the GLEIF registry ID (EXACT)", by="import"),
+    Linker("gleif_parent", l_gleif_parent, "epa_facility, epa_defendant, ferc_party", "gleif and the parent's records",
+           "the ultimate parent (GLEIF) of a matched entity, and the parent's own matched records (FUZZY)", by="import"),
     Linker("person_sec_insider", l_sec_insider_person, "sec_insider", "person", "full name with a middle part, one person page, in that person's states", by="key"),
     Linker("person_inventor", l_inventor_person, "pat_inventor", "person", "full name with a middle part, one person page, a state the inventor filed from", by="key"),
     Linker("person_adv", l_adv_person, "adv_person", "person", "full name with a middle part, one person page, in that person's states", by="key"),

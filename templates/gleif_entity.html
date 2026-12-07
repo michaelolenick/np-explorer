@@ -1,0 +1,28 @@
+{% set page_path = "/gleif/lei/" ~ e.lei %}
+{% set page_title = e.name ~ " (LEI " ~ e.lei ~ "): parent, subsidiaries and records" %}
+{% set page_description = e.name ~ (" in " ~ e.city ~ ", " ~ e.country if e.city else "") ~ ", legal entity " ~ e.lei ~ (": parent " ~ ultimate.name if ultimate else "") ~ (", " ~ n_ult ~ " entities ultimately owned" if n_ult else "") ~ ". GLEIF record with linked company records." %}
+{% if not (parent or ultimate or n_direct) %}{% set robots = "noindex, follow" %}{% endif %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/gleif">Legal entity identifiers</a></p>
+<h1>{{ e.name }}</h1>
+<dl class="facts">
+<dt>LEI</dt><dd>{{ e.lei }} &middot; <a href="{{ gleif.record_url(e.lei) }}" rel="noopener">GLEIF record</a></dd>
+{% if e.other_name %}<dt>Also known as</dt><dd>{{ e.other_name }}</dd>{% endif %}
+<dt>Registered address</dt><dd>{{ e.street or "" }}{{ ", " if e.street }}{{ e.city or "" }}{{ ", " if e.city }}{{ e.region or "" }} {{ e.postal or "" }} {{ e.country or "" }}</dd>
+<dt>Status</dt><dd>{{ (e.status or "") | lower }}; registration {{ (e.reg_status or "") | lower }}, last updated {{ e.updated or "" }}{% if e.created %}; entity created {{ e.created[:10] }}{% endif %}</dd>
+<dt>Category, legal form</dt><dd>{{ (e.category or "") | replace("_", " ") | lower }}{% if e.legal_form %}, legal form code {{ e.legal_form }}{% endif %}{% if e.jurisdiction %}, jurisdiction {{ e.jurisdiction }}{% endif %}</dd>
+{% if e.ra_entity_id %}<dt>Registry number</dt><dd>{{ e.ra_entity_id }} <span class="muted">(registration authority {{ e.ra_id }})</span></dd>{% endif %}
+{% if parent %}<dt>Direct parent</dt><dd><a href="/gleif/lei/{{ parent.lei }}">{{ parent.name }}</a> <span class="muted">{{ parent.country }}</span></dd>{% endif %}
+{% if ultimate and (not parent or ultimate.lei != parent.lei) %}<dt>Ultimate parent</dt><dd><a href="/gleif/lei/{{ ultimate.lei }}">{{ ultimate.name }}</a> <span class="muted">{{ ultimate.country }}</span></dd>{% endif %}
+{% for o in other %}<dt>{{ o.type | replace("IS_", "") | replace("_", " ") | lower }}</dt><dd>{% if o.name %}<a href="/gleif/lei/{{ o.lei }}">{{ o.name }}</a>{% else %}{{ o.lei }}{% endif %}</dd>{% endfor %}
+{% if n_direct or n_ult %}<dt>Subsidiaries</dt><dd>{{ n_direct | num }} directly owned; {{ n_ult | num }} ultimately owned</dd>{% endif %}
+</dl>
+{% if subs %}<h2>Directly owned entities{% if n_direct > subs | length %} <span class="muted">first {{ subs | length }} of {{ n_direct | num }}</span>{% endif %}</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Name</th><th>Where</th></tr></thead>
+<tbody>{% for s in subs %}<tr><td><a href="/gleif/lei/{{ s.lei }}">{{ s.name }}</a></td><td>{{ s.city or "" }}{{ ", " if s.city }}{{ s.country or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% set xl_kind, xl_key = "gleif", e.lei %}{% include "_xlinks_section.html" %}
+<p class="muted">Source: <a href="https://www.gleif.org/en/lei-data/gleif-golden-copy" rel="noopener">GLEIF Golden Copy</a> published {{ meta.published }}, CC0 1.0. Parents are as reported by the entity.</p>
+{% endblock %}

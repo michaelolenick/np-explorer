@@ -1690,6 +1690,8 @@ app.include_router(ipos_mod.router)                       # /ipos, /ipos/filings
 from app import districts as districts_mod  # noqa: E402  (US school districts: app/districts.py, loader/k12.py)
 app.include_router(districts_mod.router)                   # /districts, /districts/<state>, /district/<leaid>
 from app import maib as maib_mod  # noqa: E402  (UK marine accidents, MAIB open data: app/maib.py)
+from app import gleif as gleif_mod  # noqa: E402  (GLEIF legal entity identifiers and parents: app/gleif.py)
+app.include_router(gleif_mod.router)                      # /gleif, /gleif/search, /gleif/lei/<lei>
 from app import energy as energy_mod  # noqa: E402  (FERC and state utility commission dockets: app/energy.py)
 app.include_router(energy_mod.router)                     # /energy, /energy/docket/<n>, /energy/party/<n>, /energy/puc
 from app import epa as epa_mod  # noqa: E402  (EPA environmental enforcement, ECHO: app/epa.py)

@@ -1,0 +1,16 @@
+{% set page_path = "/gleif/search" %}
+{% set page_title = "LEI search" ~ ((": " ~ q) if q else "") %}
+{% set page_description = "Search legal entity identifiers (LEI) by company name." %}
+{% set robots = "noindex, follow" %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/gleif">Legal entity identifiers</a></p>
+<h1>LEI search</h1>
+<form class="filters" action="/gleif/search" method="get" role="search"><label>Company name <input name="q" value="{{ q }}"></label>
+<label>Country <input name="country" size="3" maxlength="2" value="{{ country }}"></label> <button>Search</button></form>
+{% if rows %}<div class="scroll"><table class="sortable"><thead><tr><th>Name</th><th>Where</th><th>Category</th><th>Status</th><th class="n">Subsidiaries</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td><a href="/gleif/lei/{{ r.lei }}">{{ r.name }}</a></td><td>{{ r.city or "" }}{{ ", " if r.city }}{{ (r.region or "") if r.country == "US" and r.region else "" }} {{ r.country or "" }}</td><td>{{ (r.category or "") | replace("_", " ") | lower }}</td><td>{{ (r.status or "") | lower }}</td><td class="n">{{ r.subs or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% if pages > 1 %}<p>Page {{ page }} of {{ pages }}{% if page > 1 %} &middot; <a href="/gleif/search{{ gleif.qs(q=q, country=country, page=page-1) }}">previous</a>{% endif %}{% if page < pages %} &middot; <a href="/gleif/search{{ gleif.qs(q=q, country=country, page=page+1) }}">next</a>{% endif %}</p>{% endif %}
+{% elif q %}<p>No entity matches.</p>{% else %}<p>Enter at least three letters of a company name.</p>{% endif %}
+{% endblock %}

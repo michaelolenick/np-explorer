@@ -92,6 +92,7 @@ PAGES = [
     ("/business", "", ["<h1"]),
     ("/epa", "Environmental enforcement", ["<table", "/epa/cases"]),
     ("/energy", "Utility and energy dockets", ["<table", "/energy/puc"]),
+    ("/gleif", "Legal entity identifiers", ["<table", "/gleif/search"]),
     ("/robots.txt", None, ["Sitemap"]),
     ("/sitemap.xml", None, ["<sitemapindex"]),
     ("/static/furp-logo.png", None, []),
@@ -128,6 +129,7 @@ LOADS = [
     ("epa", "EPA environmental enforcement", r"epa failed", [PY, "-m", "loader.epa", "nightly"], ["/bulk/echo"]),
     ("ferc", "FERC eLibrary dockets", r"ferc failed", [PY, "-m", "loader.ferc", "nightly"], []),
     ("puc", "State utility commission dockets", r"puc failed", [PY, "-m", "loader.puc", "nightly"], []),
+    ("gleif", "GLEIF legal entities and parents", r"gleif failed", [PY, "-m", "loader.gleif", "nightly"], ["/bulk/gleif"]),
     ("pensions", "Public pension reports", r"pensions failed", [PY, "-m", "loader.pensions"], []),
 ]
 # Where a missing file may be created by a repair (never anywhere else).
