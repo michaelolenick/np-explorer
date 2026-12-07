@@ -1,0 +1,36 @@
+{% set page_path = "/energy" %}
+{% set page_title = "Utility and energy dockets: FERC and state utility commissions" %}
+{% set page_description = "Federal energy dockets and filings from FERC eLibrary (" ~ (t.docs | num) ~ " documents in " ~ (t.dockets | num) ~ " dockets) and state public utility commission dockets, with the companies and parties behind them cross-referenced to lobbying, campaign finance and business records." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Utility and energy dockets</h1>
+<p>{{ page_description }}</p>
+<form class="filters" action="/energy/search" method="get" role="search"><label>Docket number, title, company or party <input name="q" placeholder="e.g. ER26-1, Duke Energy, rate case"></label> <button>Search</button></form>
+<dl class="facts">
+<dt>FERC eLibrary</dt><dd>{{ t.docs | num }} documents in {{ t.dockets | num }} dockets with {{ t.parties | num }} distinct parties, filed {{ t.d0 }} to {{ t.d1 }}</dd>
+<dt>State commissions</dt><dd>{% for s in puc if s.n %}{{ s.state }}{{ ", " if not loop.last }}{% endfor %} loaded; <a href="/energy/puc">what each commission publishes</a></dd>
+</dl>
+
+<h2>Most recently active FERC dockets</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Docket</th><th>What it is about</th><th>Type</th><th>Filed</th><th>Latest</th><th class="n">Documents</th></tr></thead>
+<tbody>{% for r in newest %}<tr><td><a href="{{ energy.docket_url(r.base) }}">{{ r.base }}</a></td><td>{{ (r.title or "") | truncate(140) }}</td><td>{{ energy.prefix_label(r.prefix) or r.prefix }}</td><td>{{ r.first_filed or "" }}</td><td>{{ r.last_filed or "" }}</td><td class="n">{{ r.n_docs | num }}</td></tr>{% endfor %}</tbody></table></div>
+
+<h2>Busiest dockets of the last year</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Docket</th><th>What it is about</th><th>Filed</th><th>Latest</th><th class="n">Documents</th></tr></thead>
+<tbody>{% for r in busiest %}<tr><td><a href="{{ energy.docket_url(r.base) }}">{{ r.base }}</a></td><td>{{ (r.title or "") | truncate(140) }}</td><td>{{ r.first_filed or "" }}</td><td>{{ r.last_filed or "" }}</td><td class="n">{{ r.n_docs | num }}</td></tr>{% endfor %}</tbody></table></div>
+
+<h2>Parties named on the most FERC documents</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Party</th><th class="n">Documents</th><th class="n">Dockets</th><th>Latest</th></tr></thead>
+<tbody>{% for r in parties %}<tr><td><a href="{{ energy.party_url(r.norm) }}">{{ r.name }}</a></td><td class="n">{{ r.n_docs | num }}</td><td class="n">{{ (r.n_dockets or 0) | num }}</td><td>{{ r.last_filed or "" }}</td></tr>{% endfor %}</tbody></table></div>
+
+<h2>FERC docket types</h2>
+<p>{% for r in types %}{{ r.prefix }}{% if energy.prefix_label(r.prefix) %} ({{ energy.prefix_label(r.prefix) | lower }}){% endif %} {{ r.n | num }}{{ " &middot; " | safe if not loop.last }}{% endfor %}</p>
+
+<h2>State public utility commissions</h2>
+<div class="scroll"><table><thead><tr><th>State</th><th>Commission</th><th class="n">Dockets loaded</th><th>Coverage</th><th>Status</th></tr></thead>
+<tbody>{% for s in puc %}<tr><td>{{ s.state }}</td><td>{% if s.n %}<a href="/energy/puc/{{ s.state | lower }}">{{ s.commission }}</a>{% else %}{{ s.commission }}{% endif %}</td><td class="n">{{ (s.n or 0) | num }}</td><td>{% if s.d0 %}{{ s.d0.year }} to {{ s.d1.year }}{% endif %}</td><td>{{ s.status }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">There is no national source for state commission dockets. <a href="/energy/puc">The full list, with URLs and what is left out and why</a>.</p>
+<p class="muted">Source: <a href="https://elibrary.ferc.gov" rel="noopener">FERC eLibrary</a>, metadata only (docket number, dates, titles, parties; the documents stay at FERC). Parties and companies are matched to lobbying clients, campaign committees, business registrations and SEC filers by name; every match says how it was made and is not proof of the same company.</p>
+{% endblock %}

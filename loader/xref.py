@@ -81,8 +81,8 @@ NAME_COLS = ["kind", "key", "ref", "name", "core", "state", "city", "zip5", "str
 # One record per name and state in these kinds (a second record with the same name is a different, ambiguous match);
 # a company has several registrations, PACs, UEIs and lobbying ids, so those kinds allow up to MULTI per name and state.
 UNIQUE_KINDS = ("org", "formd", "adv", "college", "f5500_sponsor", "recallfirm", "op_payer", "op_recipient", "ipo_company",
-                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter")
-MULTI_KINDS = ("biz", "lda_client", "lda_registrant", "fec_committee", "fed", "fara_registrant")
+                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party")
+MULTI_KINDS = ("epa_facility", "biz", "lda_client", "lda_registrant", "fec_committee", "fed", "fara_registrant")
 MULTI = 12
 STATE_RE = re.compile(r"^[A-Z]{2}$")
 _SUFFIX = {"STREET": "ST", "AVENUE": "AVE", "AV": "AVE", "ROAD": "RD", "DRIVE": "DR", "BOULEVARD": "BLVD", "LANE": "LN",
@@ -342,6 +342,29 @@ def c_sl_issuer(conn, cur, n):
     return [_rec("sl_issuer", r[0], r[1], r[3], ein=r[4], cik=r[5], ref=r[2]) for r in rows], (str(rows[-1][0]) if rows else None)
 
 
+def c_epa_facility(conn, cur, n):
+    """EPA-regulated facilities with a formal action, a penalty, an enforcement case or significant noncompliance (loader/epa.py)."""
+    rows = conn.execute("""SELECT registry_id, name, street, city, state, zip FROM epa.facilities
+                           WHERE registry_id > %s AND (formal_count > 0 OR case_count > 0 OR total_penalties > 0 OR snc = 'Y')
+                           ORDER BY registry_id LIMIT %s""", (cur or "", n)).fetchall()
+    return [_rec("epa_facility", r[0], r[1], r[4], r[3], r[5], r[2]) for r in rows], (rows[-1][0] if rows else None)
+
+
+def c_epa_defendant(conn, cur, n):
+    """EPA enforcement defendants; a state only when every case against the name is in one state."""
+    rows = conn.execute("""SELECT t.name_norm, t.name, (SELECT min(f.state) FROM epa.case_defendants d JOIN epa.case_facilities f USING (activity_id)
+                                                        WHERE d.name_norm = t.name_norm AND f.state ~ '^[A-Z][A-Z]$'
+                                                        HAVING count(DISTINCT f.state) = 1)
+                           FROM epa.defendant_totals t WHERE t.name_norm > %s ORDER BY t.name_norm LIMIT %s""", (cur or "", n)).fetchall()
+    return [_rec("epa_defendant", r[0], r[1], r[2]) for r in rows], (rows[-1][0] if rows else None)
+
+
+def c_ferc_party(conn, cur, n):
+    """Parties named on FERC eLibrary documents, two or more documents (loader/ferc.py); filings carry no state."""
+    rows = conn.execute("SELECT norm, name FROM ferc.parties WHERE norm > %s AND n_docs >= 2 ORDER BY norm LIMIT %s", (cur or "", n)).fetchall()
+    return [_rec("ferc_party", r[0], r[1]) for r in rows], (rows[-1][0] if rows else None)
+
+
 COLLECTORS = [
     # name, kind, table, function, sweep?
     ("collect:org", "org", "organizations", c_org, True),
@@ -366,6 +389,9 @@ COLLECTORS = [
     ("collect:pat_assignee", "pat_assignee", "pat_assignee_orgs", c_pat_assignee, True),
     ("collect:tm_owner", "tm_owner", "tm_owner_orgs", c_tm_owner, True),
     ("collect:sl_issuer", "sl_issuer", "student_loan_parties", c_sl_issuer, True),
+    ("collect:epa_facility", "epa_facility", "epa.facilities", c_epa_facility, True),
+    ("collect:epa_defendant", "epa_defendant", "epa.defendant_totals", c_epa_defendant, True),
+    ("collect:ferc_party", "ferc_party", "ferc.parties", c_ferc_party, True),
 ]
 
 
@@ -564,6 +590,30 @@ def l_sec_name(conn, since, limit, linker):
           AND (SELECT count(*) FROM (SELECT 1 FROM xref_names u WHERE u.kind = t.kind AND u.core = t.core LIMIT 2) z) = 1"""
     added += _both_ways(conn, sel2, {}, linker)
     return added, newest
+
+
+
+NAME_ONLY_SOURCES = ("epa_defendant", "ferc_party")
+NAME_ONLY_TARGETS = ("lda_client", "fed", "org", "fec_committee", "formd", "ipo_company", "contractor", "op_payer", "f5500_sponsor",
+                     "pat_assignee", "tm_owner", "recallfirm")
+
+
+def l_name_only(conn, since, limit, linker):
+    """Records that carry no single state (FERC parties, EPA defendants whose cases span states) against another kind by name core alone:
+    a specific name (two words or eight letters), unique in the source kind and held by at most three records of the target
+    kind. FUZZY: a shared company name, not an identifier."""
+    n, newest = _batch_names(conn, since, limit)
+    if not n:
+        return 0, None
+    sel = f"""
+        SELECT s.kind AS s_kind, s.key AS s_key, s.name AS s_name, s.state AS s_state,
+               t.kind AS t_kind, {_URL_KEY.format(a='t')} AS t_key, t.name AS t_name, t.state AS t_state,
+               'same company name; the source has no single state (FUZZY: a name match, not an identifier)' AS how
+        FROM xb s JOIN xref_names t ON t.core = s.core AND t.kind = ANY(%(tk)s)
+        WHERE s.kind = ANY(%(sk)s) AND s.state IS NULL AND {_SPECIFIC.format(a='s')} AND length(s.core) >= 8
+          AND (SELECT count(*) FROM (SELECT 1 FROM xref_names u WHERE u.kind = s.kind AND u.core = s.core LIMIT 2) z) = 1
+          AND (SELECT count(*) FROM (SELECT 1 FROM xref_names u WHERE u.kind = t.kind AND u.core = t.core LIMIT 4) z) <= 3"""
+    return _both_ways(conn, sel, {"sk": list(NAME_ONLY_SOURCES), "tk": list(NAME_ONLY_TARGETS)}, linker), newest
 
 
 # --- people: a dataset's person records to the one person page with that full name in that state -----------------
@@ -930,6 +980,8 @@ LINKERS = [
     Linker("address", l_address, "every collected kind with a street", "the same",
            "the same street address and ZIP code with a different name, at most two names at the address (FUZZY)"),
     Linker("sec_name", l_sec_name, "every collected kind", "sec", "an SEC filer's name core, unique among filers and in the other kind (no state on filers)"),
+    Linker("name_only", l_name_only, "epa_defendant, ferc_party", "lda_client, fed, org, fec_committee, formd, ipo_company, contractor, op_payer, ...",
+           "the same specific company name, no state on the source; unique in its kind, at most three records of the target kind (FUZZY)"),
     Linker("person_sec_insider", l_sec_insider_person, "sec_insider", "person", "full name with a middle part, one person page, in that person's states", by="key"),
     Linker("person_inventor", l_inventor_person, "pat_inventor", "person", "full name with a middle part, one person page, a state the inventor filed from", by="key"),
     Linker("person_adv", l_adv_person, "adv_person", "person", "full name with a middle part, one person page, in that person's states", by="key"),

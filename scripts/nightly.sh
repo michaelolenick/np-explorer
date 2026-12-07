@@ -97,6 +97,10 @@ NP_NOW=1 .venv/bin/python -m loader.uk_companies nightly; ukco_rc=$?
 # EPA ECHO (loader/epa.py, owner 2026-12-07): the exporter, case and registry zips; a conditional check on Last-Modified, and only when EPA has
 # republished: reload (each table is built beside the live one and swapped), then the defendant rollup.
 src "epa" .venv/bin/python -m loader.epa nightly
+# FERC eLibrary dockets (loader/ferc.py, owner 2026-12-07): re-read the last 21 filing days (late postings), then the docket and party rollups.
+src "ferc" .venv/bin/python -m loader.ferc nightly
+# State utility commission dockets (loader/puc.py): Texas, Florida, New York, California; each state's rows replaced from its public docket system.
+src "puc" .venv/bin/python -m loader.puc nightly
 # Companies House officers and profiles (loader/uk_officers.py, owner 2026-11-14): ONE fetcher runs continuously on dev (dev and prod share one
 # API key and its 600-requests-per-5-minutes limit; a Postgres advisory lock keeps a second copy out). `ensure` restarts it if it is not running
 # (only on the box with ~/claude_scripts/companies_house/RUN_HERE; dev's cron also runs it every 3 minutes). Then officer_stats, the officer

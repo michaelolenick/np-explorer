@@ -1,0 +1,16 @@
+{% set page_path = "/energy/puc/" ~ (s.state | lower) %}
+{% set page_title = s.commission ~ " dockets" %}
+{% set page_description = "Dockets of the " ~ s.commission ~ ": " ~ (total | num) ~ " loaded with title, company, dates and status. " ~ s.note %}
+{% if q or page > 1 %}{% set robots = "noindex, follow" %}{% endif %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/energy">Utility and energy dockets</a> &middot; <a href="/energy/puc">state commissions</a></p>
+<h1>{{ s.commission }} <span class="muted">{{ total | num }}</span></h1>
+<p>{{ s.note }} Source: <a href="{{ s.search_url }}" rel="noopener">{{ s.search_url }}</a>.</p>
+<form class="filters" action="/energy/puc/{{ s.state | lower }}" method="get" role="search"><label>Words or docket <input name="q" value="{{ q }}"></label> <button>Search</button></form>
+<div class="scroll"><table class="sortable"><thead><tr><th>Docket</th><th>Title</th><th>Company or utility</th><th>Filed</th><th>Status</th><th class="n">Filings</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td><a href="/energy/puc/{{ s.state | lower }}/{{ r.docket }}">{{ r.docket }}</a></td><td>{{ (r.title or "") | truncate(160) }}</td><td>{{ (r.company or r.utility or "") | truncate(70) }}</td><td>{{ r.filed or r.year or "" }}</td><td>{{ r.status or ("closed " ~ r.closed if r.closed else "") }}</td><td class="n">{{ r.n_filings or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% if pages > 1 %}<p>Page {{ page }} of {{ pages }}{% if page > 1 %} &middot; <a href="/energy/puc/{{ s.state | lower }}{{ energy.qs(q=q, page=page-1) }}">previous</a>{% endif %}{% if page < pages %} &middot; <a href="/energy/puc/{{ s.state | lower }}{{ energy.qs(q=q, page=page+1) }}">next</a>{% endif %}</p>{% endif %}
+{% endblock %}

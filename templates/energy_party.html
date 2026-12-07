@@ -1,0 +1,16 @@
+{% set page_path = "/energy/party/" ~ p.norm %}
+{% set page_title = p.name ~ ": FERC dockets and filings" %}
+{% set page_description = p.name ~ " is named on " ~ (p.n_docs | num) ~ " FERC documents in " ~ ((p.n_dockets or 0) | num) ~ " dockets (" ~ p.first_filed ~ " to " ~ p.last_filed ~ "). Dockets, roles and linked company records." %}
+{% if p.n_docs < 3 %}{% set robots = "noindex, follow" %}{% endif %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/energy">Utility and energy dockets</a></p>
+<h1>{{ p.name }}</h1>
+<p>Named on {{ p.n_docs | num }} FERC documents in {{ (p.n_dockets or 0) | num }} dockets, {{ p.first_filed }} to {{ p.last_filed }}{% if roles %}; roles: {% for r in roles %}{{ (r.role or "named") | lower }} ({{ r.n | num }}){{ ", " if not loop.last }}{% endfor %}{% endif %}.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Docket</th><th>What it is about</th><th>Filed</th><th>Latest</th><th class="n">Documents with this party</th></tr></thead>
+<tbody>{% for r in dockets %}<tr><td><a href="{{ energy.docket_url(r.base) }}">{{ r.base }}</a></td><td>{{ (r.title or "") | truncate(140) }}</td><td>{{ r.first_filed or "" }}</td><td>{{ r.last_filed or "" }}</td><td class="n">{{ r.n | num }}</td></tr>{% endfor %}</tbody></table></div>
+{% set xl_kind, xl_key = "ferc_party", p.norm %}{% include "_xlinks_section.html" %}
+<p class="muted">Source: <a href="https://elibrary.ferc.gov" rel="noopener">FERC eLibrary</a>, metadata only. Names are as filed; one company often appears under several spellings.</p>
+{% endblock %}

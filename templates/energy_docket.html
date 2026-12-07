@@ -1,0 +1,24 @@
+{% set page_path = "/energy/docket/" ~ d.base %}
+{% set page_title = "FERC docket " ~ d.base ~ (": " ~ (d.title | truncate(90)) if d.title else "") %}
+{% set page_description = "FERC docket " ~ d.base ~ (" (" ~ energy.prefix_label(d.prefix) | lower ~ ")" if energy.prefix_label(d.prefix) else "") ~ ": " ~ (d.n_docs | num) ~ " documents filed " ~ d.first_filed ~ " to " ~ d.last_filed ~ (", " ~ (d.title | truncate(120)) if d.title else "") ~ ". Parties and filings from FERC eLibrary." %}
+{% if d.n_docs < 2 %}{% set robots = "noindex, follow" %}{% endif %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/energy">Utility and energy dockets</a></p>
+<h1>FERC docket {{ d.base }}</h1>
+<dl class="facts">
+{% if d.title %}<dt>First filing</dt><dd>{{ d.title }}</dd>{% endif %}
+<dt>Type</dt><dd>{{ energy.prefix_label(d.prefix) or d.prefix }}{% if d.library %}; {{ d.library }} library{% endif %}</dd>
+<dt>Filed</dt><dd>{{ d.first_filed }} to {{ d.last_filed }}; {{ d.n_docs | num }} documents, {{ (d.n_parties or 0) | num }} distinct parties</dd>
+<dt>FERC record</dt><dd><a href="{{ energy.elibrary_docket(d.base) }}" rel="noopener">Docket sheet and every document on FERC eLibrary</a></dd>
+</dl>
+{% if parties %}<h2>Parties and companies named</h2><div class="scroll"><table class="sortable"><thead><tr><th>Name</th><th>Role</th><th class="n">Documents</th></tr></thead>
+<tbody>{% for p in parties %}<tr><td><a href="{{ energy.party_url(p.norm) }}">{{ p.name }}</a></td><td>{{ p.roles | select | join(", ") | lower }}</td><td class="n">{{ p.n | num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<h2>Documents{% if d.n_docs > docs | length %} <span class="muted">newest {{ docs | length }} of {{ d.n_docs | num }}</span>{% endif %}</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Filed</th><th>Document</th><th>Type</th><th>File</th></tr></thead>
+<tbody>{% for x in docs %}<tr><td>{{ x.filed or "" }}</td><td><a href="{{ energy.elibrary_accession(x.accession) }}" rel="noopener">{{ (x.description or x.accession) | truncate(220) }}</a></td><td>{{ x.doc_type or x.category or "" }}</td>
+<td>{% set fs = x.files or [] %}{% if fs %}<a href="https://elibrary.ferc.gov/eLibrary/filedownload?fileid={{ fs[0].id }}" rel="noopener">{{ fs[0].type or "file" }}</a>{% if fs | length > 1 %} +{{ fs | length - 1 }}{% endif %}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Source: <a href="https://elibrary.ferc.gov" rel="noopener">FERC eLibrary</a>, metadata only; US government record.</p>
+{% endblock %}

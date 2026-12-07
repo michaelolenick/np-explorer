@@ -1,0 +1,18 @@
+{% set page_path = "/energy/search" %}
+{% set page_title = "Energy docket search" ~ ((": " ~ q) if q else "") %}
+{% set page_description = "Search FERC and state utility commission dockets by number, title, company or party." %}
+{% set robots = "noindex, follow" %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/energy">Utility and energy dockets</a></p>
+<h1>Docket search</h1>
+<form class="filters" action="/energy/search" method="get" role="search"><label>Search <input name="q" value="{{ q }}"></label> <button>Search</button></form>
+{% if ferc %}<h2>FERC dockets</h2><div class="scroll"><table class="sortable"><thead><tr><th>Docket</th><th>Title</th><th>Filed</th><th>Latest</th><th class="n">Documents</th></tr></thead>
+<tbody>{% for r in ferc %}<tr><td><a href="{{ energy.docket_url(r.base) }}">{{ r.base }}</a></td><td>{{ (r.title or "") | truncate(140) }}</td><td>{{ r.first_filed or "" }}</td><td>{{ r.last_filed or "" }}</td><td class="n">{{ r.n_docs | num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if parties %}<h2>FERC parties</h2><div class="scroll"><table class="sortable"><thead><tr><th>Party</th><th class="n">Documents</th><th class="n">Dockets</th><th>Latest</th></tr></thead>
+<tbody>{% for r in parties %}<tr><td><a href="{{ energy.party_url(r.norm) }}">{{ r.name }}</a></td><td class="n">{{ r.n_docs | num }}</td><td class="n">{{ (r.n_dockets or 0) | num }}</td><td>{{ r.last_filed or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if puc %}<h2>State commission dockets</h2><div class="scroll"><table class="sortable"><thead><tr><th>State</th><th>Docket</th><th>Title</th><th>Company</th><th>Filed</th></tr></thead>
+<tbody>{% for r in puc %}<tr><td>{{ r.state }}</td><td><a href="/energy/puc/{{ r.state | lower }}/{{ r.docket }}">{{ r.docket }}</a></td><td>{{ (r.title or "") | truncate(140) }}</td><td>{{ (r.company or "") | truncate(60) }}</td><td>{{ r.filed or r.year or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if q and not (ferc or parties or puc) %}<p>No docket matches.</p>{% elif not q %}<p>Enter at least three characters.</p>{% endif %}
+{% endblock %}

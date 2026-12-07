@@ -1,0 +1,14 @@
+{% set page_path = "/energy/puc" %}
+{% set page_title = "State public utility commission dockets: what is available and what is loaded" %}
+{% set page_description = "Which state public utility commissions publish searchable or downloadable dockets, how FURP reads each, and which states are loaded. There is no national source." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/energy">Utility and energy dockets</a></p>
+<h1>State public utility commissions</h1>
+<p>{{ page_description }} FERC covers federal dockets (<a href="/energy">overview</a>); each state regulates its own utilities, and each commission publishes differently. Only public docket metadata is loaded: number, title, company, dates, filing counts and party organization names. Contact details of parties are never stored.</p>
+<div class="scroll"><table><thead><tr><th>State</th><th>Commission</th><th>How it is read</th><th class="n">Dockets</th><th>Years</th><th>Status</th></tr></thead>
+<tbody>{% for s in puc %}<tr><td>{{ s.state }}</td><td>{% if s.n %}<a href="/energy/puc/{{ s.state | lower }}">{{ s.commission }}</a>{% else %}{{ s.commission }}{% endif %}<br><a class="muted" href="{{ s.search_url }}" rel="noopener">{{ s.search_url }}</a></td><td>{{ s.method }}</td><td class="n">{{ (s.n or 0) | num }}</td><td>{% if s.d0 %}{{ s.d0.year }} to {{ s.d1.year }}{% endif %}</td><td>{{ s.status }}</td></tr>
+<tr><td></td><td colspan="5" class="muted">{{ s.note }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Status: loaded = the commission's docket list is loaded in full for the years shown; partial = only what the commission lets automated readers reach; blocked = no route without bypassing a captcha. More states will follow as their commissions publish machine-readable data.</p>
+{% endblock %}

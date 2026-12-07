@@ -29,6 +29,7 @@ SOURCES = {
     "maib_report": ("UK marine accidents (MAIB)", "MAIB report or publication naming this organisation", lambda k: f"/maib/report/{k}"),   # loader/maib_reports.py
     "epa_facility": ("Environmental enforcement (EPA ECHO)", "EPA-regulated facility", lambda k: f"/epa/facility/{k}"),   # loader/epa.py, loader/xref.py
     "epa_defendant": ("Environmental enforcement (EPA ECHO)", "Defendant in EPA enforcement cases", lambda k: "/epa/company/" + quote(k, safe="")),
+    "ferc_party": ("Energy dockets (FERC eLibrary)", "Party or company named in FERC dockets", lambda k: "/energy/party/" + quote(k, safe="")),   # loader/ferc.py, loader/xref.py
     "org": ("Nonprofits (IRS Form 990)", "Nonprofit", lambda k: f"/org/{k}"),
     "person": ("People (Form 990 officers, directors and employees)", "Person page", lambda k: f"/person/{k}"),
     "biz": ("State business registries", "Business registration", lambda k: "/business/" + k.split(":", 1)[0] + "/" + quote(k.split(":", 1)[1], safe="")),

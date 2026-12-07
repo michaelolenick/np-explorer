@@ -1,0 +1,20 @@
+{% set page_path = "/energy/puc/" ~ (d.state | lower) ~ "/" ~ d.docket %}
+{% set page_title = d.state ~ " PUC docket " ~ d.docket ~ (": " ~ (d.title | truncate(90)) if d.title else "") %}
+{% set page_description = d.commission ~ " docket " ~ d.docket ~ (": " ~ (d.title | truncate(140)) if d.title else "") ~ (", filed " ~ d.filed if d.filed else "") ~ ". Company, status and parties." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/energy">Utility and energy dockets</a> &middot; <a href="/energy/puc/{{ d.state | lower }}">{{ d.commission }}</a></p>
+<h1>{{ d.state }} docket {{ d.docket }}</h1>
+<dl class="facts">
+{% if d.title %}<dt>Title</dt><dd>{{ d.title }}</dd>{% endif %}
+{% if d.company %}<dt>Company or staff</dt><dd>{{ d.company }}</dd>{% endif %}
+{% if d.utility %}<dt>Utility or type</dt><dd>{{ d.utility }}</dd>{% endif %}
+{% if d.industry %}<dt>Industry</dt><dd>{{ d.industry }}</dd>{% endif %}
+<dt>Dates</dt><dd>{% if d.filed %}filed {{ d.filed }}{% elif d.year %}first filing in {{ d.year }}{% endif %}{% if d.closed %}; closed {{ d.closed }}{% endif %}{% if d.status %}; {{ d.status }}{% endif %}</dd>
+{% if d.n_filings %}<dt>Filings</dt><dd>{{ d.n_filings | num }}</dd>{% endif %}
+<dt>Commission record</dt><dd><a href="{{ d.url }}" rel="noopener">Docket on the {{ d.commission }} site</a></dd>
+</dl>
+{% if parties %}<h2>Parties of record</h2><div class="scroll"><table class="sortable"><thead><tr><th>Party</th><th>Represents</th></tr></thead>
+<tbody>{% for p in parties %}<tr><td>{{ p.name }}</td><td>{{ p.represents or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% endblock %}

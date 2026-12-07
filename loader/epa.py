@@ -182,6 +182,12 @@ def load(only: list[str] | None = None) -> None:
 
 def summarize() -> None:
     conn = db.connect()
+    # CASE_ENFORCEMENTS carries no state: a case's state is the most common state of its facilities
+    conn.execute("""UPDATE epa.cases c SET state = s.st FROM (SELECT activity_id, mode() WITHIN GROUP (ORDER BY state) AS st
+                    FROM epa.case_facilities WHERE state ~ '^[A-Z][A-Z]$' GROUP BY activity_id) s
+                    WHERE s.activity_id = c.activity_id AND coalesce(c.state, '') = ''""")
+    conn.execute("CREATE INDEX IF NOT EXISTS epa_cases_state ON epa.cases (state)")
+    conn.commit()
     new = "epa.defendant_totals_new"
     conn.execute(f"DROP TABLE IF EXISTS {new}")
     conn.execute(f"""
