@@ -21,7 +21,7 @@ from app.config import ROOT
 ARTICLES = ROOT / "content" / "in-the-news.yml"
 NGINX_LOGS = [Path("/var/log/nginx/access.log"), Path("/var/log/nginx/access.log.1"),
               Path("/var/log/nginx/access.log.2.gz")]
-OWN = ("furp.org", "strategystudio.org")
+OWN = ("furp.org",)
 
 # Known news outlets, plus host words that mark most other news sites.
 NEWS_DOMAINS = {
@@ -39,7 +39,7 @@ NEWS_DOMAINS = {
 NEWS_WORDS = re.compile(r"(news|times|post|journal|tribune|herald|gazette|chronicle|press|courier|observer|"
                         r"dispatch|inquirer|sentinel|daily|weekly|reporter|examiner|ledger|globe|bee|magazine|radio)", re.I)
 NOT_NEWS = re.compile(r"(google|bing|duckduckgo|yahoo\.com$|baidu|yandex|facebook|instagram|twitter|x\.com|t\.co|"
-                      r"linkedin|reddit|chatgpt|openai|claude|perplexity|github|furp\.org|strategystudio)", re.I)
+                      r"linkedin|reddit|chatgpt|openai|claude|perplexity|github|furp\.org)", re.I)
 
 _LINE = re.compile(r'^\S+ \S+ \S+ \[(?P<ts>[^\]]+)\] "(?:GET|HEAD) (?P<path>\S+) [^"]*" (?P<status>\d{3}) \S+ '
                    r'"(?P<ref>[^"]*)" "(?P<ua>[^"]*)"')

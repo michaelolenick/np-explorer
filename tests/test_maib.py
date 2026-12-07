@@ -86,3 +86,18 @@ def test_reasons_pages_menu_and_report_links():
     assert flt.status_code == 200 and f"/maib/report/{row['slug']}" in flt.text
     assert c.get("/maib/reports?reason=bogus").status_code == 200
     assert 'href="/maib/reasons"' in c.get("/about").text
+
+
+def test_entity_pages_render():
+    db.pool.open(wait=True)
+    with db.conn() as conn:
+        if not conn.execute("SELECT to_regclass('maib.entities') AS t").fetchone()["t"]:
+            pytest.skip("no MAIB entities")
+        row = conn.execute("SELECT kind, name_key FROM maib.entities WHERE name_key IS NOT NULL LIMIT 1").fetchone()
+    if not row:
+        pytest.skip("no MAIB entities")
+    from urllib.parse import quote
+    from app.main import app
+    key = quote(row["name_key"], safe="")
+    r = TestClient(app).get(f"/maib/entity/{row['kind']}/{key}")
+    assert r.status_code == 200 and "<h1>" in r.text and "MAIB" in r.text

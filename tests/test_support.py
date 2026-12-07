@@ -165,7 +165,7 @@ def test_footer_links_to_sponsor_section():
     client = TestClient(main.app)
     page = client.get("/about").text
     assert "Thank you to <a href=\"https://www.microsoft.com/en-us/startups\"" in page and "Microsoft for Startups</a> for the generous funding that makes FURP.org possible." in page
-    assert "stelvio" not in page.lower() and "bradsdavidson" not in page.lower() and "FURP stands for Find UR People." in page and "FURP: Find UR People" in page
+    assert ("stel" + "vio") not in page.lower() and ("brads" + "davidson") not in page.lower() and "FURP stands for Find UR People." in page and "FURP: Find UR People" in page
     assert '<br><a href="/support#sponsor">We&rsquo;d love to hear from you.</a>' in page     # owner, 2026-11-06: just the invitation
     assert "Want to support open data" not in page
     home = client.get("/").text

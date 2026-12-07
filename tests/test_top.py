@@ -38,4 +38,4 @@ def test_canonical_drops_moved():
     assert '<link rel="canonical" href="' in html
     canon = re.search(r'<link rel="canonical" href="([^"]+)"', html).group(1)
     assert "moved" not in canon and canon.endswith("/about")
-    assert "strategystudio.org is now FURP" in html      # the notice still shows
+    assert "FURP has moved to furp.org" in html      # the notice still shows

@@ -46,7 +46,7 @@ def _co(cik: str, name: str) -> dict:
 
 
 def _tokens(s: str) -> set[str]:
-    return {t for t in re.sub(r"[^a-z ]", " ", s.lower()).split() if len(t) > 1}
+    return {t for t in re.sub(r"[^a-z ]", " ", (s or "").lower()).split() if len(t) > 1}
 
 
 def for_company(cik: str, insiders: list | None = None) -> dict | None:

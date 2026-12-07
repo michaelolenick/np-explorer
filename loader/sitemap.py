@@ -121,11 +121,14 @@ def run(status) -> list[str]:
     with db.connect() as conn:
         if conn.execute("SELECT to_regclass('priority_pages') IS NOT NULL").fetchone()[0]:
             from app import top
+            seen: set[str] = set()          # a URL appears in one file only (an organization can be both a top org and a top funder)
             for kind, slug_kind in (("org", "org"), ("funder", "org"), ("person", "person")):
                 rows = conn.execute("SELECT ident, name FROM priority_pages WHERE kind = %s ORDER BY rank",
                                     (kind,)).fetchall()
                 hub = [f"/top/{kind}/{p}" for p, _, _ in top.pages(len(rows))]
-                write(f"priority-{kind}.xml.gz", f"priority-{kind}", hub + [_slugs.canonical(slug_kind, i, n) for i, n in rows])
+                paths = [x for x in hub + [_slugs.canonical(slug_kind, i, n) for i, n in rows] if x not in seen]
+                seen.update(paths)
+                write(f"priority-{kind}.xml.gz", f"priority-{kind}", paths)
         for kind, sql, path in KINDS:
             need = REQUIRES.get(kind)
             if need and not conn.execute("SELECT to_regclass(%s) IS NOT NULL", (need,)).fetchone()[0]:

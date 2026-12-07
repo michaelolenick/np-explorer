@@ -1,4 +1,4 @@
-# furp.org (formerly strategystudio.org, which now redirects here)
+# furp.org (the retired old domain redirects here; its server blocks are at the end of this file)
 # The FastAPI app (np-explorer.service, 127.0.0.1:8000) serves every page.
 # nginx serves /static, the root icon/robots files and the nightly sitemaps
 # itself, and falls back to the pre-rendered public/500.html if the app is down.
@@ -149,11 +149,13 @@ server {
         include /etc/nginx/snippets/np-proxy.conf;
     }
 
-    # ?moved=1 shows a one-line notice that the site has a new address (templates/base.html).
+    # Id-style URLs (these redirect to a slug on furp.org) go to the app, which answers one 301 straight to the final URL.
+    location ~ "^/(org|person|contractor|institution)/[0-9]+(/.*)?$" {
+        include /etc/nginx/snippets/np-proxy.conf;
+    }
+
     location / {
-        set $moved_sep "?";
-        if ($args) { set $moved_sep "&"; }
-        return 301 https://furp.org$request_uri${moved_sep}moved=1;
+        return 301 https://furp.org$request_uri;
     }
 }
 
@@ -170,9 +172,8 @@ server {
     listen 80;
     listen [::]:80;
     server_name strategystudio.org www.strategystudio.org;
-    location / {
-        set $moved_sep "?";
-        if ($args) { set $moved_sep "&"; }
-        return 301 https://furp.org$request_uri${moved_sep}moved=1;
+    location ~ "^/(org|person|contractor|institution)/[0-9]+(/.*)?$" {
+        include /etc/nginx/snippets/np-proxy.conf;
     }
+    location / { return 301 https://furp.org$request_uri; }
 }

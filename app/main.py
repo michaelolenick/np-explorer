@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import psycopg.errors
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs
@@ -98,7 +99,7 @@ _EIN = re.compile(r"^\s*\d{2}-?\d{7}\s*$")
 
 # Query parameters that never belong in a shared or canonical address: ad/referral tracking and one-time notices.
 QUERY_DROP = {"fbclid", "gclid", "msclkid", "dclid", "mc_cid", "mc_eid", "ref", "canceled", "sent", "error",
-              "moved"}  # moved: the one-time strategystudio.org notice (base.html), never part of the page's URL
+              "moved"}  # moved: the one-time new-address notice (base.html), never part of the page's URL
 # Parameters that only re-order or re-arrange the same rows: kept in shared links, left out of the canonical link
 # so search engines see one page, not one per sort order.
 QUERY_PRESENTATION = {"sort", "dir", "view", "more", "seen"}
@@ -709,7 +710,10 @@ def board_page(request: Request, slug: str, page: int = Query(1, ge=1)):
     spec = boards.sort_spec(board, filters["sort"], filters["dir"])
     filters["sort"], filters["dir"] = (spec if spec else (None, None))
     meta = boards.meta().get(board.slug)
-    data = boards.page(board, filters, page) if meta else {"rows": [], "total": 0}
+    try:
+        data = boards.page(board, filters, page) if meta else {"rows": [], "total": 0}
+    except psycopg.errors.UndefinedTable:      # registered but its table is not built yet: an empty board, never a 500
+        meta, data = None, {"rows": [], "total": 0}
     top_row = data["rows"][0] if data["rows"] and page == 1 and not any(filters.values()) else \
         (boards.top(board, 1) or [None])[0] if meta else None
     base = {k: v for k, v in filters.items() if v}
@@ -1351,6 +1355,51 @@ def contractor_page(request: Request, key: str):
     return render(request, "contractor.html", find_url="https://duckduckgo.com/?q=" + quote(terms), seo=meta, **data)
 
 
+def _usd(n) -> str | None:
+    try:
+        return "${:,.0f}".format(float(n)) if n is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def filing_summary(f: dict) -> str:
+    """What this filing shows, in a paragraph built from its own fields (the lead of the page, its meta description)."""
+    name = f.get("name") or f.get("org_name") or f["ein"]
+    where = ", ".join(x for x in ((f.get("city") or "").title(), f.get("state") or "") if x)
+    s = f"{name}{' (' + where + ')' if where else ''} filed IRS Form {f['form_type']} for tax year {f.get('tax_year') or 'unknown'}"
+    if f.get("tax_period_begin") and f.get("tax_period_end"):
+        s += f", covering {f['tax_period_begin']} to {f['tax_period_end']}"
+    if f.get("filed_date"):
+        s += f"; the IRS received it on {f['filed_date']}"
+    s += "."
+    facts = [(label, _usd(f.get(k))) for label, k in (("total revenue", "total_revenue"), ("total expenses", "total_expenses"),
+             ("contributions and grants", "contributions"), ("total assets at year end", "total_assets_eoy"), ("net assets at year end", "net_assets_eoy"))]
+    facts = [f"{label} of {v}" for label, v in facts if v]
+    if facts:
+        s += " It reported " + (", ".join(facts[:-1]) + (", and " if len(facts) > 2 else " and ") + facts[-1] if len(facts) > 1 else facts[0]) + "."
+    if f.get("num_employees") not in (None, "", 0, "0"):
+        s += f" It had {int(f['num_employees']):,} employees."
+    if f.get("mission"):
+        s += " Its stated mission: " + str(f["mission"]).strip().rstrip(".").capitalize() + "."
+    return s
+
+
+def filing_jsonld(f: dict, summary: str, source_url: str) -> dict:
+    from app import slugs
+    name = f.get("name") or f.get("org_name") or f["ein"]
+    ld = {"@context": "https://schema.org", "@type": "Dataset", "name": f"{name}: Form {f['form_type']}, tax year {f.get('tax_year') or 'unknown'}",
+          "description": summary, "url": f"{SITE_URL}/filing/{f['id']}", "identifier": f.get("object_id"),
+          "license": SITE_URL + "/data#license", "isAccessibleForFree": True, "isBasedOn": source_url,
+          "creator": {"@type": "Organization", "name": "Internal Revenue Service"},
+          "publisher": {"@id": SITE_URL + "/#organization"},
+          "about": {"@type": "NGO", "name": name, "taxID": f["ein"], "url": SITE_URL + slugs.canonical("org", f["ein"], name)}}
+    if f.get("tax_period_begin") and f.get("tax_period_end"):
+        ld["temporalCoverage"] = f"{f['tax_period_begin']}/{f['tax_period_end']}"
+    if f.get("filed_date"):
+        ld["datePublished"] = str(f["filed_date"])
+    return ld
+
+
 @app.get("/filing/{fid}", response_class=HTMLResponse)
 def filing_page(request: Request, fid: int):
     f = queries.filing(fid)
@@ -1360,7 +1409,12 @@ def filing_page(request: Request, fid: int):
         sections = filing_view.render(filing_view.load_xml(f["xml_path"]))
     except FileNotFoundError:
         sections = None
-    return render(request, "filing.html", f=f, sections=sections, propublica_url=propublica_filing(f["ein"], f["object_id"]))
+    pp = propublica_filing(f["ein"], f["object_id"])
+    summary = filing_summary(f)
+    extra = ", ".join(x for x in (f"{_usd(f.get('total_revenue'))} revenue" if _usd(f.get("total_revenue")) else "",
+                                  f"{_usd(f.get('total_expenses'))} expenses" if _usd(f.get("total_expenses")) else "") if x)
+    return render(request, "filing.html", f=f, sections=sections, propublica_url=pp, summary=summary, title_extra=extra,
+                  seo={"description": summary, "jsonld": filing_jsonld(f, summary, pp)})
 
 
 @app.get("/filing/{fid}/xml")
@@ -1484,7 +1538,10 @@ def api_board(request: Request, slug: str, page: int = Query(1, ge=1)):
     meta = boards.meta().get(board.slug)
     window = boards.window(meta)
     filters = board_filters(request)
-    data = boards.page(board, filters, page) if meta else {"rows": [], "total": 0}
+    try:
+        data = boards.page(board, filters, page) if meta else {"rows": [], "total": 0}
+    except psycopg.errors.UndefinedTable:      # registered but its table is not built yet: an empty board, never a 500
+        meta, data = None, {"rows": [], "total": 0}
     fields = boards.csv_fields(board, _board_spec(board, filters))
     return _jsonable({"slug": board.slug, "title": board.title, "subtitle": board.subtitle,
                       "definition": board.definition, "formula": board.formula, "notes": board.notes,
@@ -1965,4 +2022,64 @@ class HeadAsGet:
         await self.app(scope, receive, no_body)
 
 
+class OldDomain:
+    """Requests that arrive for the retired domain (nginx sends only id-style URLs here, the ones that redirect to a slug):
+    answer ONE 301 straight to the final furp.org URL, never a chain. The app is asked where furp.org would send the same
+    path; if it answers with a redirect, that is the target, otherwise the same path on furp.org."""
+    HOSTS = {"strategystudio.org", "www.strategystudio.org"}
+
+    def __init__(self, app): self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        host = next((v.decode("latin-1").split(":")[0].lower() for k, v in scope["headers"] if k == b"host"), "")
+        if host not in self.HOSTS:
+            return await self.app(scope, receive, send)
+        path = scope["path"]
+        qs = scope.get("query_string", b"").decode("latin-1")
+        target = "https://furp.org" + scope.get("raw_path", path.encode()).decode("latin-1").split("?")[0] + ("?" + qs if qs else "")
+        inner = dict(scope, scheme="https", headers=[(k, b"furp.org" if k == b"host" else v) for k, v in scope["headers"]])
+        seen: dict = {}
+
+        async def grab(message):
+            if message["type"] == "http.response.start":
+                seen["status"] = message["status"]
+                seen["loc"] = next((v.decode("latin-1") for k, v in message["headers"] if k == b"location"), None)
+
+        try:
+            await self.app(inner, receive, grab)
+        except Exception:  # noqa: BLE001 - whatever the app does, the old URL still moves to the same path
+            seen = {}
+        loc = seen.get("loc")
+        if seen.get("status") in (301, 302, 307, 308) and loc:
+            if loc.startswith("/"):
+                target = "https://furp.org" + loc
+            elif loc.startswith(("https://furp.org/", "http://furp.org/")):
+                target = "https://furp.org/" + loc.split("furp.org/", 1)[1]
+        await send({"type": "http.response.start", "status": 301, "headers": [(b"location", target.encode("latin-1", "ignore")), (b"content-length", b"0"), (b"cache-control", b"public, max-age=86400")]})
+        await send({"type": "http.response.body", "body": b""})
+
+
+_JUNK = dict.fromkeys(map(ord, "\u2060\ufffc\u200b\u200c\u200d\ufeff\u200e\u200f"))
+
+
+class CleanPath:
+    """Invisible characters pasted onto the end of a link (word joiner, object-replacement, zero-width) made a real page a
+    404 for crawlers: 301 to the same path without them."""
+
+    def __init__(self, app): self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].translate(_JUNK) != scope["path"]:
+            from urllib.parse import quote
+            qs = scope.get("query_string", b"").decode("latin-1")
+            to = quote(scope["path"].translate(_JUNK), safe="/%:@!$&'()*+,;=-._~") + ("?" + qs if qs else "")
+            await send({"type": "http.response.start", "status": 301, "headers": [(b"location", to.encode("latin-1")), (b"content-length", b"0")]})
+            return await send({"type": "http.response.body", "body": b""})
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(OldDomain)
+app.add_middleware(CleanPath)
 app.add_middleware(HeadAsGet)  # added last = outermost

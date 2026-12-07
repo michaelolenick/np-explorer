@@ -1,14 +1,14 @@
-{% set page_path = "/maib/entity/" ~ kind ~ "/" ~ (name | lower | replace(" ", "-")) %}
-{% set page_title = name ~ ": named in MAIB reports" %}
-{% set page_description = name ~ " as named in UK Marine Accident Investigation Branch reports (" ~ (rows | length) ~ " document" ~ ("" if rows | length == 1 else "s") ~ "), with matches to other FURP records." %}
+{% set page_path = "/maib/entity/" ~ kind ~ "/" ~ (ename | lower | replace(" ", "-")) %}
+{% set page_title = ename ~ ": named in MAIB reports" %}
+{% set page_description = ename ~ " as named in UK Marine Accident Investigation Branch reports (" ~ (rows | length) ~ " document" ~ ("" if rows | length == 1 else "s") ~ "), with matches to other FURP records." %}
 {% set nav_section = "/more" %}
 {% set scripts = ["/static/site.js"] %}
 {% extends "base.html" %}
 {% block content %}
 <p class="muted"><a href="/maib">UK marine accidents (MAIB)</a> &middot; <a href="/maib/reports">Reports</a></p>
-<h1>{{ name }}</h1>
+<h1>{{ ename }}</h1>
 <p class="muted">{{ label }}. Named in {{ rows | length }} MAIB {{ "document" if rows | length == 1 else "documents" }}.
-{% if who %}<a href="{{ who }}">Every record that names {{ name }}, across all of FURP</a>.{% else %}<a href="{{ search }}">Search FURP for {{ name }}</a>.{% endif %}</p>
+{% if who %}<a href="{{ who }}">Every record that names {{ ename }}, across all of FURP</a>.{% else %}<a href="{{ search }}">Search FURP for {{ ename }}</a>.{% endif %}</p>
 <div class="scroll"><table class="sortable"><thead><tr><th>Date</th><th>Document</th><th>Role</th><th>Details</th></tr></thead>
 <tbody>{% for r in rows %}<tr><td>{{ r.date_of_occurrence or (r.published.date() if r.published else "") }}</td><td><a href="/maib/report/{{ r.slug }}">{{ r.title }}</a></td><td>{{ r.role or "" }}</td><td>{{ r.detail or "" }}</td></tr>{% endfor %}</tbody></table></div>
 {% if matched %}<h2>Matched elsewhere on FURP <span class="muted">{{ matched | length }}</span></h2>

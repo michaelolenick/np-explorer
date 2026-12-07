@@ -1,5 +1,5 @@
-<!-- Historical (October 2026): written when the site was strategystudio.org; it is now furp.org. -->
-# Moving furp.org (then strategystudio.org) to the US
+<!-- Historical (October 2026): written when the site was furp.org; it is now furp.org. -->
+# Moving furp.org (then furp.org) to the US
 
 ## Done 2026-10-17/18 (option B, West US 3)
 
@@ -8,7 +8,7 @@
 - Database: read replica `np-explorer-pg-us` (zone 1), promoted to standalone at
   00:08 UTC on 2026-10-18 with zero lag; firewall rule `allow-vm-us` = 20.168.8.141.
 - `.env` points at `np-explorer-pg-us`; fail2ban `ignoreip` has the new IPs.
-- DNS A records `strategystudio.org` and `www` -> 20.168.8.141.
+- DNS A records `furp.org` and `www` -> 20.168.8.141.
 - Old VM (Germany West Central) and old database (North Europe) left running as a
   fallback, nightly cron paused there; delete after 48 hours with the owner's OK.
 - Access details and the new ssh command: [access.md](access.md).
@@ -110,11 +110,11 @@ VM:
    (`deploy/fail2ban/jail.d/np-explorer.conf` in the repo and `/etc/fail2ban`).
 
 Switch-over (downtime about 5-15 minutes, plus DNS caching):
-1. Lower the Route 53 TTL on `strategystudio.org` and `www` to 60 s a day ahead.
+1. Lower the Route 53 TTL on `furp.org` and `www` to 60 s a day ahead.
 2. Stop the nightly cron and any tmux loaders on the old VM; wait for the replica to catch up.
 3. Promote the replica. Add a firewall rule on it allowing the new VM's IP.
-4. Start `np-explorer` on the new VM; test with `curl --resolve strategystudio.org:443:<new IP>`.
-5. In Route 53, point the A records (`strategystudio.org`, `www`) at the new IP.
+4. Start `np-explorer` on the new VM; test with `curl --resolve furp.org:443:<new IP>`.
+5. In Route 53, point the A records (`furp.org`, `www`) at the new IP.
 6. Re-enable cron on the new VM. `certbot renew --dry-run` there to confirm renewals
    work (the certificate is valid until 2027-01-14 and moves with the disk).
 7. Keep the old VM and database stopped, not deleted, for a week as a rollback; then
@@ -163,7 +163,7 @@ data into the US region is free.
 | `DATABASE_URL` in `.env` | the North Europe server's hostname | the promoted server's hostname (edited in place, never printed) |
 | Postmark | sends through its API with the server token; SPF includes `spf.mtasv.net` | nothing: domain-based, no IP allow-list |
 | ImprovMX | MX `mx1/mx2.improvmx.com`; SPF includes `spf.improvmx.com` | nothing: mail doesn't touch the VM |
-| Let's Encrypt certificate | strategystudio.org + www, valid to 2027-01-14 | moves with the disk; HTTP-01 renewals work once DNS points at the new VM |
+| Let's Encrypt certificate | furp.org + www, valid to 2027-01-14 | moves with the disk; HTTP-01 renewals work once DNS points at the new VM |
 | Anthropic API, IRS downloads, GivingTuesday mirror | outbound only | nothing |
 | GitHub | repo and Actions | nothing |
 | Other VMs in this subscription | several unrelated VMs and a second Postgres server (`krohn-db`) | not part of this move |

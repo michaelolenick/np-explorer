@@ -14,7 +14,7 @@
 {% if agency %}<dt>Type</dt><dd>{{ agency }}</dd>{% endif %}
 {% if c(d.enrollment) is not none %}<dt>Students</dt><dd>{{ c(d.enrollment) | num }}{% if c(d.number_of_schools) is not none %} in {{ c(d.number_of_schools) | num }} school{{ "" if c(d.number_of_schools) == 1 else "s" }}{% endif %}</dd>{% endif %}
 {% if d.lowest_grade_offered is not none and d.highest_grade_offered is not none %}<dt>Grades</dt><dd>{{ d.lowest_grade_offered }} to {{ d.highest_grade_offered }} <span class="muted">(coded: -1 pre-K, 0 kindergarten, 13 adult)</span></dd>{% endif %}
-{% if c(d.teachers_total_fte) is not none %}<dt>Teachers</dt><dd>{{ "{:,.0f}".format(c(d.teachers_total_fte)) }} full-time equivalent{% if c(d.enrollment) %} ({{ "%.1f"|format(c(d.enrollment) / c(d.teachers_total_fte)) }} students per teacher){% endif %}</dd>{% endif %}
+{% if c(d.teachers_total_fte) is not none %}<dt>Teachers</dt><dd>{{ "{:,.0f}".format(c(d.teachers_total_fte)) }} full-time equivalent{% if c(d.enrollment) and c(d.teachers_total_fte) %} ({{ "%.1f"|format(c(d.enrollment) / c(d.teachers_total_fte)) }} students per teacher){% endif %}</dd>{% endif %}
 {% if c(d.staff_total_fte) is not none %}<dt>All staff</dt><dd>{{ "{:,.0f}".format(c(d.staff_total_fte)) }} full-time equivalent</dd>{% endif %}
 {% if c(d.spec_ed_students) is not none %}<dt>Special education</dt><dd>{{ c(d.spec_ed_students) | num }} students</dd>{% endif %}
 {% if c(d.english_language_learners) is not none %}<dt>English learners</dt><dd>{{ c(d.english_language_learners) | num }} students</dd>{% endif %}

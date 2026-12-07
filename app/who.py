@@ -367,8 +367,8 @@ def decorate(rows: list[dict], qf: str, ql: str, variants: dict[str, str]) -> No
 def person_cards(rows: list[dict]) -> list[dict]:
     cards = []
     for g in group_rows(rows):
-        g.sort(key=lambda r: (r["tier"], -(r.get("rank") or 0), -(r.get("y2") or r.get("y1") or 0)))
-        best = min(r["tier"] for r in g)
+        g.sort(key=lambda r: (r.get("tier", 9), -(r.get("rank") or 0), -(r.get("y2") or r.get("y1") or 0)))
+        best = min(r.get("tier", 9) for r in g)
         names = Counter(r["name"] for r in g)
         by_group = defaultdict(list)
         for r in g:

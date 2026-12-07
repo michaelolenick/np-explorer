@@ -429,4 +429,5 @@ def entity_page(request: Request, kind: str, key: str):
     d = entity(kind, key)
     if not d:
         raise HTTPException(404)
+    d["ename"] = d.pop("name")          # not "name": render() has an argument of that name (it caused a 500 on every entity page)
     return _render(request, "maib_entity.html", **d)
