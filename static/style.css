@@ -1989,3 +1989,9 @@ details.admin-add > form { margin-top: 8px; max-width: 420px; }
 .explain-more-link:disabled { opacity: 0.6; cursor: progress; }
 .explain-more summary { font-size: 13px; font-weight: bold; text-decoration: underline; cursor: pointer; margin-top: 6px; }
 .explain-deep p + p { margin-top: 8px; }
+
+.site-nav .nav-drop-menu details.nav-sub > summary { cursor: pointer; padding: 6px 12px; list-style: none; }
+.site-nav .nav-drop-menu details.nav-sub > summary::-webkit-details-marker { display: none; }
+.site-nav .nav-drop-menu details.nav-sub > summary::after { content: " \25BE"; }
+.site-nav .nav-drop-menu details.nav-sub[open] > summary::after { content: " \25B4"; }
+.site-nav .nav-drop-menu details.nav-sub > summary:hover { background: #f2f2f2; }
