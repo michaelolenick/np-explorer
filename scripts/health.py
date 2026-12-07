@@ -130,6 +130,7 @@ LOADS = [
     ("ferc", "FERC eLibrary dockets", r"ferc failed", [PY, "-m", "loader.ferc", "nightly"], []),
     ("puc", "State utility commission dockets", r"puc failed", [PY, "-m", "loader.puc", "nightly"], []),
     ("gleif", "GLEIF legal entities and parents", r"gleif failed", [PY, "-m", "loader.gleif", "nightly"], ["/bulk/gleif"]),
+    ("ex21", "SEC Exhibit 21 subsidiaries", r"ex21 failed", [PY, "-m", "loader.ex21", "refresh"], []),
     ("pensions", "Public pension reports", r"pensions failed", [PY, "-m", "loader.pensions"], []),
 ]
 # Where a missing file may be created by a repair (never anywhere else).

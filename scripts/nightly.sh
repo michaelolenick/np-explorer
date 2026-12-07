@@ -106,6 +106,8 @@ src "puc" .venv/bin/python -m loader.puc nightly
 # Regulations.gov rulemaking dockets and organization comments (loader/regs.py, owner 2026-12-07): runs only once REGULATIONS_API_KEY (free,
 # api.data.gov) is in .env; without it the command prints how to get one and exits 0.
 src "regulations" .venv/bin/python -m loader.regs nightly
+# SEC Exhibit 21 subsidiary lists (loader/ex21.py, owner 2026-12-07): weekly (Sunday night), the filers with a 10-K not yet read.
+[ "$(date -u +%u)" = 7 ] && { src "ex21" .venv/bin/python -m loader.ex21 refresh; }
 # Companies House officers and profiles (loader/uk_officers.py, owner 2026-11-14): ONE fetcher runs continuously on dev (dev and prod share one
 # API key and its 600-requests-per-5-minutes limit; a Postgres advisory lock keeps a second copy out). `ensure` restarts it if it is not running
 # (only on the box with ~/claude_scripts/companies_house/RUN_HERE; dev's cron also runs it every 3 minutes). Then officer_stats, the officer

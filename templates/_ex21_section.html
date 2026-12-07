@@ -1,0 +1,15 @@
+{%- set e21 = ex21.for_company(cik) if ex21 is defined else None %}
+{%- if e21 %}
+{%- if e21.subs %}
+<h2 id="subsidiaries">Subsidiaries (Exhibit 21) <span class="tag">Read by rule</span></h2>
+<p>{{ e21.subs | length | num }} subsidiaries listed in the Exhibit 21 of the latest 10-K{% if e21.filing.filed %}, filed {{ e21.filing.filed }}{% endif %}{% if e21.filing.url %}: <a href="{{ e21.filing.url }}" rel="noopener">the exhibit on EDGAR&nbsp;&#8599;</a>{% endif %}.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Subsidiary</th><th>Organized in</th></tr></thead>
+<tbody>{% for s in e21.subs %}<tr><td>{{ s.name }}</td><td>{{ s.jurisdiction or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Exhibit 21 is free text. FURP reads each name and place by rule from the filing, so check the exhibit before relying on a line; subsidiaries that are themselves in FURP (lobbying clients, EPA defendants, FERC parties, nonprofits) show under &ldquo;Also on this site&rdquo;.</p>
+{%- endif %}
+{%- if e21.parents %}
+<h2 id="parents">Listed as a subsidiary of</h2>
+<ul>{% for p in e21.parents %}<li><a href="/corporate/company/{{ p.cik | int }}">{{ p.parent }}</a> lists &ldquo;{{ p.listed_as }}&rdquo; in its Exhibit 21{% if p.url %} (<a href="{{ p.url }}" rel="noopener">exhibit</a>){% endif %}.</li>{% endfor %}</ul>
+<p class="muted">A name match, not an identifier: a different company can share a name.</p>
+{%- endif %}
+{%- endif %}

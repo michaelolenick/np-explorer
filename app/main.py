@@ -1705,7 +1705,8 @@ from app import form5500 as f5_mod, openpayments as op_mod, pay as pay_mod, xlin
 app.include_router(f5_mod.router)                         # Form 5500 plan sponsors: /form5500
 app.include_router(op_mod.router)                         # CMS Open Payments: /openpayments
 app.include_router(pay_mod.router)                        # state and city payroll: /pay
-templates.env.globals.update(f5=f5_mod, op=op_mod, pay=pay_mod, xl=xl_mod)   # sections and cross-links on existing pages
+from app import ex21 as ex21_mod  # noqa: E402  (SEC Exhibit 21 subsidiaries: app/ex21.py)
+templates.env.globals.update(f5=f5_mod, op=op_mod, pay=pay_mod, xl=xl_mod, ex21=ex21_mod)   # sections and cross-links on existing pages
 from app import wikipedia as wp_mod  # noqa: E402  (owner, 2026-11-14: "About (Wikipedia)" blocks, loader/wikipedia.py)
 templates.env.globals["wp"] = wp_mod
 templates.env.globals["pay_public"] = pay_mod.PUBLIC and f5_mod.PUBLIC

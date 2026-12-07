@@ -671,6 +671,32 @@ def l_gleif_parent(conn, since, limit, linker):
     return n, "done"
 
 
+
+EX21_KINDS = ("epa_defendant", "epa_facility", "ferc_party", "lda_client", "fec_committee", "fed", "org", "formd", "ipo_company", "op_payer",
+              "contractor", "pat_assignee", "tm_owner", "recallfirm", "gleif", "f5500_sponsor", "lda_registrant")
+
+
+def l_ex21_parent(conn, since, limit, linker):
+    """A record whose name core equals a subsidiary named in an SEC filer's Exhibit 21 (specific names, at most two filers list the name,
+    at most three records of that kind carry it): the record links to the parent filer, and the parent to the record (FUZZY)."""
+    if not (_has(conn, "ex21.subs") and _has(conn, "xref_names")):
+        return 0, None
+    base = f"""
+        FROM (SELECT s.core, s.cik, min(s.name) AS sub_name FROM ex21.subs s WHERE s.core IS NOT NULL AND length(s.core) >= 8
+                 AND array_length(string_to_array(s.core, ' '), 1) >= 2 GROUP BY s.core, s.cik) s
+        JOIN xref_names n ON n.core = s.core AND n.kind = ANY(%(kinds)s)
+        JOIN xref_names p ON p.kind = 'sec' AND p.key = ltrim(s.cik, '0') AND p.core <> s.core
+        WHERE (SELECT count(DISTINCT s2.cik) FROM ex21.subs s2 WHERE s2.core = s.core) <= 2
+          AND (SELECT count(*) FROM (SELECT 1 FROM xref_names u WHERE u.kind = n.kind AND u.core = n.core LIMIT 4) z) <= 3"""
+    n = conn.execute(INSERT + f"""SELECT n.kind, {_URL_KEY.format(a='n')}, n.name, n.state, 'sec', p.key, p.name,
+              'listed as a subsidiary of ' || p.name || ' (SEC Exhibit 21; FUZZY: a name match)', %(linker)s""" + base + " ON CONFLICT DO NOTHING",
+                     {"linker": linker, "kinds": list(EX21_KINDS)}).rowcount
+    n += conn.execute(INSERT + f"""SELECT 'sec', p.key, p.name, NULL, n.kind, {_URL_KEY.format(a='n')}, n.name,
+              'subsidiary named in its Exhibit 21: ' || s.sub_name || ' (FUZZY: a name match)', %(linker)s""" + base + " ON CONFLICT DO NOTHING",
+                      {"linker": linker, "kinds": list(EX21_KINDS)}).rowcount
+    return n, "done"
+
+
 # --- people: a dataset's person records to the one person page with that full name in that state -----------------
 
 PERSON_HOW = "same full name with a middle name or initial, one person page, in that person's states"
@@ -1040,6 +1066,8 @@ LINKERS = [
     Linker("gleif_ra", l_gleif_ra, "gleif", "biz", "the same state registration number as the GLEIF registry ID (EXACT)", by="import"),
     Linker("gleif_parent", l_gleif_parent, "epa_facility, epa_defendant, ferc_party", "gleif and the parent's records",
            "the ultimate parent (GLEIF) of a matched entity, and the parent's own matched records (FUZZY)", by="import"),
+    Linker("ex21_parent", l_ex21_parent, "every collected kind in the list (EPA, FERC, lobbying, nonprofit, ...)", "sec",
+           "a name equal to a subsidiary in an SEC filer's Exhibit 21, specific and not shared (FUZZY)", by="import"),
     Linker("person_sec_insider", l_sec_insider_person, "sec_insider", "person", "full name with a middle part, one person page, in that person's states", by="key"),
     Linker("person_inventor", l_inventor_person, "pat_inventor", "person", "full name with a middle part, one person page, a state the inventor filed from", by="key"),
     Linker("person_adv", l_adv_person, "adv_person", "person", "full name with a middle part, one person page, in that person's states", by="key"),
