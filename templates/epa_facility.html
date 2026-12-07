@@ -1,0 +1,32 @@
+{% set page_path = "/epa/facility/" ~ f.registry_id %}
+{% set page_title = f.name ~ (", " ~ f.city if f.city else "") ~ (", " ~ f.state if f.state else "") ~ ": EPA inspections, violations and penalties" %}
+{% set page_description = f.name ~ (" in " ~ f.city ~ ", " ~ f.state if f.city and f.state else "") ~ ": " ~ ((f.inspection_count or 0) | num) ~ " EPA-tracked inspections, " ~ ((f.formal_count or 0) | num) ~ " formal enforcement actions" ~ (", " ~ (f.total_penalties | short_money) ~ " in penalties" if f.total_penalties else "") ~ ". Compliance status and program IDs from EPA ECHO." %}
+{% if not (f.inspection_count or f.formal_count or f.total_penalties or f.case_count or f.informal_count) %}{% set robots = "noindex, follow" %}{% endif %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/epa">Environmental enforcement</a></p>
+<h1>{{ f.name }}</h1>
+<p>{{ f.street or "" }}{{ ", " if f.street }}{{ f.city or "" }}{{ ", " if f.city }}{{ f.state or "" }} {{ f.zip or "" }}{% if f.county %} ({{ f.county }} County){% endif %}</p>
+<dl class="facts">
+<dt>Compliance status</dt><dd>{{ f.compliance_status or "not recorded" }}{% if f.snc == "Y" %} <strong>(significant noncompliance)</strong>{% endif %}{% if f.qtrs_with_nc %}; {{ f.qtrs_with_nc }} of the last 12 quarters in noncompliance{% endif %}</dd>
+<dt>Inspections</dt><dd>{{ (f.inspection_count or 0) | num }}{% if f.last_inspection %}, latest {{ f.last_inspection }}{% endif %}</dd>
+<dt>Enforcement</dt><dd>{{ (f.informal_count or 0) | num }} informal actions, {{ (f.formal_count or 0) | num }} formal actions{% if f.last_formal %}, latest {{ f.last_formal }}{% endif %}</dd>
+<dt>Penalties</dt><dd>{{ f.total_penalties | money if f.total_penalties else "none recorded" }}{% if f.penalty_count %} in {{ f.penalty_count }} actions{% endif %}{% if f.last_penalty_amt %}; latest {{ f.last_penalty_amt | money }} on {{ f.last_penalty }}{% endif %}</dd>
+<dt>Programs</dt><dd>{% if f.air_ids %}Air: {{ f.air_ids }}. {% endif %}{% if f.npdes_ids %}Water permits: {{ f.npdes_ids }}. {% endif %}{% if f.rcra_ids %}Hazardous waste: {{ f.rcra_ids }}. {% endif %}{% if f.sdwa_ids %}Drinking water: {{ f.sdwa_ids }}. {% endif %}{% if f.tri_ids %}Toxics release: {{ f.tri_ids }}. {% endif %}{% if f.ghg_ids %}Greenhouse gas: {{ f.ghg_ids }}.{% endif %}</dd>
+{% if f.naics or f.sic %}<dt>Industry</dt><dd>{% if f.naics %}NAICS {{ f.naics }}{% endif %}{% if f.sic %} SIC {{ f.sic }}{% endif %}</dd>{% endif %}
+{% if f.tri_releases %}<dt>Toxic releases</dt><dd>{{ f.tri_releases | num }} lbs released or transferred (TRI)</dd>{% endif %}
+{% if f.ghg_co2 %}<dt>Greenhouse gas</dt><dd>{{ f.ghg_co2 | num }} metric tons CO2e</dd>{% endif %}
+<dt>EPA record</dt><dd>FRS registry ID {{ f.registry_id }}{% if f.dfr_url %} &middot; <a href="{{ f.dfr_url }}" rel="noopener">Detailed facility report on EPA ECHO</a>{% endif %}</dd>
+</dl>
+{% if defs %}<h2>Companies named in cases at this facility</h2><ul>{% for d in defs %}<li><a href="{{ epa.company_url(d.name_norm) }}">{{ d.name }}</a></li>{% endfor %}</ul>{% endif %}
+{% if cases %}<h2>Enforcement cases</h2><div class="scroll"><table class="sortable"><thead><tr><th>Case</th><th>Year</th><th>Type</th><th>Outcome</th><th class="n">Penalty</th></tr></thead>
+<tbody>{% for r in cases %}<tr><td><a href="/epa/case/{{ r.activity_id }}">{{ r.case_name or r.activity_id }}</a></td><td>{{ r.fiscal_year or "" }}</td><td>{{ r.type or "" }}</td><td>{{ r.outcome or "" }}</td><td class="n">{{ r.penalty_assessed | money if r.penalty_assessed else "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if informal %}<h2>Informal enforcement actions</h2><div class="scroll"><table class="sortable"><thead><tr><th>Date</th><th>Action</th><th>Program</th><th>By</th></tr></thead>
+<tbody>{% for r in informal %}<tr><td>{{ r.achieved or "" }}</td><td>{{ r.type or "" }}</td><td>{{ r.program or "" }} {{ r.program_id or "" }}</td><td>{{ r.agency or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if insp %}<h2>Inspections and evaluations (federal case data)</h2><div class="scroll"><table class="sortable"><thead><tr><th>Date</th><th>Type</th><th>Program</th><th>Statute</th><th>By</th></tr></thead>
+<tbody>{% for r in insp %}<tr><td>{{ r.began or "" }}</td><td>{{ r.type or "" }}{% if r.monitor_types %} ({{ r.monitor_types }}){% endif %}</td><td>{{ r.program or "" }} {{ r.program_id or "" }}</td><td>{{ r.statute or "" }}</td><td>{{ r.agency or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% set xl_kind, xl_key = "epa_facility", f.registry_id %}{% include "_xlinks_section.html" %}
+<p class="muted">Source: <a href="https://echo.epa.gov" rel="noopener">EPA ECHO</a> and the EPA Facility Registry Service, as of {{ meta.data_date }}, public domain.</p>
+{% endblock %}

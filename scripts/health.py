@@ -90,6 +90,7 @@ PAGES = [
     ("/boards/pension-commitments", "", ["<tbody"]),
     ("/boards/sec-formd-unregistered-managers", "", ["<tbody"]),
     ("/business", "", ["<h1"]),
+    ("/epa", "Environmental enforcement", ["<table", "/epa/cases"]),
     ("/robots.txt", None, ["Sitemap"]),
     ("/sitemap.xml", None, ["<sitemapindex"]),
     ("/static/furp-logo.png", None, []),
@@ -123,6 +124,7 @@ LOADS = [
     ("name_aliases", "Abbreviations and full names", r"name aliases failed", [PY, "-m", "loader.name_aliases"], []),
     ("uspto", "USPTO patents and trademarks", r"uspto refresh failed|uspto [A-Z0-9]+ failed",
      [PY, "-m", "loader.uspto", "refresh"], [str(USPTO_DATA), str(USPTO_DATA / "api_calls.log")]),
+    ("epa", "EPA environmental enforcement", r"epa failed", [PY, "-m", "loader.epa", "nightly"], ["/bulk/echo"]),
     ("pensions", "Public pension reports", r"pensions failed", [PY, "-m", "loader.pensions"], []),
 ]
 # Where a missing file may be created by a repair (never anywhere else).

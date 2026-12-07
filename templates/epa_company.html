@@ -1,0 +1,18 @@
+{% set page_path = "/epa/company/" ~ t.name_norm %}
+{% set page_title = t.name ~ ": EPA enforcement cases and penalties" %}
+{% set page_description = t.name ~ " is a defendant in " ~ t.cases ~ " EPA enforcement case" ~ ("s" if t.cases != 1) ~ " (fiscal years " ~ t.first_year ~ " to " ~ t.last_year ~ ")" ~ (" with " ~ (t.penalties | short_money) ~ " in penalties assessed" if t.penalties else "") ~ ". Cases, facilities and linked company records." %}
+{% if t.cases < 2 and not t.penalties %}{% set robots = "noindex, follow" %}{% endif %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/epa">Environmental enforcement</a></p>
+<h1>{{ t.name }}</h1>
+<p>Named as a defendant in {{ t.cases | num }} EPA enforcement case{{ "s" if t.cases != 1 }}, fiscal years {{ t.first_year }} to {{ t.last_year }}{% if t.penalties %}: {{ t.penalties | money }} in penalties assessed{% endif %}{% if t.cost_recovery %}, {{ t.cost_recovery | money }} in cost recovery{% endif %}{% if t.compliance_action %}, {{ t.compliance_action | money }} in compliance action{% endif %}.</p>
+<h2>Cases</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Case</th><th>State</th><th>Year</th><th>Type</th><th>Outcome</th><th class="n">Penalty</th></tr></thead>
+<tbody>{% for r in cases %}<tr><td><a href="/epa/case/{{ r.activity_id }}">{{ r.case_name or r.activity_id }}</a></td><td>{{ r.state or "" }}</td><td>{{ r.fiscal_year or "" }}</td><td>{{ r.type or "" }}</td><td>{{ r.outcome or "" }}</td><td class="n">{{ r.penalty_assessed | money if r.penalty_assessed else "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% if facs %}<h2>Facilities in these cases</h2><ul>{% for f in facs %}<li><a href="/epa/facility/{{ f.registry_id }}">{{ f.name }}</a> <span class="muted">{{ f.city or "" }}{{ ", " if f.city and f.state }}{{ f.state or "" }}</span></li>{% endfor %}</ul>{% endif %}
+{% set xl_kind, xl_key = "epa_defendant", t.name_norm %}{% include "_xlinks_section.html" %}
+<p class="muted">Source: <a href="https://echo.epa.gov" rel="noopener">EPA ECHO</a>, as of {{ meta.data_date }}, public domain. Defendants are listed as EPA records them; the same company can appear under several spellings.</p>
+{% endblock %}

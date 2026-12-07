@@ -1,0 +1,23 @@
+{% set page_path = "/epa/case/" ~ c.activity_id %}
+{% set page_title = (c.case_name or c.activity_name or "EPA enforcement case") ~ ": EPA enforcement case" ~ ((" " ~ c.fiscal_year) if c.fiscal_year else "") %}
+{% set page_description = (c.case_name or "EPA enforcement case") ~ (" (" ~ c.type ~ ")" if c.type else "") ~ (", fiscal year " ~ c.fiscal_year if c.fiscal_year else "") ~ (": " ~ c.outcome if c.outcome else "") ~ (", penalty assessed " ~ (c.penalty_assessed | short_money) if c.penalty_assessed else "") ~ ". Defendants, facilities and penalties from EPA ECHO." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/epa">Environmental enforcement</a> &middot; <a href="/epa/cases">cases</a></p>
+<h1>{{ c.case_name or c.activity_name or c.activity_id }}</h1>
+<dl class="facts">
+<dt>Case number</dt><dd>{{ c.case_number or "" }}{% if c.doj_docket %} (DOJ docket {{ c.doj_docket }}){% endif %}</dd>
+<dt>Type, status</dt><dd>{{ c.type or "" }}{% if c.status %}, {{ c.status }}{% if c.status_date %} ({{ c.status_date }}){% endif %}{% endif %}</dd>
+<dt>Fiscal year, state</dt><dd>{{ c.fiscal_year or "" }}{% if c.state %}, {{ c.state }}{% endif %}{% if c.region %}, EPA region {{ c.region }}{% endif %}</dd>
+<dt>Outcome</dt><dd>{{ c.outcome or "" }}</dd>
+<dt>Penalty assessed</dt><dd>{{ c.penalty_assessed | money if c.penalty_assessed else "none recorded" }}{% if c.cost_recovery %}; cost recovery {{ c.cost_recovery | money }}{% endif %}{% if c.compliance_action %}; compliance action {{ c.compliance_action | money }}{% endif %}</dd>
+</dl>
+{% if c.summary %}<h2>Summary</h2><p>{{ c.summary }}</p>{% endif %}
+{% if defs %}<h2>Defendants</h2><ul>{% for d in defs %}<li><a href="{{ epa.company_url(d.name_norm) }}">{{ d.name }}</a>{% if d.in_settlement == "Y" %} <span class="muted">named in the settlement</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if facs %}<h2>Facilities</h2><div class="scroll"><table class="sortable"><thead><tr><th>Facility</th><th>Where</th></tr></thead>
+<tbody>{% for f in facs %}<tr><td>{% if f.known %}<a href="/epa/facility/{{ f.registry_id }}">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %}</td><td>{{ f.city or "" }}{{ ", " if f.city and f.state }}{{ f.state or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if pen %}<h2>Penalties and costs</h2><div class="scroll"><table><thead><tr><th class="n">Federal penalty</th><th class="n">State and local penalty</th><th class="n">Supplemental projects</th><th class="n">Compliance cost</th><th class="n">Collected</th></tr></thead>
+<tbody>{% for p in pen %}<tr><td class="n">{{ p.fed_penalty | money if p.fed_penalty else "" }}</td><td class="n">{{ p.state_local_penalty | money if p.state_local_penalty else "" }}</td><td class="n">{{ p.sep | money if p.sep else "" }}</td><td class="n">{{ p.compliance_cost | money if p.compliance_cost else "" }}</td><td class="n">{{ p.collected | money if p.collected else "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<p class="muted">Source: <a href="https://echo.epa.gov" rel="noopener">EPA ECHO</a>, as of {{ meta.data_date }}, public domain.</p>
+{% endblock %}

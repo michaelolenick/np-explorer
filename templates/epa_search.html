@@ -1,0 +1,20 @@
+{% set page_path = "/epa/search" %}
+{% set page_title = "EPA facility search" ~ ((": " ~ q) if q else "") ~ ((" in " ~ state) if state else "") %}
+{% set page_description = "Search EPA-regulated facilities and enforcement defendants by name and state, with inspections, violations and penalties." %}
+{% set robots = "noindex, follow" %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/epa">Environmental enforcement</a></p>
+<h1>Facility search</h1>
+<form class="filters" action="/epa/search" method="get" role="search"><label>Name <input name="q" value="{{ q }}"></label>
+<label>State <select name="state"><option value="">Any</option>{% for s in states %}<option{% if s == state %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></label> <button>Search</button></form>
+{% if companies %}<h2>Companies named in enforcement cases</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Defendant</th><th class="n">Cases</th><th>Years</th><th class="n">Penalties</th></tr></thead>
+<tbody>{% for r in companies %}<tr><td><a href="{{ epa.company_url(r.name_norm) }}">{{ r.name }}</a></td><td class="n">{{ r.cases | num }}</td><td>{{ r.first_year }} to {{ r.last_year }}</td><td class="n">{{ r.penalties | money if r.penalties else "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if fac %}<h2>Facilities <span class="muted">{{ nfac | num }}{{ "+" if nfac >= 5000 }}</span></h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Facility</th><th>Where</th><th class="n">Inspections</th><th class="n">Formal actions</th><th class="n">Penalties</th><th>Status</th></tr></thead>
+<tbody>{% for r in fac %}<tr><td><a href="/epa/facility/{{ r.registry_id }}">{{ r.name }}</a></td><td>{{ r.city or "" }}{{ ", " if r.city and r.state }}{{ r.state or "" }}</td><td class="n">{{ (r.inspection_count or 0) | num }}</td><td class="n">{{ (r.formal_count or 0) | num }}</td><td class="n">{{ r.total_penalties | money if r.total_penalties else "" }}</td><td>{{ r.compliance_status or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% if pages > 1 %}<p>Page {{ page }} of {{ pages }}{% if page > 1 %} &middot; <a href="/epa/search{{ epa.qs(q=q, state=state, page=page-1) }}">previous</a>{% endif %}{% if page < pages %} &middot; <a href="/epa/search{{ epa.qs(q=q, state=state, page=page+1) }}">next</a>{% endif %}</p>{% endif %}
+{% elif q or state %}<p>No facility matches.</p>{% else %}<p>Enter at least three letters of a facility or company name, or choose a state.</p>{% endif %}
+{% endblock %}

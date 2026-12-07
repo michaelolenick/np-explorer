@@ -1,0 +1,35 @@
+{% set page_path = "/epa" %}
+{% set page_title = "Environmental enforcement: EPA violations, inspections and penalties" %}
+{% set page_description = "EPA enforcement and compliance records: " ~ (totals.facilities | num) ~ " regulated facilities, " ~ (totals.cases | num) ~ " federal enforcement cases, " ~ (totals.penalties | short_money) ~ " in assessed penalties and " ~ (totals.inspections | num) ~ " inspections, cross-referenced to companies, lobbying and campaign finance." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Environmental enforcement</h1>
+<p>{{ page_description }} Data: EPA Enforcement and Compliance History Online (ECHO), as of {{ meta.data_date }}.</p>
+<dl class="facts">
+<dt>Regulated facilities</dt><dd>{{ totals.facilities | num }} (air, water, hazardous waste, drinking water, toxics and greenhouse gas)</dd>
+<dt>Enforcement cases</dt><dd><a href="/epa/cases">{{ totals.cases | num }}</a>, fiscal years {{ totals.y0 }} to {{ totals.y1 }}; {{ totals.defendants | num }} defendants</dd>
+<dt>Penalties assessed</dt><dd>{{ totals.penalties | money }}</dd>
+<dt>Inspections and informal actions</dt><dd>{{ totals.inspections | num }} inspections; {{ totals.informal | num }} informal enforcement actions</dd>
+</dl>
+<form class="filters" action="/epa/search" method="get" role="search"><label>Facility or company <input name="q" placeholder="e.g. Chevron, refinery, paper mill"></label>
+<label>State <select name="state"><option value="">Any</option>{% for s in states %}<option>{{ s }}</option>{% endfor %}</select></label> <button>Search</button></form>
+
+<h2>Companies with the largest penalties</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Defendant</th><th class="n">Cases</th><th>Years</th><th class="n">Penalties assessed</th></tr></thead>
+<tbody>{% for r in top_def %}<tr><td><a href="{{ epa.company_url(r.name_norm) }}">{{ r.name }}</a></td><td class="n">{{ r.cases | num }}</td><td>{{ r.first_year }} to {{ r.last_year }}</td><td class="n">{{ r.penalties | money }}</td></tr>{% endfor %}</tbody></table></div>
+
+<h2>Facilities with the largest penalties</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Facility</th><th>Where</th><th class="n">Formal actions</th><th class="n">Quarters in noncompliance</th><th class="n">Total penalties</th></tr></thead>
+<tbody>{% for r in top_fac %}<tr><td><a href="/epa/facility/{{ r.registry_id }}">{{ r.name }}</a></td><td>{{ r.city or "" }}{{ ", " if r.city and r.state }}{{ r.state or "" }}</td><td class="n">{{ (r.formal_count or 0) | num }}</td><td class="n">{{ (r.qtrs_with_nc or 0) | num }}</td><td class="n">{{ r.total_penalties | money }}</td></tr>{% endfor %}</tbody></table></div>
+
+<h2>Latest enforcement cases</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Case</th><th>State</th><th>Year</th><th>Type</th><th>Outcome</th><th class="n">Penalty</th></tr></thead>
+<tbody>{% for r in recent %}<tr><td><a href="/epa/case/{{ r.activity_id }}">{{ r.case_name or r.activity_id }}</a></td><td>{{ r.state or "" }}</td><td>{{ r.fiscal_year or "" }}</td><td>{{ r.type or "" }}</td><td>{{ r.outcome or "" }}</td><td class="n">{{ r.penalty_assessed | money if r.penalty_assessed else "" }}</td></tr>{% endfor %}</tbody></table></div>
+
+<h2>Cases by fiscal year</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Fiscal year</th><th class="n">Cases</th><th class="n">Penalties assessed</th></tr></thead>
+<tbody>{% for r in by_year %}<tr><td><a href="/epa/cases?year={{ r.y }}">{{ r.y }}</a></td><td class="n">{{ r.n | num }}</td><td class="n">{{ r.pen | money if r.pen else "" }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Source: <a href="{{ epa.SOURCE }}" rel="noopener">EPA ECHO data downloads</a>, public domain; refreshed nightly when EPA publishes. Defendants and facilities are matched to companies, nonprofits, lobbying clients and campaign committees by name and state; every match says how it was made and is not proof of common ownership.</p>
+{% endblock %}
