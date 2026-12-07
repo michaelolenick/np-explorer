@@ -2034,7 +2034,7 @@ class OldDomain:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         host = next((v.decode("latin-1").split(":")[0].lower() for k, v in scope["headers"] if k == b"host"), "")
-        if host not in self.HOSTS:
+        if host not in self.HOSTS or scope["path"] == "/stripe/webhook":      # the webhook is registered at the old address; Stripe does not follow redirects
             return await self.app(scope, receive, send)
         path = scope["path"]
         qs = scope.get("query_string", b"").decode("latin-1")

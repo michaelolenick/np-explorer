@@ -59,3 +59,8 @@ def test_filing_page_has_a_summary_title_and_dataset_data():
     html = page.text
     assert '<p class="lead">' in html and "revenue" in html.split("<title>")[1].split("</title>")[0]
     assert '"@type": "Dataset"' in html or '"@type":"Dataset"' in html
+
+
+def test_stripe_webhook_on_the_old_host_is_not_redirected():
+    r = _client().post("/stripe/webhook", content=b"{}", headers={"host": OLD})
+    assert r.status_code != 301 and "location" not in r.headers
