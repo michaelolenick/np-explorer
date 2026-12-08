@@ -100,7 +100,7 @@ def parse(raw: bytes) -> list[tuple[str, str | None]]:
             return
         legal = re.search(r"\b(inc|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|lp|l\.p|llp|plc|gmbh|s\.?a|b\.?v|ag|n\.?v|s\.?r\.?l|sarl|pte|holdings|partners|"
                           r"partnership|trust|fund|bank|kg|oy|ab|as|a/s|spa|s\.p\.a|kft|sp\. z o\.o|pty|sdn bhd|k\.k|kk|gk|s\.a\.s|sas|ehf|ou)\b", name, re.I)
-        if re.match(r"(list of |the )?subsidiar|exhibit|^name\b", name, re.I) or name[0].islower() or re.search(r"\.(htm|html|txt)$", name, re.I) or (not legal and (name.count(" ") < 1 or name.isupper() and name.count(" ") < 2)):
+        if re.match(r"(list of |the )?subsidiar|exhibit|^name\b|^jurisdiction|^state or |^country of|^place of", name, re.I) or name[0].islower() or re.search(r"\.(htm|html|txt)$", name, re.I) or (not legal and (name.count(" ") < 1 or name.isupper() and name.count(" ") < 2)):
             return
         key = name.lower()
         if key in seen:
@@ -126,7 +126,7 @@ def parse(raw: bytes) -> list[tuple[str, str | None]]:
     return out[:1500]
 
 
-def run(limit: int = 0) -> None:
+def run(limit: int = 0, part: tuple[int, int] = (0, 1)) -> None:
     conn = db.connect()
     conn.execute(DDL)
     conn.commit()
@@ -135,6 +135,7 @@ def run(limit: int = 0) -> None:
         WHERE s.form IN ('10-K', '10-K/A', '10-KT') AND s.filed >= '2020-01-01'
           AND NOT EXISTS (SELECT 1 FROM ex21.filings f WHERE f.cik = s.cik AND f.adsh = s.adsh)
         ORDER BY s.cik, s.filed DESC""").fetchall()
+    todo = [r for r in todo if int(r[0]) % part[1] == part[0]]      # --part i/n: workers share the list by CIK
     todo.sort(key=lambda r: r[2], reverse=True)
     if limit:
         todo = todo[:limit]
@@ -177,6 +178,7 @@ def status() -> None:
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     if cmd in ("run", "refresh"):
-        run(int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else 0)
+        i, _, n = (sys.argv[sys.argv.index("--part") + 1] if "--part" in sys.argv else "0/1").partition("/")
+        run(int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else 0, (int(i), int(n)))
     else:
         status()
