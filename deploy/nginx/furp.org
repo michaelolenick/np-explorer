@@ -56,6 +56,7 @@ server {
     # Google and Bing crawlers (by published IP range) skip those and get 600 a minute: np-limits.conf.
     location ~ ^/(search|person/|contractors|ask|api/search|api/person/) {
         limit_req zone=np_ceiling burst=600 nodelay;
+        limit_req zone=np_crawl burst=100 nodelay;
         include /etc/nginx/snippets/np-proxy.conf;
     }
 
@@ -78,6 +79,7 @@ server {
     }
     location / {
         limit_req zone=np_ceiling burst=600 nodelay;
+        limit_req zone=np_crawl burst=100 nodelay;
         include /etc/nginx/snippets/np-proxy.conf;
     }
 
