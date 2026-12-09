@@ -26,8 +26,9 @@ def test_json_csv_document_and_duplicate(root):
     src = "zz-test-county"
     conn = db.connect()
     dockets.ensure(conn)
-    conn.execute("DELETE FROM dockets.cases WHERE source = %s", (src,))
-    conn.execute("DELETE FROM dockets.files WHERE source = %s", (src,))
+    for q in ("DELETE FROM dockets.documents WHERE source = %s", "DELETE FROM dockets.cases WHERE source = %s",
+              "DELETE FROM dockets.files WHERE source = %s"):
+        conn.execute(q, (src,))
     conn.commit()
     case = {"Case Number": "24-CV-0001", "Style": "ACME INC v. DOE, JANE", "Filed Date": "03/04/2024", "Case Type": "Civil",
             "parties": [{"Party Name": "ACME INC", "Role": "Plaintiff"}, {"Party Name": "DOE, JANE", "Role": "Defendant"}],
@@ -50,8 +51,9 @@ def test_json_csv_document_and_duplicate(root):
     put(root, f"{src}/again/cases.json", json.dumps([case]))
     assert dockets.run(settle=0)["duplicate"] == 1
     assert list((root / "archive").rglob("cases.json"))
-    conn.execute("DELETE FROM dockets.cases WHERE source = %s", (src,))
-    conn.execute("DELETE FROM dockets.files WHERE source = %s", (src,))
+    for q in ("DELETE FROM dockets.documents WHERE source = %s", "DELETE FROM dockets.cases WHERE source = %s",
+              "DELETE FROM dockets.files WHERE source = %s"):
+        conn.execute(q, (src,))
     conn.commit()
 
 
