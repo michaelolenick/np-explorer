@@ -107,6 +107,11 @@ server {
         proxy_request_buffering off;
         proxy_intercept_errors off;
     }
+    # llms.txt for AI assistants: never throttled or blocked (owner, 2026-12-09); a small file, cached a minute by the app's headers.
+    location ~ "^/llms(-full)?\.txt$" {
+        include /etc/nginx/snippets/np-proxy.conf;
+    }
+
     location / {
         limit_req zone=np_ceiling burst=600 nodelay;
         limit_req zone=np_crawl burst=100 nodelay;

@@ -865,9 +865,51 @@ def llms_txt(full: bool = False) -> str:
     return "\n".join(lines) + "\n"
 
 
+def llms_concise() -> str:
+    """/llms.txt in the llmstxt.org shape: H1, one blockquote, short link sections, Optional (owner, 2026-12-09: concise, real URLs only).
+    Everything that used to be here (every dataset, how to link a record, machine access) is in /llms-full.txt."""
+    return f"""# FURP
+
+> FURP (Find UR People) is a free public records explorer run by FURP Inc., an Indiana nonprofit. It covers nonprofit 990 filings and much more public data, with search, leaderboards and insights.
+
+## Search and records
+
+- [Search]({url('/search')}): search people, nonprofits and companies by name, e.g. {url('/search?type=name&q=red+cross')}
+- [Nonprofit (organization) pages]({url('/org/530196605')}): one permanent page per nonprofit at {url('/org/{name-slug}-{ein}')}, or just {url('/org/{ein}')}, with filings, finances, people and contractors
+- [Person pages]({url('/search')}): one page per person on a return at {url('/person/{name-slug}-{id}')}; find the id through search
+- [Data sources and coverage]({url('/data')}): every dataset, its source, how often it is refreshed, how people are matched
+
+## Leaderboards and insights
+
+- [Leaderboards]({url('/boards')}): ranked lists built from the filings (top-paid executives, biggest grants, lobbying spenders and more), each with CSV and JSON
+- [Today's insights]({url('/today')}): checked findings from the data, new every day
+- [Public data near you]({url('/nearby')}): organizations and records near a place
+
+## Public records
+
+- [Request public records]({url('/records-request')}): build a public records (FOIA) request letter
+
+## About
+
+- [About]({url('/about')}): who runs FURP and why
+- [Team]({url('/team')}): the people behind FURP
+- [Developers]({url('/developers')}): the read-only JSON API ({url('/api/v1')}) and MCP server ({MCP_URL}), no key needed
+
+## Optional
+
+- [Press releases]({url('/press')}): searchable archive of press releases from environmental and green organizations
+- [FURP Collective]({url('/team/collective')}): the volunteers and partners
+- [Support FURP]({url('/support')}): donate or sponsor
+- [Contact]({url('/contact')})
+- [Full version of this file]({url('/llms-full.txt')}): every dataset, how to link to a record, notes for assistants
+- [Sitemap]({url('/sitemap.xml')})
+- [Corrections](mailto:corrections@furp.org)
+"""
+
+
 @router.get("/llms.txt", include_in_schema=False)
 def llms():
-    return PlainTextResponse(llms_txt(), media_type="text/markdown; charset=utf-8", headers=HEADERS)
+    return PlainTextResponse(llms_concise(), media_type="text/markdown; charset=utf-8", headers=HEADERS)
 
 
 @router.get("/llms-full.txt", include_in_schema=False)

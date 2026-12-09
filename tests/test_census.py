@@ -293,7 +293,7 @@ def test_api_dataset_endpoint_and_mcp_tool(client):
     r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     tools = {t["name"] for t in r.json()["result"]["tools"]}
     assert "get_area" in tools
-    assert "IPUMS NHGIS" in client.get("/llms.txt").text
+    assert "IPUMS NHGIS" in client.get("/llms-full.txt").text
     _pool()
     if not census.ready():
         pytest.skip("census_area not loaded yet")

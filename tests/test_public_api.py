@@ -26,17 +26,25 @@ def _ld(html: str) -> list[dict]:
     return [json.loads(m) for m in re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)]
 
 
-def test_llms_txt_lists_every_dataset_and_how_to_link():
+def test_llms_txt_is_concise_with_real_links_and_full_version_lists_every_dataset():
     r = client.get("/llms.txt")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/markdown")
     t = r.text
-    assert t.startswith("# FURP\n\n> ") and "context window" in t          # what FURP does for language models
-    for d in public_api.datasets():
-        assert d["name"] in t
-    assert "/org/{name-slug}-{ein}" in t and "/mcp" in t and "/api/v1" in t
-    assert "/ask?q=" not in t                     # never send assistants to the pages that call a language model
+    assert t.startswith("# FURP\n\n> FURP (Find UR People) is a free public records explorer run by FURP Inc., an Indiana nonprofit.")
+    assert len(t.splitlines()) < 60 and "## Optional" in t and "/llms-full.txt" in t
+    import re
+    links = sorted(set(re.findall(r"https://(?:dev\.)?furp\.org(/[A-Za-z0-9/_.-]*)(?=[)\s:]|$)", t)))
+    assert len(links) >= 10
+    for u in links:                                  # every plain furp.org link in it loads
+        if "{" in u or u in ("/sitemap.xml",):
+            continue
+        assert client.get(u, follow_redirects=False).status_code in (200, 301, 302), u
     full = client.get("/llms-full.txt").text
-    assert len(full) > len(t) and "Notes for assistants" in full
+    assert len(full) > len(t) and "Notes for assistants" in full and "context window" in full
+    for d in public_api.datasets():
+        assert d["name"] in full
+    assert "/org/{name-slug}-{ein}" in full and "/mcp" in full and "/api/v1" in full
+    assert "/ask?q=" not in t and "/ask?q=" not in full      # never send assistants to the pages that call a language model
 
 
 def test_home_page_has_website_with_a_name_search_action():
