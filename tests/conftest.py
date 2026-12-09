@@ -7,8 +7,9 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _no_real_fallback_models(monkeypatch):
-    if "LLM_FALLBACK_MODELS" not in os.environ:
-        monkeypatch.setenv("LLM_FALLBACK_MODELS", "")
+    monkeypatch.setenv("LLM_FALLBACK_MODELS", "")        # always empty (a server .env may list real models); tests set their own
+    for v in ("AI_PAUSED", "TRANSLATE_VIA", "TRANSLATE_MODEL", "LLM_SOCIAL_MODELS"):     # the .env on a server sets them; tests choose their own
+        monkeypatch.delenv(v, raising=False)
     if "LLM_VIA" in os.environ:                       # the .env on a server sets it; tests choose their own
         monkeypatch.delenv("LLM_VIA")
 
