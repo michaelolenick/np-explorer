@@ -1,0 +1,2 @@
+# Worker and page-speed alert (production only), every 2 minutes; emails the owner at most once per 30 minutes.
+*/2 * * * * cd /home/michael/np-explorer && set -a && . ./.env && set +a && .venv/bin/python -m scripts.worker_watch >> /home/michael/worker_watch.log 2>&1
