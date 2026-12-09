@@ -21,7 +21,7 @@ URLS = ["https://furp.org/", "https://furp.org/person/suzanne-deal-booth-4308716
 def deaths(minutes: int = 10) -> int:
     out = subprocess.run(["sudo", "-n", "journalctl", "-u", "np-explorer", "--since", f"{minutes} min ago", "--no-pager"],
                          capture_output=True, text=True, timeout=60).stdout
-    return len(re.findall(r"Child process \[\d+\] died|np-worker-kill", out))
+    return len(re.findall(r"Child process \[\d+\] died|np-worker-kill|np-worker-exit", out))
 
 
 def probe(url: str) -> tuple[int, float]:
