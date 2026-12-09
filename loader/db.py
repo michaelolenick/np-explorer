@@ -70,10 +70,21 @@ def swap_table(conn: psycopg.Connection, name: str) -> None:
                 conn.execute(f'ALTER TABLE {name} ADD COLUMN "{col}" {typ}')
         names = ", ".join(f'"{c}"' for c, _ in cols)
         # TRUNCATE needs an exclusive lock and queues behind every running read; while it waits, every page query on the table
-        # queues behind IT, and the site hangs (2026-12-08, xlinks: 8 of 8 workers killed). Give up after 20 s instead: the load
-        # fails and is retried, the site never waits.
-        conn.execute("SET LOCAL lock_timeout = '20s'")
-        conn.execute(f"TRUNCATE {name}")
+        # queues behind IT, and the site hangs (2026-12-08, xlinks: 8 of 8 workers killed). So wait for the lock in short tries
+        # (3 s each, in a savepoint, so a miss costs the site at most 3 s) and try again every 10 s for up to 15 minutes;
+        # a rebuild that took hours is not thrown away because one long read was running at the moment it finished.
+        import time
+        for attempt in range(90):
+            try:
+                with conn.transaction():
+                    conn.execute("SET LOCAL lock_timeout = '3s'")
+                    conn.execute(f"TRUNCATE {name}")
+                break
+            except psycopg.errors.LockNotAvailable:
+                if attempt == 89:
+                    raise
+                time.sleep(10)
+        conn.execute("SET LOCAL lock_timeout = 0")
         conn.execute(f"INSERT INTO {name} ({names}) SELECT {names} FROM {name}_new")
         conn.execute(f"DROP TABLE {name}_new")
     else:

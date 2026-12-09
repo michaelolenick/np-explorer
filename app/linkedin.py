@@ -308,9 +308,19 @@ def candidates() -> tuple[dt.date | None, list[dict]]:
         intents = {r["id"]: r["intent"] for r in conn.execute("SELECT id, intent FROM home_ideas WHERE id = ANY(%s)",
                                                               ([x["id"] for x in items],)).fetchall()}
     out = []
+    from app import insights
     for x in items:
+        it = intents[x["id"]]
+        if it.get("intent") == "insight":
+            # Since 2026-11-28 the pool is the stored insights (app/insights.py: run nightly, rows kept in insight_runs), not searches:
+            # run_page on them returns nothing, which made every LinkedIn draft since then "0 candidates".
+            run = insights.get_run(it.get("slug") or "")
+            if run and run.get("rows"):
+                out.append({**x, "data": {"finding": run.get("hook"), "why": run.get("why"), "title": run.get("title"),
+                                          "columns": run.get("cols"), "rows": (run["rows"] or [])[:10]}})
+            continue
         try:
-            res = ask.run_page({**intents[x["id"]]}, 1)
+            res = ask.run_page({**it}, 1)
             data, _ = answer.data_for(res)
         except Exception:  # noqa: BLE001 - a search that fails is not a candidate
             continue

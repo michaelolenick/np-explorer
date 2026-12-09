@@ -70,7 +70,9 @@ def check_message(msg, c: httpx.Client, base: str) -> list[str]:
     for part in msg.walk():
         if part.get_content_type() == "text/plain":
             body = part.get_payload(decode=True).decode("utf-8", "replace")
-    links = sorted({l.rstrip(".,)") for l in re.findall(r"https://furp\.org[^\s<>\"]*", body)})
+    # mailto: and share-intent links carry furp.org URLs URL-encoded inside them; they are not pages to load
+    page_body = re.sub(r"(mailto:|https://www\.linkedin\.com/sharing|https://twitter\.com/intent)\S*", " ", body)
+    links = sorted({l.rstrip(".,)|") for l in re.findall(r"https://furp\.org[^\s<>\"]*", page_body)})
     for l in links:
         try:
             r = c.get(l)
@@ -78,9 +80,13 @@ def check_message(msg, c: httpx.Client, base: str) -> list[str]:
                 bad.append(f"link {r.status_code}: {l[:80]}")
         except Exception as e:  # noqa: BLE001
             bad.append(f"link {type(e).__name__}: {l[:80]}")
-    for need in ("Forward to a colleague", "Know someone who", "utm_medium=share"):
+    from urllib.parse import unquote
+    # the share line (app/reporters.py share_text, owner 2026-11-28): "People are interested. Share FURP: LinkedIn ... | X ... | Email ..."
+    for need in ("People are interested. Share FURP:", "LinkedIn https://www.linkedin.com/sharing", "X https://twitter.com/intent", "Email mailto:"):
         if need not in body:
             bad.append(f"missing text: {need}")
+    if "utm_medium=share" not in unquote(body):
+        bad.append("share links carry no utm_medium=share")
     if not links:
         bad.append("no furp.org links in the email")
     return bad
