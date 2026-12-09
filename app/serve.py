@@ -11,6 +11,7 @@ scripts/health.py keep working unchanged.
     python -m app.serve --pool 6 --base-port 8000 app.main:app --host 127.0.0.1 --proxy-headers --no-access-log
 
   - a process that exits is replaced within a second ("np-worker-exit")
+  - a process above NP_WORKER_RSS_MB (3500) is restarted gracefully, one at a time ("np-worker-recycle"); they grew to 2.5-3 GB in hours
   - a process that fails 3 liveness checks in a row (GET /about, 45 s timeout, every 15 s) is killed and replaced ("np-worker-kill")
   - SIGHUP (scripts/deploy.sh): rolling restart in two batches, the next batch only after the last one answers; nginx routes around
     the ones that are down, so a deploy drops no requests
@@ -20,6 +21,7 @@ Without --pool it runs plain uvicorn, as before.
 from __future__ import annotations
 
 import logging
+import os
 import signal
 import subprocess
 import sys
@@ -30,6 +32,14 @@ import urllib.request
 log = logging.getLogger("np.serve")
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 CHECK_EVERY, CHECK_TIMEOUT, CHECK_FAILS = 15, 45, 3
+RSS_MAX_MB = int(os.environ.get("NP_WORKER_RSS_MB", "3500"))      # a process above this is recycled (graceful, one at a time)
+
+
+def _rss_mb(pid: int) -> int:
+    try:
+        return int(open(f"/proc/{pid}/statm").read().split()[1]) * 4096 // (1 << 20)
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def _answers(port: int, timeout: float) -> bool:
@@ -47,6 +57,7 @@ class Pool:
         self.paused: set[int] = set()
         self.stop = threading.Event()
         self.lock = threading.Lock()
+        self.recycle = threading.Lock()
 
     def spawn(self, i: int) -> None:
         cmd = [sys.executable, "-m", "uvicorn", *self.args, "--port", str(self.base + i)]
@@ -106,6 +117,20 @@ class Pool:
                 fails = 0
                 continue
             if int(time.time()) % CHECK_EVERY != i % CHECK_EVERY:
+                continue
+            if _rss_mb(p.pid) > RSS_MAX_MB and self.recycle.acquire(blocking=False):
+                try:
+                    log.warning("np-worker-recycle: process %d (port %d) is using %d MB (limit %d); restarting it gracefully", i, self.base + i, _rss_mb(p.pid), RSS_MAX_MB)
+                    with self.lock:
+                        self.paused.add(i)
+                    self.terminate(i)
+                    self.spawn(i)
+                    self.wait_up(i)
+                    with self.lock:
+                        self.paused.discard(i)
+                finally:
+                    self.recycle.release()
+                fails = 0
                 continue
             if _answers(self.base + i, CHECK_TIMEOUT):
                 fails = 0

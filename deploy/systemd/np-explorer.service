@@ -10,11 +10,11 @@ Group=michael
 WorkingDirectory=/home/michael/np-explorer
 EnvironmentFile=/home/michael/np-explorer/.env
 Environment=LC_ALL=C.UTF-8
-ExecStart=/home/michael/np-explorer/.venv/bin/python -m app.serve --pool 6 --base-port 8000 app.main:app --host 127.0.0.1 --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-access-log
+ExecStart=/home/michael/np-explorer/.venv/bin/python -m app.serve --pool 8 --base-port 8000 app.main:app --host 127.0.0.1 --proxy-headers --forwarded-allow-ips=127.0.0.1 --no-access-log
 Restart=always
 # 2026-10-25 03:21 a crawler burst (33k requests a minute) ran the workers out of the default 1,024 open files: 502s.
 LimitNOFILE=65536
-# 2026-12-08: six independent uvicorn processes on ports 8000-8005, balanced by nginx (app/serve.py); SIGHUP = rolling restart.
+# 2026-12-08: eight independent uvicorn processes on ports 8000-8007 (one per vCPU; load-tested 2026-12-08), balanced by nginx (app/serve.py); SIGHUP = rolling restart.
 RestartSec=5
 
 [Install]
