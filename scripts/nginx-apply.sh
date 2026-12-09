@@ -17,6 +17,7 @@ sudo mkdir -p /var/cache/nginx/furp && sudo chown www-data:www-data /var/cache/n
 BACKUP="/root/nginx-bak-$(date +%Y%m%d%H%M%S)"
 sudo mkdir -p "$BACKUP"
 echo "$FILES" | while IFS=: read -r src dest; do
+    [ -f "$dest" ] || sudo touch "$dest"      # a file new in this release has nothing to back up yet
     sudo cp -p "$dest" "$BACKUP/$(basename "$dest")"
     sudo cp "deploy/nginx/$src" "$dest"
 done
