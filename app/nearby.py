@@ -43,7 +43,9 @@ BOARD_MAX_ORGS = 25          # a person cluster on more boards than this is like
 EARTH_MILES = 3958.8
 TIMEOUT = "8s"
 
-TABLES = ("org_geo", "sim_lexeme_df", "sim_stopwords", "sim_grant_edges", "sim_grant_degree")
+# sim_org_len (2026-12-08): the length of each organization's tsv, so ranking the 300k+ word hits does not decompress every filing text
+# (length(tsv) took 4 s of a 5 s query and timed out under load). Rebuilt by loader/similar.py; a missing row falls back to length(tsv).
+TABLES = ("org_geo", "sim_lexeme_df", "sim_stopwords", "sim_grant_edges", "sim_grant_degree", "sim_org_len")
 NAME_SKIP = {"the", "of", "and", "for", "in", "on", "at", "to", "a", "an", "inc", "incorporated", "corp", "co", "llc", "ltd"}
 
 
@@ -184,14 +186,18 @@ def seed_terms(conn, ein: str | None = None, text: str | None = None) -> list[di
 WORDS_SQL = """
 WITH top AS (SELECT * FROM unnest(%(lex)s::text[], %(w)s::float8[], %(topic)s::text[], %(codes)s::text[])
              AS t(lexeme, w, topic, codes)),
-hit AS (SELECT o.ein, top.lexeme, top.w, o.len FROM top,
-        LATERAL (SELECT ein, length(tsv) AS len FROM research.org_text o
+hit AS MATERIALIZED (
+       SELECT o.ein, top.lexeme, top.w FROM top,
+        LATERAL (SELECT ein FROM research.org_text o
                  WHERE o.tsv @@ quote_literal(top.lexeme)::tsquery AND o.ein <> %(ein)s) o
         WHERE top.codes IS NULL OR EXISTS (SELECT 1 FROM research.org_codes c WHERE c.topic = top.topic AND c.ein = o.ein
                                            AND c.codes ~ ('[' || top.codes || ']'))),
-agg AS (SELECT ein, sum(w) / sqrt(greatest(1, max(len) / %(avg)s)) AS score, array_agg(lexeme ORDER BY w DESC) AS shared
-        FROM hit GROUP BY ein HAVING count(*) >= %(min)s)
-SELECT a.* FROM agg a {geo} ORDER BY a.score DESC LIMIT %(lim)s"""
+sums AS (SELECT ein, sum(w) AS sw FROM hit GROUP BY ein HAVING count(*) >= %(min)s),
+agg AS (SELECT s.ein, s.sw / sqrt(greatest(1, coalesce(l.len, (SELECT length(x.tsv) FROM research.org_text x WHERE x.ein = s.ein)) / %(avg)s)) AS score
+        FROM sums s LEFT JOIN sim_org_len l USING (ein)),
+best AS (SELECT a.* FROM agg a {geo} ORDER BY a.score DESC LIMIT %(lim)s)
+SELECT b.ein, b.score, array_agg(h.lexeme ORDER BY h.w DESC) AS shared
+FROM best b JOIN hit h USING (ein) GROUP BY b.ein, b.score ORDER BY b.score DESC"""
 
 
 def _words(conn, terms: list[dict], ein: str | None, zips: list[str] | None) -> dict:
@@ -311,6 +317,7 @@ def _finish(conn, ranked, words_hits, link_hits, terms, center, limit) -> list[d
 
 def _timeout(conn):
     conn.execute(f"SET LOCAL statement_timeout = '{TIMEOUT}'")
+    conn.execute("SET LOCAL work_mem = '48MB'")           # the word-hit sort (300k rows) stays in memory instead of spilling to disk
 
 
 @ttl_lru(ttl=3600)

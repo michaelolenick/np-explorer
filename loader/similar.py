@@ -53,6 +53,11 @@ def build(status=print) -> dict:
             conn.execute("ALTER TABLE sim_lexeme_df_new ADD PRIMARY KEY (lexeme)")
             db.swap_table(conn, "sim_lexeme_df")
             conn.commit()
+            conn.execute("DROP TABLE IF EXISTS sim_org_len_new")
+            conn.execute("CREATE TABLE sim_org_len_new AS SELECT ein, length(tsv)::int AS len FROM research.org_text")
+            conn.execute("ALTER TABLE sim_org_len_new ADD PRIMARY KEY (ein)")
+            db.swap_table(conn, "sim_org_len")
+            conn.commit()
             conn.execute("""CREATE TEMP TABLE core_df AS SELECT word AS lexeme, ndoc AS df FROM ts_stat(
                             'SELECT research.tsv_join(research.tsv_join(research.tsv_join(tsv_name, tsv_mission),
                                     tsv_program), tsv_grant_purpose) FROM research.org_text')""")
@@ -92,7 +97,7 @@ def build(status=print) -> dict:
         conn.execute("ALTER TABLE sim_grant_degree_new ADD PRIMARY KEY (ein)")
         db.swap_table(conn, "sim_grant_degree")
         conn.commit()
-        for t in ("org_geo", "sim_lexeme_df", "sim_stopwords", "sim_grant_edges", "sim_grant_degree"):
+        for t in ("org_geo", "sim_lexeme_df", "sim_stopwords", "sim_grant_edges", "sim_grant_degree", "sim_org_len"):
             conn.execute(f"ANALYZE {t}")
         conn.commit()
         n = conn.execute("""SELECT (SELECT count(*) FROM org_geo), (SELECT count(*) FROM sim_lexeme_df),
