@@ -171,7 +171,8 @@ def test_footer_links_to_sponsor_section():
     home = client.get("/").text
     footer = home[home.index('<footer class="home-footer">'):]
     assert footer.index('class="footer-sister"') < footer.index("Thank you to")        # the sister-site line comes first
-    assert 'Also see our cousin site, <a href="https://vstrat.ai/' in footer and "vstrat.ai</a>" in footer and "competitors" not in footer and "sister" not in footer
+    line = footer[footer.index('class="footer-sister"'):].split("</p>")[0]
+    assert 'Also see our cousin site, <a href="https://vstrat.ai/' in line and "vstrat.ai</a>" in line and "competitors" not in line and "sister site" not in line
     support = client.get("/support").text
     assert 'id="sponsor"' in support and "never affects the data, search results" in support
     form = client.get("/contact?topic=Sponsorship%2C+bulk+data+or+API+access").text
