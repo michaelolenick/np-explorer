@@ -69,6 +69,10 @@ def swap_table(conn: psycopg.Connection, name: str) -> None:
             if col not in have:
                 conn.execute(f'ALTER TABLE {name} ADD COLUMN "{col}" {typ}')
         names = ", ".join(f'"{c}"' for c, _ in cols)
+        # TRUNCATE needs an exclusive lock and queues behind every running read; while it waits, every page query on the table
+        # queues behind IT, and the site hangs (2026-12-08, xlinks: 8 of 8 workers killed). Give up after 20 s instead: the load
+        # fails and is retried, the site never waits.
+        conn.execute("SET LOCAL lock_timeout = '20s'")
         conn.execute(f"TRUNCATE {name}")
         conn.execute(f"INSERT INTO {name} ({names}) SELECT {names} FROM {name}_new")
         conn.execute(f"DROP TABLE {name}_new")
