@@ -54,8 +54,7 @@ def main() -> int:
         st["alerted"] = now
         st["open"] = True
     elif not bad and st.get("open"):
-        email("site recovered", detail)
-        st["open"] = False
+        st["open"] = False                  # no "recovered" email (owner, 2026-12-08)
     STATE.write_text(json.dumps(st))
     print(detail.replace("\n", " | "), "ALERT" if bad else "ok")
     return 0
