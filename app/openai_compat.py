@@ -17,6 +17,7 @@ import httpx
 
 log = logging.getLogger("np.llm")
 URL = "https://api.openai.com/v1/chat/completions"
+OPENROUTER_CHAT = "https://openrouter.ai/api/v1/chat/completions"     # same request shape; used for the search translation (owner, 2026-12-09)
 DEFAULT_MODEL = "gpt-5.4-mini"      # small calls (planner, short answers, explanations); OPENAI_MODEL overrides
 
 
@@ -37,6 +38,10 @@ class Resp:
 
     def json(self) -> dict:
         return self._body
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise httpx.HTTPStatusError(f"HTTP {self.status_code}", request=None, response=None)   # type: ignore[arg-type]
 
 
 def _text(content) -> str:
@@ -101,17 +106,23 @@ def to_messages(data: dict) -> dict:
             "usage": {"input_tokens": int(u.get("prompt_tokens") or 0), "output_tokens": int(u.get("completion_tokens") or 0)}}
 
 
-def post(payload: dict, timeout: float, use_model: str | None = None) -> Resp:
-    """Send an Anthropic-style payload to OpenAI; a Messages-style Resp comes back. Raises httpx.HTTPError on a
-    network failure, like httpx.post does."""
-    r = httpx.post(URL, timeout=timeout, headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"],
-                                                  "content-type": "application/json"}, json=to_openai(payload, use_model))
+def post(payload: dict, timeout: float, use_model: str | None = None, via: str | None = None) -> Resp:
+    """Send an Anthropic-style payload to OpenAI (via=None) or to an OpenAI model through OpenRouter (via="openrouter",
+    model ids like openai/gpt-5.4-mini); a Messages-style Resp comes back. Raises httpx.HTTPError on a network failure,
+    like httpx.post does."""
+    if via == "openrouter":
+        url, key = OPENROUTER_CHAT, os.environ["OPENROUTER_API_KEY"]
+        extra = {"HTTP-Referer": "https://furp.org", "X-Title": "FURP"}
+    else:
+        url, key, extra = URL, os.environ["OPENAI_API_KEY"], {}
+    r = httpx.post(url, timeout=timeout, headers={"Authorization": "Bearer " + key, "content-type": "application/json", **extra},
+                   json=to_openai(payload, use_model))
     try:
         data = r.json()
     except ValueError:
         return Resp(502, {"error": {"message": "reply was not JSON"}})
     if r.status_code != 200:
         msg = str((data.get("error") or {}).get("message") or "")[:200]
-        log.warning("openai: HTTP %s %s", r.status_code, msg)
+        log.warning("openai%s: HTTP %s %s", "/openrouter" if via else "", r.status_code, msg)
         return Resp(r.status_code, {"error": {"message": msg}})
     return Resp(200, to_messages(data))

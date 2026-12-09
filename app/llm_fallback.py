@@ -191,6 +191,9 @@ def retry(step: str, payload: dict, timeout: float, usable, first_model: str, wh
     "error": the last real error when every model failed, "attempts": [(model, outcome), ...]}.
     `usable(body) -> bool` is the step's own test (a validated plan, a non-refusal summary, parseable JSON)."""
     out = {"body": None, "model": None, "note": None, "error": None, "attempts": [(first_model, why)]}
+    if os.environ.get("AI_PAUSED") == "1" and step != "plan":
+        out["error"] = "AI work is paused (AI_PAUSED=1)"
+        return out
     if not enabled():
         # Nothing to retry with: the first model's failure is in the app log already; no attempt rows.
         out["error"] = ("No fallback models: set OPENAI_API_KEY (and optionally LLM_FALLBACK_MODELS) in .env."

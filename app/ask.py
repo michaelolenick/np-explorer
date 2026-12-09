@@ -605,8 +605,37 @@ def is_plain_name(q: str) -> bool:
     return all(re.fullmatch(r"[a-z][a-z.'-]*", w) for w in words)
 
 
+# Owner, 2026-12-09 ("AI spend, final"): the plain-text search translation keeps running, on OpenRouter with an OpenAI model
+# (TRANSLATE_VIA=openrouter, TRANSLATE_MODEL=openai/gpt-5.4-mini); every other model call is PAUSED (AI_PAUSED=1 in .env)
+# until the owner adds money or credits: page explanations, category finding, column ordering, comment checks, answers,
+# segments, and the batch jobs. Nothing here touches the Anthropic key.
+TRANSLATE_MODEL = os.environ.get("TRANSLATE_MODEL", "openai/gpt-5.4-mini")
+
+
+def paused() -> bool:
+    return os.environ.get("AI_PAUSED") == "1"
+
+
+def translate_enabled() -> bool:
+    return os.environ.get("TRANSLATE_VIA") == "openrouter" and bool(os.environ.get("OPENROUTER_API_KEY"))
+
+
+def translate_post(payload: dict, timeout: float):
+    """The question-to-search call: an OpenAI model through OpenRouter, never Anthropic."""
+    from app import openai_compat
+    return openai_compat.post(payload, timeout, use_model=TRANSLATE_MODEL, via="openrouter")
+
+
 def enabled() -> bool:
+    """May the OTHER model calls run (explanations, categories, column order, ...)? Not while AI_PAUSED=1."""
+    if paused():
+        return False
     return bool(os.environ.get("ANTHROPIC_API_KEY")) or via_openrouter() or via_openai()
+
+
+def search_enabled() -> bool:
+    """May a typed question be translated into a search?"""
+    return translate_enabled() or enabled()
 
 
 # Owner, 2026-11-01: Anthropic credits ran out for a week or two. LLM_VIA=openrouter in .env sends the small calls
@@ -637,6 +666,10 @@ def post(payload: dict, timeout: float) -> httpx.Response:
     """POST a Messages API payload: to OpenRouter when switched (claude-haiku-5-5 -> anthropic/claude-haiku-5.5),
     else to Anthropic. With LLM_VIA=openai, OpenAI direct goes first and Anthropic takes over when it fails; OpenRouter
     is never used without the owner's approval."""
+    if paused():                          # every caller treats a non-200 as "no answer": the feature shows its own off state
+        from app import openai_compat
+        log.info("llm: paused (AI_PAUSED=1), no call made")
+        return openai_compat.Resp(503, {"error": {"message": "AI work is paused"}})
     if via_openai():
         from app import openai_compat
         last, err = None, None
@@ -757,7 +790,7 @@ def parse(question: str, ip: str, trusted: bool = False) -> dict:
             _cache[key] = (time.time(), shared)
         _usage(cache_hits=1)
         return {**shared, "how": "cache", "parse_ms": (time.monotonic() - t0) * 1000}
-    if not enabled():
+    if not search_enabled():
         return {"intent": "unknown", "reason": "off", "how": "fallback"}
     from app import openrouter_gate
     if not trusted and openrouter_gate.pasted_site_text(question):    # our own hint text pasted back: no model
@@ -779,7 +812,7 @@ def parse(question: str, ip: str, trusted: bool = False) -> dict:
                                                   + _hint_text(question)}]}
     body, first_error = None, None
     try:
-        r = post(timeout=TIMEOUT, payload=payload)
+        r = translate_post(payload, TIMEOUT) if translate_enabled() else post(timeout=TIMEOUT, payload=payload)
         if r.status_code != 200:
             log.error("nl: model call returned %s", r.status_code)   # status only: never the key or the body
             first_error = f"HTTP {r.status_code}"

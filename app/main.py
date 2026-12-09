@@ -981,7 +981,7 @@ def ask_page(request: Request, q: str = ""):
             analytics.search(request, q, "nl", intent=parsed.get("intent"), fallback=True, reason=parsed.get("reason"))
             return RedirectResponse("/search?" + urlencode({"q": q[:MAX_QUERY], "nl": "0", "note": parsed.get("reason")
                                                             if parsed["intent"] == "unknown" else ""}), status_code=302)
-    return render(request, "ask.html", q=q, examples=NL_EXAMPLES, enabled=ask.enabled())
+    return render(request, "ask.html", q=q, examples=NL_EXAMPLES, enabled=ask.search_enabled())
 
 
 @app.get("/contractors", response_class=HTMLResponse)
