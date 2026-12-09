@@ -158,9 +158,8 @@ src "suppression sweep" .venv/bin/python -m loader.suppression sweep
 src "reclass bots" .venv/bin/python scripts/reclass_bots.py --days 1
 # End-to-end email signup with real delivery (scripts/signup_e2e.py): a failure, or no run, is an urgent STUCK line in the daily report (owner, 2026-11-28).
 src "signup e2e" .venv/bin/python scripts/signup_e2e.py
+# Press-release repository (loader/press.py, owner 2026-12-08): crawl due feeds and press rooms, read new releases, link them.
+src "press" .venv/bin/python -m loader.press nightly
 # The closing mark: app/report.py reads it (a night that ends without it did not finish).
 echo "=== nightly done (exit $rc) $(date -u '+%Y-%m-%d %H:%M') UTC ==="
 exit "$rc"
-
-# Press-release repository (loader/press.py, owner 2026-12-08): crawl due feeds and press rooms, read new releases, link them.
-src "press" .venv/bin/python -m loader.press nightly
