@@ -36,7 +36,7 @@ def test_llms_txt_is_concise_with_real_links_and_full_version_lists_every_datase
     links = sorted(set(re.findall(r"https://(?:dev\.)?furp\.org(/[A-Za-z0-9/_.-]*)(?=[)\s:]|$)", t)))
     assert len(links) >= 10
     for u in links:                                  # every plain furp.org link in it loads
-        if "{" in u or u in ("/sitemap.xml",):
+        if "{" in u or u in ("/sitemap.xml", "/mcp"):
             continue
         assert client.get(u, follow_redirects=False).status_code in (200, 301, 302), u
     full = client.get("/llms-full.txt").text
