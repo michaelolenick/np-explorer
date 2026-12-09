@@ -2,7 +2,7 @@
 
     */2 * * * * cd ~/np-explorer && set -a && . ./.env && set +a && .venv/bin/python -m scripts.worker_watch
 
-Emails the owner (app.mailer.notify_owner) when, in the last 10 minutes, 3 or more workers died or were killed, or when the home
+Emails the owner at once (Postmark, not the once-a-day digest) when, in the last 10 minutes, 3 or more workers died or were killed, or when the home
 page and a person page both take over 6 seconds or fail. At most one email every 30 minutes; a short recovery note follows.
 """
 from __future__ import annotations
@@ -35,8 +35,13 @@ def probe(url: str) -> tuple[int, float]:
         return 0, time.time() - t0
 
 
-def main() -> int:
+def email(subject: str, body: str) -> bool:
     from app import mailer
+    from app.config import REPORT_FROM, REPORT_TO
+    return mailer.send({"From": REPORT_FROM, "To": REPORT_TO, "Subject": mailer.report_subject(subject), "TextBody": body, "MessageStream": "outbound"})
+
+
+def main() -> int:
     st = json.loads(STATE.read_text()) if STATE.exists() else {}
     n = deaths()
     probes = [probe(u) for u in URLS]
@@ -45,12 +50,11 @@ def main() -> int:
     now = time.time()
     detail = f"worker deaths/kills in the last 10 minutes: {n}\n" + "\n".join(f"{u}: HTTP {c}, {s:.1f}s" for u, (c, s) in zip(URLS, probes))
     if bad and now - st.get("alerted", 0) > 1800:
-        mailer.notify_owner("site-health", "FURP: workers dying or pages slow", detail + "\n\nWorkers are replaced automatically; this is a heads-up. "
-                            "See np-worker-kill in: journalctl -u np-explorer")
+        email("workers dying or pages slow", detail + "\n\nWorkers are replaced automatically; this is a heads-up. See np-worker-kill and np-worker-exit in: journalctl -u np-explorer")
         st["alerted"] = now
         st["open"] = True
     elif not bad and st.get("open"):
-        mailer.notify_owner("site-health", "FURP: recovered", detail)
+        email("site recovered", detail)
         st["open"] = False
     STATE.write_text(json.dumps(st))
     print(detail.replace("\n", " | "), "ALERT" if bad else "ok")
