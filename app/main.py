@@ -1696,6 +1696,8 @@ from app import energy as energy_mod  # noqa: E402  (FERC and state utility comm
 app.include_router(energy_mod.router)                     # /energy, /energy/docket/<n>, /energy/party/<n>, /energy/puc
 from app import epa as epa_mod  # noqa: E402  (EPA environmental enforcement, ECHO: app/epa.py)
 app.include_router(epa_mod.router)                        # /epa, /epa/search, /epa/facility/<id>, /epa/case/<id>, /epa/company/<name>
+from app import press as press_mod  # noqa: E402  (press-release repository: app/press.py, loader/press.py)
+app.include_router(press_mod.router)
 app.include_router(maib_mod.router)                       # /maib, /maib/occurrences, /maib/occurrence/<id>
 from app import s1_xref as s1_xref_mod  # noqa: E402  (people and holders named in S-1s: app/s1_xref.py)
 app.include_router(s1_xref_mod.router)                    # /ipos/person/<pid>, /ipos/holder/<key>

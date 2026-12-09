@@ -1,0 +1,21 @@
+{% set page_path = "/press/release/" ~ r.id %}
+{% set page_title = shown.title ~ " (" ~ r.org_name ~ ")" %}
+{% set page_description = "Press release from " ~ r.org_name ~ ", archived by FURP with every version and links to related records." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/press">Press releases</a> / <a href="/press/org/{{ r.org_norm }}">{{ r.org_name }}</a></p>
+<h1>{{ shown.title }}</h1>
+<p class="muted">{{ r.org_name }} · {% if r.published %}published {{ r.published.strftime("%B %-d, %Y") }} · {% endif %}received by FURP {{ r.first_seen.strftime("%B %-d, %Y") }} via {{ {"feed": "the organization's RSS feed or press room", "email": "email", "wire": "a public wire feed"}.get(r.via, r.via) }}{% if r.url %} · <a href="{{ r.url }}" rel="noopener nofollow">original</a>{% endif %}</p>
+{% if v %}<p><strong>You are reading version {{ shown.version }}, seen {{ shown.seen.strftime("%B %-d, %Y") }}.</strong> <a href="/press/release/{{ r.id }}">Current version</a></p>{% endif %}
+{% if topics %}<p>Topics: {% for t in topics %}<a href="/press?topic={{ t.topic | urlencode }}">{{ t.topic }}</a>{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
+{% if claims | selectattr("flag") | list %}<div class="notice"><strong>Possible story</strong>{% for c in claims if c.flag %}<p>{{ c.flag }}<br><span class="muted">From the release: "{{ c.sentence }}"</span></p>{% endfor %}<p class="muted">A difference between a release and a filing is a question to ask, not a finding.</p></div>{% endif %}
+<div class="prose">{% for para in (shown.body or "").split("\n\n") %}<p>{{ para }}</p>{% endfor %}</div>
+{% if contacts %}<h2>Media contacts, as printed in the release</h2><ul>{% for c in contacts %}<li>{{ c.name or "" }}{{ " (" ~ c.role ~ ")" if c.role }} {{ c.email or "" }} {{ c.phone or "" }}</li>{% endfor %}</ul>{% endif %}
+{% if people %}<h2>People named</h2><p>{% for p in people %}{{ p.name }}{{ " (" ~ p.role ~ ")" if p.role }}{{ "; " if not loop.last }}{% endfor %}</p>{% endif %}
+{% if xrefs %}<h2>In FURP</h2><ul>{% for x in xrefs %}<li><a href="{{ x.url }}">{{ x.label }}</a> ({{ x.kind }}, {{ x.confidence }}){{ ": " ~ x.note if x.note }}</li>{% endfor %}</ul>{% endif %}
+{% if claims %}<h2>Numbers stated in the release</h2><ul>{% for c in claims %}<li>{{ c.sentence }}</li>{% endfor %}</ul>{% endif %}
+{% if vers | length > 1 %}<h2>Versions</h2><ul>{% for x in vers %}<li><a href="/press/release/{{ r.id }}?v={{ x.version }}">Version {{ x.version }}</a>, seen {{ x.seen.strftime("%B %-d, %Y") }} via {{ x.via }} ({{ x.n | num }} characters)</li>{% endfor %}</ul>{% endif %}
+{% if more %}<h2>More from {{ r.org_name }}</h2><ul>{% for m in more %}<li><a href="/press/release/{{ m.id }}">{{ m.title }}</a> ({{ m.d.strftime("%B %-d, %Y") }})</li>{% endfor %}</ul>{% endif %}
+<p class="muted">Archived by FURP. The release belongs to its author; this is a copy for the public record, and every earlier version is kept. Summaries and links are by rule and can be wrong.</p>
+{% endblock %}

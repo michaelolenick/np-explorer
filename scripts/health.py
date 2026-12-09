@@ -91,6 +91,7 @@ PAGES = [
     ("/boards/sec-formd-unregistered-managers", "", ["<tbody"]),
     ("/business", "", ["<h1"]),
     ("/epa", "Environmental enforcement", ["<table", "/epa/cases"]),
+    ("/press", "Press releases", ["Press releases", "/press/sources"]),
     ("/energy", "Utility and energy dockets", ["<table", "/energy/puc"]),
     ("/gleif", "Legal entity identifiers", ["<table", "/gleif/search"]),
     ("/robots.txt", None, ["Sitemap"]),

@@ -1,0 +1,20 @@
+{% set page_path = "/press" %}
+{% set page_title = "Press releases from environmental and green organizations" %}
+{% set page_description = "A permanent, searchable archive of press releases from environmental, energy and sustainability organizations, with every version kept and links to what FURP knows about each organization." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Press releases</h1>
+<p>{{ page_description }}{% if tot %} {{ tot.n | num }} releases from {{ tot.orgs | num }} organizations; {{ tot.versions | num }} versions kept; {{ tot.sources | num }} organizations followed. <a href="/press/sources">Who we follow and how</a>. <a href="/press/feed.json">JSON feed</a>.{% endif %}</p>
+<form class="filters" action="/press/search" method="get" role="search"><label>Search releases <input name="q" value="{{ q }}" placeholder="e.g. offshore wind, PFAS, settlement"></label> <button>Search</button></form>
+{% if topics %}<p>Topics: {% for t in topics %}<a href="/press?topic={{ t.topic | urlencode }}">{{ t.topic }}</a> ({{ t.n }}){{ " · " if not loop.last }}{% endfor %}{% if topic %} · <a href="/press">all</a>{% endif %}</p>{% endif %}
+{% if flagged %}<h2>Possible stories</h2><p class="muted">Where a release's number differs from FURP's data. A difference is a question, not a finding.</p>
+<ul>{% for f in flagged %}<li><a href="/press/release/{{ f.id }}">{{ f.org_name }}: {{ f.title }}</a><br><span class="muted">{{ f.flag }}</span></li>{% endfor %}</ul>{% endif %}
+{% if results is not none %}<h2>{{ results | length }}{{ "+" if results | length >= per }} results for "{{ q }}"</h2>
+{% if people %}<p>People named in releases: {% for p in people %}{{ p.name }}{{ " (" ~ p.role ~ ")" if p.role }} in {{ p.n }}{{ " · " if not loop.last }}{% endfor %}</p>{% endif %}
+{% set rows = results %}{% endif %}
+{% if rows or results %}<ul>{% for r in (results if results is not none else rows) %}<li><a href="/press/release/{{ r.id }}">{{ r.title }}</a><br><span class="muted">{{ r.org_name }} · {{ (r.published or r.first_seen).strftime("%B %-d, %Y") }} · via {{ r.via }}{{ " · version " ~ r.version if r.version > 1 }}</span><br>{{ r.snip | safe if results is not none else r.snip }}</li>{% endfor %}</ul>
+<p>{% if page > 1 %}<a href="?{% if q %}q={{ q | urlencode }}&{% endif %}page={{ page - 1 }}">Newer</a> {% endif %}{% if (results if results is not none else rows) | length >= per %}<a href="?{% if q %}q={{ q | urlencode }}&{% endif %}page={{ page + 1 }}">Older</a>{% endif %}</p>
+{% else %}<p>No releases yet.</p>{% endif %}
+<p class="muted">Releases are published by their authors for the press. Each page links the original and says how and when FURP received it. Summaries and cross-references are by rule and may be wrong; check the original.</p>
+{% endblock %}

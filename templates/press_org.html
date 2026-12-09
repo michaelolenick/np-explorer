@@ -1,0 +1,11 @@
+{% set page_path = "/press/org/" ~ rows[0].org_name %}
+{% set page_title = "Press releases: " ~ oname %}
+{% set page_description = "Press releases from " ~ oname ~ " in the FURP archive." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/press">Press releases</a></p><h1>{{ oname }}</h1>
+{% if src %}<p class="muted">How we receive them: {{ src.how }}.</p>{% endif %}
+{% if xr %}<p>In FURP: {% for x in xr %}<a href="{{ x.url }}">{{ x.label }}</a> ({{ x.kind }}){{ " · " if not loop.last }}{% endfor %}</p>{% endif %}
+<ul>{% for r in rows %}<li><a href="/press/release/{{ r.id }}">{{ r.title }}</a> <span class="muted">{{ (r.published or r.first_seen).strftime("%B %-d, %Y") }}{{ " · version " ~ r.version if r.version > 1 }}</span></li>{% endfor %}</ul>
+{% endblock %}

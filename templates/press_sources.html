@@ -1,0 +1,12 @@
+{% set page_path = "/press/sources" %}
+{% set page_title = "Press releases: who we follow and how" %}
+{% set page_description = "The organizations whose press releases FURP archives, and how each one distributes them." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/press">Press releases</a></p><h1>Who we follow, and how</h1>
+<p>{{ page_description }} "RSS feed" and "press room page" are fetched every six hours at no more than one request every 1.5 seconds per site, with a User-Agent naming FURP. Organizations marked "email" are received by subscription to press@ our inbound address.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Organization</th><th>Focus</th><th>How it distributes</th><th class="n">Releases</th><th>Last checked</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{% if r.domain %}<a href="https://{{ r.domain }}" rel="noopener">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}</td><td>{{ r.topic or "" }}</td><td>{{ r.how }}{% if r.feed_url or r.url %} (<a href="{{ r.feed_url or r.url }}" rel="noopener nofollow">source</a>){% endif %}</td><td class="n">{{ r.n }}</td><td>{{ r.last_fetch.strftime("%b %-d") if r.last_fetch else "not yet" }}{{ " (" ~ r.last_status ~ ")" if r.last_status and r.last_status != "200" }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}
