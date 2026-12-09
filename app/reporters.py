@@ -342,20 +342,26 @@ def unsubscribe(token: str, how: str = "link") -> bool:
     return bool(row)
 
 
+# Test addresses never count: not in the daily report, not in the list's size (owner, 2026-12-09). example.com/.org/.net can never be a
+# real inbox; signup-test@furp.org and furp.test@gmail.com are the nightly signup e2e (scripts/signup_e2e.py); e2e-* and test-* are tests.
+TEST_EMAIL_RX = r"(@example\.(com|org|net)$|^signup-test@furp\.org$|^furp\.test@gmail\.com$|^(e2e|test)[-_+][^@]*@)"
+NOT_TEST = "NOT EXISTS (SELECT 1 FROM idea_subscribers tt WHERE tt.id = {col} AND tt.email ~* %s)"
+
+
 def counts(conn, start: dt.datetime, end: dt.datetime) -> dict:
     """For the daily usage report: events in the window, the list's size now, signups and welcome emails by source, and
     visits that came from shared links (utm_medium=share)."""
     by = {r["kind"]: r["n"] for r in conn.execute("""
-        SELECT kind, count(*) AS n FROM idea_email_events WHERE ts >= %s AND ts < %s GROUP BY 1""",
-                                                  (start, end)).fetchall()}
+        SELECT kind, count(*) AS n FROM idea_email_events e WHERE ts >= %s AND ts < %s AND """ + NOT_TEST.format(col="e.subscriber_id") + """ GROUP BY 1""",
+                                                  (start, end, TEST_EMAIL_RX)).fetchall()}
     subs = conn.execute("SELECT count(*) FILTER (WHERE status = 'active') AS a, "
-                        "count(*) FILTER (WHERE status = 'pending') AS p FROM idea_subscribers").fetchone()
+                        "count(*) FILTER (WHERE status = 'pending') AS p FROM idea_subscribers WHERE email !~* %s", (TEST_EMAIL_RX,)).fetchone()
     where = {"front page": 0, "result pages": 0, "footer": 0, "signup page": 0, "today page": 0, "shared links": 0}
     src_rows = conn.execute("""SELECT s.detail AS src, count(*) AS signups,
                                       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM idea_email_events w WHERE w.subscriber_id = s.subscriber_id
                                                                      AND w.kind = 'welcome_sent' AND w.ts >= s.ts)) AS welcomed
-                               FROM idea_email_events s WHERE s.kind = 'signup' AND s.ts >= %s AND s.ts < %s GROUP BY 1""",
-                            (start, end)).fetchall()
+                               FROM idea_email_events s WHERE s.kind = 'signup' AND s.ts >= %s AND s.ts < %s AND """ + NOT_TEST.format(col="s.subscriber_id") + """ GROUP BY 1""",
+                            (start, end, TEST_EMAIL_RX)).fetchall()
     by_source = {}
     for r in src_rows:
         k = SOURCES.get(r["src"] or "page", "signup page")
@@ -366,7 +372,8 @@ def counts(conn, start: dt.datetime, end: dt.datetime) -> dict:
     no_welcome = conn.execute("""SELECT count(*) AS n FROM idea_email_events s WHERE s.kind = 'signup' AND s.ts >= %s AND s.ts < %s
                                    AND s.ts < now() - interval '30 minutes' AND NOT EXISTS (
                                      SELECT 1 FROM idea_email_events w WHERE w.subscriber_id = s.subscriber_id
-                                     AND w.kind = 'welcome_sent' AND w.ts >= s.ts)""", (start, end)).fetchone()["n"]
+                                     AND w.kind = 'welcome_sent' AND w.ts >= s.ts) AND """ + NOT_TEST.format(col="s.subscriber_id"),
+                             (start, end, TEST_EMAIL_RX)).fetchone()["n"]
     shares = {}
     try:
         for r in conn.execute("""SELECT coalesce(meta->>'utm_campaign', '?') AS c, count(*) AS n, count(DISTINCT visitor_id) AS v FROM events

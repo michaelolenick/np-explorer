@@ -21,6 +21,7 @@ import time
 import httpx
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import app.config  # noqa: E402,F401  (loads .env: FURP_TEST_EMAIL and the inbox password must be known before the address is chosen)
 
 def _imap():
     import imaplib
@@ -99,97 +100,95 @@ def form_fields(html: str) -> dict:
     return out
 
 
-def run(address: str, base: str, status=print) -> tuple[bool, str]:
+def check_page(c: httpx.Client, imap, base: str, label: str, path: str, address: str, hdr: dict) -> list[str]:
+    """One signup from one page. Returns the problems found; an empty list means every step passed."""
     from app import db, turnstile
+    page = c.get(base + path)
+    f = form_fields(page.text)
+    if not f["t"] or not f["src"]:
+        return [f"no signup form on {path} (HTTP {page.status_code})"]
+    before = ids_now(imap) if imap else {}
+    time.sleep(4)                                     # a person takes longer than the form's 3 second bot check
+    t0 = time.time()
+    r = c.post(base + "/get-ideas", data={"email": address, "src": f["src"], "t": f["t"], "website": ""},
+               headers={"X-FURP-Signup": "1", "X-FURP-E2E": turnstile.e2e_key()})
+    if r.status_code != 200 or not r.json().get("ok"):
+        return [f"signup answered {r.status_code} {r.text[:80]}"]
+    with db.conn() as conn:
+        row = conn.execute("SELECT id, status, token FROM idea_subscribers WHERE email = %s", (address,)).fetchone()
+    if not row or row["status"] != "active":
+        return [f"not active after signup ({row['status'] if row else 'no row'})"]
+    problems = []
+    delivered = None
+    for _ in range(24):                               # up to about 4 minutes
+        time.sleep(10)
+        with db.conn() as conn:
+            welcomed = conn.execute("SELECT 1 FROM idea_email_events WHERE subscriber_id = %s AND kind = 'welcome_sent' "
+                                    "AND ts > to_timestamp(%s)", (row["id"], t0 - 5)).fetchone()
+        if not welcomed:
+            continue
+        m = httpx.get(PM + "/messages/outbound", headers=hdr, timeout=30,
+                      params={"count": 1, "offset": 0, "recipient": address, "tag": "welcome"}).json().get("Messages", [])
+        if m:
+            det = httpx.get(f"{PM}/messages/outbound/{m[0]['MessageID']}/details", headers=hdr, timeout=30).json()
+            types = [e["Type"] for e in det.get("MessageEvents", [])]
+            if "Delivered" in types:
+                delivered = True
+                break
+            if "Bounced" in types:
+                delivered = False
+                break
+    if delivered is not True:
+        problems.append("welcome email " + ("bounced" if delivered is False else "not delivered within 4 minutes"))
+    elif imap:
+        folder, msg, num = find_welcome(imap, before)
+        if folder is None:
+            problems.append("welcome delivered (Postmark) but not found in the test inbox or spam within 200 seconds")
+        elif folder != "INBOX":
+            problems.append("welcome landed in SPAM")
+        else:
+            problems += check_message(msg, c, base)[:4]
+        if folder is not None:                         # keep the test inbox small
+            imap.select(f'"{folder}"')
+            imap.store(num, "+FLAGS", "\\Deleted")
+            imap.expunge()
+    u = c.post(f"{base}/get-ideas/unsubscribe?t={row['token']}", content="List-Unsubscribe=One-Click",
+               headers={"content-type": "application/x-www-form-urlencoded"})
+    with db.conn() as conn:
+        st = conn.execute("SELECT status FROM idea_subscribers WHERE email = %s", (address,)).fetchone()["status"]
+    if u.status_code != 200 or st != "unsubscribed":
+        problems.append(f"one-click unsubscribe failed (HTTP {u.status_code}, status {st})")
+    return problems
+
+
+def run(address: str, base: str, status=print) -> tuple[bool, str]:
+    """One result for the night: one line per page, "ok" only when every step on that page passed."""
+    from app import db
     db.pool.open(wait=True)
     token = os.environ.get("POSTMARK_SERVER_TOKEN", "")
     hdr = {"X-Postmark-Server-Token": token, "Accept": "application/json"}
     notes, ok = [], True
+    imap = None
     try:
         imap = _imap()
     except Exception as e:  # noqa: BLE001 - a login failure is itself a failed test
-        imap = None
         notes.append(f"test inbox login failed: {type(e).__name__}: {str(e)[:80]}")
+        ok = False
+    if imap is None and ok:
+        notes.append("no test inbox configured (FURP_TEST_EMAIL / FURP_TEST_APP_PASSWORD): delivery to a real inbox was NOT checked")
         ok = False
     ua = {"User-Agent": "furp.org signup e2e (owner test)"}
     with httpx.Client(timeout=30, headers=ua, follow_redirects=True) as c:
         for label, path in PAGES:
-            step = f"{label}:"
             try:
-                page = c.get(base + path)
-                f = form_fields(page.text)
-                if not f["t"] or not f["src"]:
-                    notes.append(f"{step} no signup form on {path} (HTTP {page.status_code})")
-                    ok = False
-                    continue
-                before = ids_now(imap) if imap else {}
-                time.sleep(4)                                     # a person takes longer than the form's 3 second bot check
-                t0 = time.time()
-                r = c.post(base + "/get-ideas", data={"email": address, "src": f["src"], "t": f["t"], "website": ""},
-                           headers={"X-FURP-Signup": "1", "X-FURP-E2E": turnstile.e2e_key()})
-                if r.status_code != 200 or not r.json().get("ok"):
-                    notes.append(f"{step} signup answered {r.status_code} {r.text[:80]}")
-                    ok = False
-                    continue
-                with db.conn() as conn:
-                    row = conn.execute("SELECT id, status, token FROM idea_subscribers WHERE email = %s", (address,)).fetchone()
-                if not row or row["status"] != "active":
-                    notes.append(f"{step} not active after signup ({row['status'] if row else 'no row'})")
-                    ok = False
-                    continue
-                delivered = None
-                for _ in range(24):                               # up to about 4 minutes
-                    time.sleep(10)
-                    with db.conn() as conn:
-                        welcomed = conn.execute("SELECT 1 FROM idea_email_events WHERE subscriber_id = %s AND kind = 'welcome_sent' "
-                                                "AND ts > to_timestamp(%s)", (row["id"], t0 - 5)).fetchone()
-                    if not welcomed:
-                        continue
-                    m = httpx.get(PM + "/messages/outbound", headers=hdr, timeout=30,
-                                  params={"count": 1, "offset": 0, "recipient": address, "tag": "welcome"}).json().get("Messages", [])
-                    if m:
-                        det = httpx.get(f"{PM}/messages/outbound/{m[0]['MessageID']}/details", headers=hdr, timeout=30).json()
-                        types = [e["Type"] for e in det.get("MessageEvents", [])]
-                        if "Delivered" in types:
-                            delivered = True
-                            break
-                        if "Bounced" in types:
-                            delivered = False
-                            break
-                if imap and delivered is True:
-                    folder, msg, num = find_welcome(imap, before)
-                    if folder is None:
-                        notes.append(f"{step} welcome not found in the test inbox or spam within 200 seconds")
-                        ok = False
-                    elif folder != "INBOX":
-                        notes.append(f"{step} welcome landed in SPAM")
-                        ok = False
-                    else:
-                        problems = check_message(msg, c, base)
-                        if problems:
-                            notes.append(f"{step} " + "; ".join(problems[:4]))
-                            ok = False
-                        else:
-                            notes.append(f"{step} in the inbox, every link loads")
-                    if folder is not None:                         # keep the test inbox small
-                        imap.select(f'"{folder}"')
-                        imap.store(num, "+FLAGS", "\\Deleted")
-                        imap.expunge()
-                if delivered is not True:
-                    notes.append(f"{step} welcome email {'bounced' if delivered is False else 'not delivered within 4 minutes'}")
-                    ok = False
-                u = c.post(f"{base}/get-ideas/unsubscribe?t={row['token']}", content="List-Unsubscribe=One-Click",
-                           headers={"content-type": "application/x-www-form-urlencoded"})
-                with db.conn() as conn:
-                    st = conn.execute("SELECT status FROM idea_subscribers WHERE email = %s", (address,)).fetchone()["status"]
-                if u.status_code != 200 or st != "unsubscribed":
-                    notes.append(f"{step} one-click unsubscribe failed (HTTP {u.status_code}, status {st})")
-                    ok = False
-                if delivered is True and st == "unsubscribed":
-                    notes.append(f"{step} ok (active, welcome delivered, unsubscribed)")
+                problems = check_page(c, imap, base, label, path, address, hdr)
             except Exception as e:  # noqa: BLE001
-                notes.append(f"{step} {type(e).__name__}: {e}")
+                problems = [f"{type(e).__name__}: {str(e)[:120]}"]
+            if problems:
                 ok = False
+                notes.append(f"{label}: FAILED: " + "; ".join(problems))
+            else:
+                notes.append(f"{label}: ok (active, welcome delivered to the inbox, every link loads, unsubscribed)")
     detail = "; ".join(notes)
     with db.conn() as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS signup_e2e (at timestamptz NOT NULL DEFAULT now(), ok boolean NOT NULL, detail text)")
@@ -199,10 +198,20 @@ def run(address: str, base: str, status=print) -> tuple[bool, str]:
 
 
 def main() -> int:
+    import fcntl
     ap = argparse.ArgumentParser()
-    ap.add_argument("--address", default=os.environ.get("E2E_ADDRESS") or os.environ.get("FURP_TEST_EMAIL") or "signup-test@furp.org")
+    ap.add_argument("--address", default=os.environ.get("E2E_ADDRESS") or os.environ.get("FURP_TEST_EMAIL"))
     ap.add_argument("--base", default=os.environ.get("SITE_URL", "https://furp.org"))
     a = ap.parse_args()
+    if not a.address:
+        print("FAIL FURP_TEST_EMAIL is not set: the test cannot read a real inbox")
+        return 1
+    lock = open(os.path.expanduser("~/.signup_e2e.lock"), "w")        # two runs at once share one address and undo each other
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("another signup e2e run is in progress; this one did not run (no result recorded)")
+        return 0
     ok, _ = run(a.address, a.base.rstrip("/"))
     return 0 if ok else 1
 

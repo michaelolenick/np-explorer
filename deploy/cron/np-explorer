@@ -5,4 +5,4 @@
 SHELL=/bin/sh
 PATH=/usr/bin:/bin
 # 07:30 UTC (01:30 CST, 02:30 CDT; owner, 2026-11-06: off peak, done before the 07:00 Central report).
-30 1,2 * * * michael [ "$(date -u +\%H)" = 07 ] && /home/michael/np-explorer/scripts/nightly.sh >> /var/log/np-explorer/nightly.log 2>&1
+30 1,2 * * * michael [ "$(date -u +\%H)" = 07 ] && flock -n /home/michael/.nightly.lock /home/michael/np-explorer/scripts/nightly.sh >> /var/log/np-explorer/nightly.log 2>&1
