@@ -48,8 +48,10 @@ def test_front_page_text():
     assert ("We did. Type a name, a school, a charity or a plain question. We'll show who they are, who pays them "
             "and who's paying for it, every number linked to its filing.") in about
     assert "Google could have built this any time in the last twenty years. Just saying." in about
-    assert ("Public records are everywhere. We connect them: nonprofit filings, public pay, SEC data, political "
-            "money, lobbying and federal awards, with every number linked to its source.") in html   # owner, 2026-10-21
+    assert ("Google for people, built from public records. Question about a person, a fund, or even a food recall? "
+            "FURP it.") in html   # meta/OG description (owner, 2026-12-10)
+    assert "Google for people, built from public records, not what people say about themselves." in html and "Question about a person, a fund, or even a food recall? FURP it." in html
+    assert "LinkedIn is what people say about themselves. FURP is what the public record shows." in about
     assert "We saw a problem." not in html and "We're fixing the problem" not in html
 
 
