@@ -1,0 +1,22 @@
+{% set page_path = "/contribute" %}
+{% set page_title = "Contribute" %}
+{% set robots = "noindex" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Contribute</h1>
+<p class="muted"><a href="/me">My profile</a> &middot; <a href="/contribute">Contribute</a>{% if founder or perms %} &middot; <a href="/admin/review">Review queue</a>{% endif %}{% if "view_users" in perms or founder %} &middot; <a href="/admin/users">Users</a> &middot; <a href="/admin/removals">Removals</a> &middot; <a href="/admin/audit">Audit log</a>{% endif %}{% if founder %} &middot; <a href="/admin">Admin</a>{% endif %}</p>
+{% if msg == "pending" %}<p class="note-big">Thank you. It is waiting for review by a curator.</p>{% elif msg == "live" %}<p class="note-big">Added, and live in your dataset. It is logged and can be reversed.</p>{% elif msg == "bad" %}<p class="note-big">Check the kind, the title, and that you may add to that dataset.</p>{% endif %}
+<p class="muted">Items are Internal by default: FURP reads and uses them, and they never appear on public pages. A curator can make an approved item public after a warning.</p>
+<form class="contact-form" action="/contribute" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Kind <select name="kind">{% for k in kinds %}<option value="{{ k }}">{{ kind_label[k] }}</option>{% endfor %}</select></label>
+<label>Title <input name="title" maxlength="300" required></label>
+<label>Dataset or country <input name="dataset" list="ds" maxlength="80"><datalist id="ds">{% for d in datasets %}<option value="{{ d }}">{% endfor %}</datalist></label>
+<label>Text / details <textarea name="body" rows="6" maxlength="20000"></textarea></label>
+<label>Source URL <input name="url" maxlength="500"></label>
+<label>Citation (where this comes from) <input name="citation" maxlength="1000"></label>
+<label>A file from my folder <select name="space_file_id"><option value="">(none)</option>{% for f in files %}<option value="{{ f.id }}">{{ f.folder }} / {{ f.filename }}</option>{% endfor %}</select></label>
+<label>Visibility <select name="visibility"><option value="internal">Internal (FURP only)</option><option value="private">Private (only me and the founder)</option></select></label>
+<button type="submit">Submit</button></form>
+<p class="muted">Files are uploaded in <a href="/space">your folder</a> first, then picked here.</p>
+
+{% endblock %}

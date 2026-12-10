@@ -5,6 +5,7 @@
 {% block content %}
 <h1>Admin</h1>
 <p class="muted">Super admin: {{ user.email }}. <a href="/space">My space</a>.</p>
+<p class="muted">Governance: <a href="/admin/users">Users and tiers</a> &middot; <a href="/admin/review">Review queue</a> &middot; <a href="/admin/removals">Removals</a> &middot; <a href="/admin/audit">Audit log</a> &middot; <a href="/me">My profile</a>.</p>
 {% if msg == "added" %}<p class="note-big">Person added. They can log in at <a href="/login?next=/space">/login</a> with that email (if one was given).</p>
 {% elif msg == "removed" %}<p class="note-big">Person removed: they can no longer log in. Their folder and files are kept.</p>
 {% elif msg == "restored" %}<p class="note-big">Person restored.</p>

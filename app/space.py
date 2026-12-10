@@ -100,8 +100,8 @@ def login_allowed(email: str) -> bool:
     e = (email or "").lower()
     if e in SUPER_ADMINS:
         return True
-    from app import deep
-    if e in deep.allow_list():
+    from app import deep, roles
+    if e in deep.allow_list() or roles.is_member(e):      # roles: an appointed Contributor, Curator, Admin ... (app/roles.py)
         return True
     try:
         with db.conn() as conn:

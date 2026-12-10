@@ -1,0 +1,25 @@
+{% set page_path = "/admin/users" %}
+{% set page_title = "Users and tiers" %}
+{% set robots = "noindex" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Users and tiers</h1>
+<p class="muted"><a href="/me">My profile</a> &middot; <a href="/contribute">Contribute</a>{% if founder or perms %} &middot; <a href="/admin/review">Review queue</a>{% endif %}{% if "view_users" in perms or founder %} &middot; <a href="/admin/users">Users</a> &middot; <a href="/admin/removals">Removals</a> &middot; <a href="/admin/audit">Audit log</a>{% endif %}{% if founder %} &middot; <a href="/admin">Admin</a>{% endif %}</p>
+{% if msg == "done" %}<p class="note-big">Done.</p>{% elif msg in ("bademail","badtier","bad","missing") %}<p class="note-big">Check the email and tier.</p>{% endif %}
+<table class="space-table"><thead><tr><th>Person</th><th>Tier</th><th>Datasets</th><th>Active</th><th>Created</th><th>Last active</th><th>Actions</th></tr></thead><tbody>
+{% for u in users %}<tr><td>{{ u.name or "" }}<br>{{ u.email }}</td><td>{{ u.tier_name }}</td><td>{{ u.scopes or "" }}</td><td>{{ "yes" if u.active else "no" }}</td><td>{{ u.created_at.strftime("%Y-%m-%d") }}</td><td>{{ u.last_active.strftime("%Y-%m-%d") if u.last_active else "" }}</td><td>{{ u.n_actions }} logged</td></tr>{% endfor %}</tbody></table>
+{% if may_change %}
+<h2>Set a person's tier (Founder only for now)</h2>
+<form class="contact-form" action="/admin/users" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="set">
+<label>Email <input name="email" required></label><label>Name <input name="name"></label>
+<label>Tier <select name="tier">{% for t in tiers if t.code != "founder" %}<option value="{{ t.code }}">{{ t.level }} {{ t.name }}{% if not t.active %} (inactive){% endif %}</option>{% endfor %}</select></label><button type="submit">Save tier</button></form>
+<h2>Assigned datasets or countries</h2>
+<form class="contact-form" action="/admin/users" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="scopes">
+<label>Email <input name="email" required></label><label>Datasets, comma separated <input name="scopes" list="ds" placeholder="South Africa, press releases"></label><datalist id="ds">{% for d in datasets %}<option value="{{ d }}">{% endfor %}</datalist><button type="submit">Save datasets</button></form>
+<h2>Turn an account off or on</h2>
+<form class="contact-form" action="/admin/users" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Email <input name="email" required></label><button name="action" value="deactivate">Deactivate</button> <button name="action" value="activate">Activate</button></form>
+{% endif %}
+<h2>Tiers</h2><p class="muted">Stored as data (tables role_tiers, role_tier_perms). Who may change tiers: {{ tier_roles | join(", ") }} (setting policy_settings.tier_change_roles).</p>
+<table class="space-table"><thead><tr><th>Level</th><th>Tier</th><th>What it may do</th></tr></thead><tbody>{% for t in tiers %}<tr><td>{{ t.level }}</td><td>{{ t.name }}{% if not t.active %} (inactive){% endif %}</td><td>{{ t.description }}<br><small>{{ t.perms or "" }}</small></td></tr>{% endfor %}</tbody></table>
+
+{% endblock %}

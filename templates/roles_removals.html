@@ -1,0 +1,17 @@
+{% set page_path = "/admin/removals" %}
+{% set page_title = "Removals" %}
+{% set robots = "noindex" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Removal and suppression requests</h1>
+<p class="muted"><a href="/me">My profile</a> &middot; <a href="/contribute">Contribute</a>{% if founder or perms %} &middot; <a href="/admin/review">Review queue</a>{% endif %}{% if "view_users" in perms or founder %} &middot; <a href="/admin/users">Users</a> &middot; <a href="/admin/removals">Removals</a> &middot; <a href="/admin/audit">Audit log</a>{% endif %}{% if founder %} &middot; <a href="/admin">Admin</a>{% endif %}</p>
+{% if msg == "added" %}<p class="note-big">Request added.</p>{% elif msg == "done" %}<p class="note-big">Done.</p>{% endif %}
+<table class="space-table"><thead><tr><th>Name</th><th>From</th><th>Page</th><th>Status</th><th>Action</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ r.name }}<br><small>{{ (r.message or "")[:200] }}</small></td><td>{{ r.email or "" }}</td><td>{{ r.url or "" }}</td><td>{{ r.status }}</td><td>{% if r.status == "open" %}<form action="/admin/removals" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}"><button name="action" value="suppress">Suppress</button> <button name="action" value="done">Handled elsewhere</button> <button name="action" value="dismiss">Dismiss</button></form>{% endif %}</td></tr>{% else %}<tr><td colspan="5" class="muted">No requests.</td></tr>{% endfor %}</tbody></table>
+<h2>Add a request</h2>
+<form class="contact-form" action="/admin/removals" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+<label>Name <input name="name" required></label><label>Their email <input name="email"></label><label>Page URL <input name="url"></label><label>Message <textarea name="message" rows="3"></textarea></label><button type="submit">Add</button></form>
+<p class="muted">Suppress adds the name to the suppression list at once (pages answer 410, filings show the name as withheld); the nightly sweep removes the rows. Data rows such as donations still need the sweep or a manual removal.</p>
+<h2>Suppression list (latest)</h2><table class="space-table"><tbody>{% for s in sup %}<tr><td>#{{ s.id }}</td><td>{{ s.name }}</td><td>{{ "active" if s.active else "off" }}</td><td>{{ s.added_at.strftime("%Y-%m-%d") }}</td></tr>{% endfor %}</tbody></table>
+
+{% endblock %}

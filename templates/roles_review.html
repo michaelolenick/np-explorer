@@ -1,0 +1,16 @@
+{% set page_path = "/admin/review" %}
+{% set page_title = "Review queue" %}
+{% set robots = "noindex" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Review queue</h1>
+<p class="muted"><a href="/me">My profile</a> &middot; <a href="/contribute">Contribute</a>{% if founder or perms %} &middot; <a href="/admin/review">Review queue</a>{% endif %}{% if "view_users" in perms or founder %} &middot; <a href="/admin/users">Users</a> &middot; <a href="/admin/removals">Removals</a> &middot; <a href="/admin/audit">Audit log</a>{% endif %}{% if founder %} &middot; <a href="/admin">Admin</a>{% endif %}</p>
+{% if msg == "done" %}<p class="note-big">Done.</p>{% endif %}
+{% for i in items %}<div class="login-box"><h3><a href="/brain/{{ i.id }}">{{ i.title }}</a> <small>({{ kind_label[i.kind] }}, {{ i.dataset or "no dataset" }}, by {{ i.added_by }}, {{ i.added_at.strftime("%Y-%m-%d") }})</small></h3>
+<p>{{ (i.body or "")[:400] }}</p>{% if i.url %}<p>Source: {{ i.url }}</p>{% endif %}{% if i.citation %}<p>Citation: {{ i.citation }}</p>{% endif %}
+<p class="muted">{% if i.review_status == "pending" %}Awaiting approval.{% else %}Curator source: live now, awaiting an admin's approval.{% endif %}</p>
+<form action="/admin/review" method="post" class="contact-form"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ i.id }}">
+<input name="note" placeholder="Note (optional)" maxlength="500"><button name="action" value="approve">Approve</button> <button name="action" value="reject">Reject</button></form></div>
+{% else %}<p class="muted">Nothing is waiting for you.</p>{% endfor %}
+
+{% endblock %}

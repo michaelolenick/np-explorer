@@ -1,0 +1,22 @@
+{% set page_path = "/brain/" %}
+{% set page_title = "Item" %}
+{% set robots = "noindex" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ item.title }}</h1>
+{% if user %}<p class="muted"><a href="/me">My profile</a> &middot; <a href="/contribute">Contribute</a>{% if founder or perms %} &middot; <a href="/admin/review">Review queue</a>{% endif %}{% if "view_users" in perms or founder %} &middot; <a href="/admin/users">Users</a> &middot; <a href="/admin/removals">Removals</a> &middot; <a href="/admin/audit">Audit log</a>{% endif %}{% if founder %} &middot; <a href="/admin">Admin</a>{% endif %}</p>{% endif %}
+{% if msg == "changed" %}<p class="note-big">Changed.</p>{% elif msg == "notapproved" %}<p class="note-big">Only an approved item can be made public.</p>{% endif %}
+<p class="muted">{{ kind_label[item.kind] }}{% if item.dataset %} &middot; {{ item.dataset }}{% endif %} &middot; added {{ item.added_at.strftime("%Y-%m-%d") }}{% if not public %} &middot; {{ vis_label[item.visibility] }} &middot; {{ item.review_status }}{% endif %}</p>
+{% if item.body %}<p style="white-space:pre-wrap">{{ item.body }}</p>{% endif %}
+{% if item.url %}<p>Source: {{ item.url }}</p>{% endif %}{% if item.citation %}<p>Citation: {{ item.citation }}</p>{% endif %}
+{% if editable and user %}
+<h2>Edit</h2>
+<form class="contact-form" action="/brain/{{ item.id }}/edit" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Title <input name="title" value="{{ item.title }}" maxlength="300"></label><label>Text <textarea name="body" rows="5">{{ item.body or '' }}</textarea></label>
+<label>URL <input name="url" value="{{ item.url or '' }}"></label><label>Citation <input name="citation" value="{{ item.citation or '' }}"></label><button type="submit">Save</button></form>
+<h2>Visibility: {{ vis_label[item.visibility] }}</h2>
+<form class="contact-form" action="/brain/{{ item.id }}/visibility" method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+<select name="visibility"><option value="private">Private</option><option value="internal">Internal (FURP only)</option>{% if curator %}<option value="public">Public</option>{% endif %}</select> <button type="submit">Change</button></form>
+{% endif %}
+
+{% endblock %}

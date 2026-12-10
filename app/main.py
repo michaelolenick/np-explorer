@@ -1992,6 +1992,7 @@ app.include_router(li_posts.router)
 
 # === BEGIN uspto block (USPTO patents and trademarks: app/patents.py, app/trademarks.py) ===
 from app import patents as patmod, trademarks as tmmod  # noqa: E402
+from app import roles  # noqa: E402
 
 app.include_router(patmod.router)
 app.include_router(tmmod.router)
@@ -1999,6 +2000,7 @@ app.include_router(tmmod.router)
 # The public API (/api/v1), llms.txt, /developers and the MCP server (/mcp) for AI assistants (owner, 2026-10-27).
 from app import mcp as mcp_server, public_api  # noqa: E402
 
+app.include_router(roles.router)
 app.include_router(public_api.router)
 app.include_router(mcp_server.router)
 templates.env.globals.update(pat=patmod, tmk=tmmod)

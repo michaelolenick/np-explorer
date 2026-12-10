@@ -109,6 +109,11 @@ def _login(conn, email: str, method: str, name: str | None, request: Request, ne
         INSERT INTO users (email, name, auth_method, last_login) VALUES (%s, %s, %s, now())
         ON CONFLICT (email) DO UPDATE SET last_login = now(), name = coalesce(users.name, excluded.name)
         RETURNING *""", (email, name, method)).fetchone()
+    try:
+        from app import roles
+        roles.touch(conn, email, name)                     # the profile: created on first login, last_active stamped
+    except Exception:  # noqa: BLE001 - never block a login on this
+        log.exception("roles.touch")
     token = secrets.token_urlsafe(32)
     conn.execute("""INSERT INTO user_sessions (token_hash, user_id, expires_at)
                     VALUES (%s, %s, now() + make_interval(days => %s))""", (_hash(token), u["id"], SESSION_DAYS))
