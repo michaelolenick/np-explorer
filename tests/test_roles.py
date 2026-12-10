@@ -92,7 +92,9 @@ def test_pages_and_flow_end_to_end(monkeypatch):
     def cur(request):
         return {"email": who["u"], "name": None, "session_hash": "h-" + who["u"], "id": 1, "status": "ok"} if who["u"] else None
     monkeypatch.setattr(accounts, "current_user", cur)
-    with TestClient(app, follow_redirects=False) as c:
+    db.pool.open(wait=True)
+    if True:
+        c = TestClient(app, follow_redirects=False)      # no lifespan: it would close the shared pool for the other tests
         with db.conn() as conn:
             roles.ensure(conn)
             conn.execute("DELETE FROM brain_items WHERE added_by LIKE '%@roles.test'")
