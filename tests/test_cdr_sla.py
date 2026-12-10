@@ -50,7 +50,8 @@ def test_front_page_text():
     assert "Google could have built this any time in the last twenty years. Just saying." in about
     assert ("Google for people, built from public records. Question about a person, a fund, or even a food recall? "
             "FURP it.") in html   # meta/OG description (owner, 2026-12-10)
-    assert "Google for people, built from public records, not what people say about themselves." in html and "Question about a person, a fund, or even a food recall? FURP it." in html
+    assert "Google for people, built from public records." in html and "Question about a person, a fund, or even a food recall? FURP it." in html
+    assert "Like LinkedIn, without the lying." in about
     assert "LinkedIn is what people say about themselves. FURP is what the public record shows." in about
     assert "We saw a problem." not in html and "We're fixing the problem" not in html
 

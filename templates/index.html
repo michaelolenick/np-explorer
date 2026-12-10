@@ -9,7 +9,7 @@
     options to the results page, the leaderboards to the menu and the footer. -#}
 <div class="home">
 <h1 class="home-headline">The records are public. The picture isn&rsquo;t.</h1>
-<p class="home-tagline">Google for people, built from public records, not what people say about themselves.</p>
+<p class="home-tagline">Google for people, built from public records.</p>
 <p class="home-sub">Giving, investing, pitching, or eating? FURP it first.</p>
 {%- set rc = record_count() %}{% if rc %}
 <p class="home-count"><strong>{{ "{:,}".format(rc.rows) }} records</strong> in {{ "{:,}".format(rc.tables) }} tables, all cross-referenced. <a href="/data">What&rsquo;s in it</a></p>
