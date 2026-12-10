@@ -129,8 +129,9 @@ def donor(zip5: str, name_slug: str) -> dict | None:
 def search_donors(q: str, state: str | None = None, limit: int = 50) -> list[dict]:
     """Donors by name: each (name, zip) once, with totals. Exact normalized name, or every name that starts
     with it when the query is a single word plus a partial."""
+    from app import suppress
     n = normalize_name(q)
-    if not n or " " not in n:
+    if not n or " " not in n or suppress.is_suppressed_name(n):
         return []
     with db.conn() as conn:
         conn.execute("SET LOCAL statement_timeout = '8s'")
@@ -326,6 +327,9 @@ def donor_page(request: Request, zip5: str, name_slug: str):
         raise HTTPException(404)
     if not re.fullmatch(r"\d{5}", zip5) or not re.fullmatch(r"[a-z0-9-]{3,120}", name_slug):
         raise HTTPException(404)
+    from app import suppress
+    if suppress.is_suppressed_name(name_slug.replace("-", " ")):     # the suppression list (owner, 2026-12-10): gone, whatever the data holds
+        raise HTTPException(410)
     data = donor(zip5, name_slug)
     if not data:
         raise HTTPException(404)
