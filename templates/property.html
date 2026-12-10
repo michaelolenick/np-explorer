@@ -1,0 +1,20 @@
+{% set page_path = "/property" %}
+{% set page_title = "Property records and LLC unmasking" %}
+{% set page_description = "Who really buys land: county parcel and sale records, LLC registries and the networks of shell LLCs behind data-center sites, cross-linked to nonprofits, SEC, lobbying, contractors and campaign money." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% macro usd(x) %}{% if x is not none %}${{ "{:,.0f}".format(x) }}{% endif %}{% endmacro %}
+<h1>Property records and LLC unmasking</h1>
+<p>Who really owns and buys land, and which shell LLCs belong together. Every figure links to the record it came from; networks are built only from shared mailing or registered-agent addresses, and a parent company is named only where a public record says so.</p>
+<p class="muted">{{ tot.transfers | num }} sales &middot; {{ tot.parcels | num }} parcels &middot; {{ tot.entities | num }} registry entities &middot; {{ tot.networks | num }} LLC networks &middot; {{ tot.parents | num }} public-record parent links</p>
+<p><a href="/property/buyers">Biggest land buyers</a> &middot; <a href="/property/networks">Biggest shadow-LLC networks</a>{% for c in counties[:6] %} &middot; <a href="/property/county/{{ c.county | urlencode }}">Who&rsquo;s really building in {{ c.county }}</a>{% endfor %}</p>
+<h2>Big tech on the deeds</h2>
+{% if tech %}<div class="scroll"><table class="sortable"><thead><tr><th>Buyer</th><th>County</th><th>Sale</th><th class="n">Price</th><th class="n">Parcels</th><th>Source</th></tr></thead><tbody>
+{% for r in tech %}<tr><td><a href="/property/llc/{{ r.grantee | upper | urlencode }}">{{ r.grantee }}</a></td><td>{{ r.county }}, {{ r.state }}</td><td>{{ r.sale_date.strftime("%b %Y") if r.sale_date }}</td><td class="n">{{ usd(r.price) }}</td><td class="n">{{ r.parcels }}</td><td><a href="{{ r.source_url }}" rel="noopener">assessor record</a></td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">None yet.</p>{% endif %}
+<h2>Counties loaded</h2>
+<ul>{% for c in counties %}<li><a href="/property/county/{{ c.county | urlencode }}">{{ c.county }} County, {{ c.state }}</a>: {{ c.deals | num }} company sales{% if c.price %}, {{ usd(c.price) }}{% endif %}</li>{% endfor %}</ul>
+<h2>Sources and limits</h2>
+<p class="muted">Maricopa County Assessor (Sales Affidavits, last recorded sale per parcel, as-is); Prince William County GIS parcels; state registries of Colorado, Oregon and New York (no state lists LLC members or managers). Deed grantor and grantee from clerk or recorder offices are not loaded. A shared address links LLCs but does not by itself prove common ownership.</p>
+{% endblock %}

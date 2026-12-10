@@ -1,0 +1,19 @@
+{% set page_path = "/property/buyers" %}
+{% set page_title = "Biggest land buyers" %}
+{% set page_description = "Land buyers ranked by price paid, acreage or number of deals, from county assessor sale records; a multi-parcel sale counts once." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% macro usd(x) %}{% if x is not none %}${{ "{:,.0f}".format(x) }}{% endif %}{% endmacro %}
+<p class="muted"><a href="/property">Property records</a> &middot; <a href="/property/networks">LLC networks</a></p>
+<h1>Biggest land buyers</h1>
+<form class="filters" action="/property/buyers" method="get"><label>County <input name="county" value="{{ county }}" size="14"></label>
+<label>Since <input name="since" value="{{ since }}" size="5"></label>
+<label>Rank by <select name="by">{% for v, l in [("price","Price paid"),("acres","Acres"),("deals","Deals")] %}<option value="{{ v }}"{% if by == v %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></label>
+<label>Buyers <select name="kind"><option value="llc"{% if kind == "llc" %} selected{% endif %}>LLCs</option><option value="all"{% if kind == "all" %} selected{% endif %}>All</option></select></label> <button>Show</button></form>
+<div class="scroll"><table class="sortable"><thead><tr><th>#</th><th>Buyer</th><th class="n">Price paid</th><th class="n">Acres</th><th class="n">Deals</th><th class="n">Parcels</th><th>Last sale</th><th>Counties</th><th>Network</th><th>Source</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ (page - 1) * per + loop.index }}</td><td><a href="/property/llc/{{ r.grantee_norm | urlencode }}">{{ r.grantee }}</a></td><td class="n">{{ usd(r.price) }}</td><td class="n">{{ "{:,.1f}".format(r.acres) if r.acres }}</td><td class="n">{{ r.deals }}</td><td class="n">{{ r.parcels }}</td><td>{{ r.last_sale.strftime("%b %Y") if r.last_sale }}</td><td>{{ r.counties | join(", ") }}</td><td>{% if r.cluster_id %}<a href="/property/network/{{ r.cluster_id }}">network</a>{% endif %}</td><td><a href="{{ r.source_url }}" rel="noopener">record</a></td></tr>{% endfor %}</tbody></table></div>
+<p>{% if page > 1 %}<a href="/property/buyers?county={{ county | urlencode }}&kind={{ kind }}&since={{ since }}&by={{ by }}&page={{ page - 1 }}">Previous</a> {% endif %}Page {{ page }} {% if rows | length == per %}<a href="/property/buyers?county={{ county | urlencode }}&kind={{ kind }}&since={{ since }}&by={{ by }}&page={{ page + 1 }}">Next</a>{% endif %}</p>
+<p class="muted">Price is the recorded sale price on the assessor&rsquo;s sales affidavit (a sale of many parcels counts once). Acreage appears only where the source carries it.</p>
+{% endblock %}

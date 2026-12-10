@@ -1,0 +1,14 @@
+{% set page_path = "/property/county/" ~ county %}
+{% set page_title = "Who's really building in " ~ county ~ " County?" %}
+{% set page_description = "Company land buyers in " ~ county ~ " County since " ~ since ~ ", with the LLC network behind them and the parent where a public record names one." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% macro usd(x) %}{% if x is not none %}${{ "{:,.0f}".format(x) }}{% endif %}{% endmacro %}
+<p class="muted"><a href="/property">Property records</a></p>
+<h1>Who&rsquo;s really building in {{ county }} County?</h1>
+<p>Company buyers of vacant land since {{ since }} and big-tech buyers, with the network behind each LLC. A parent is shown only where a public record names it.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>#</th><th>Buyer</th><th class="n">Price paid</th><th class="n">Deals</th><th>Last sale</th><th>Network</th><th>Parent (public record)</th><th>Source</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ loop.index }}</td><td><a href="/property/llc/{{ r.grantee_norm | urlencode }}">{{ r.grantee }}</a></td><td class="n">{{ usd(r.price) }}</td><td class="n">{{ r.deals }}</td><td>{{ r.last_sale.strftime("%b %Y") if r.last_sale }}</td><td>{% if r.cluster_id %}<a href="/property/network/{{ r.cluster_id }}">{{ r.n_llcs }} LLCs</a>{% endif %}</td><td>{% if r.parent %}<a href="{{ r.parent_url }}" rel="noopener">{{ r.parent }}</a>{% endif %}</td><td><a href="{{ r.source_url }}" rel="noopener">record</a></td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

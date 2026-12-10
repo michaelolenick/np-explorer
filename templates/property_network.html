@@ -1,0 +1,18 @@
+{% set page_path = "/property/network/" ~ s.cluster_id %}
+{% set page_title = "LLC network at " ~ s.label %}
+{% set page_description = s.n_llcs ~ " LLCs share the address " ~ s.label ~ " on county deeds and state registries." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% macro usd(x) %}{% if x is not none %}${{ "{:,.0f}".format(x) }}{% endif %}{% endmacro %}
+<p class="muted"><a href="/property">Property records</a> &middot; <a href="/property/networks">LLC networks</a></p>
+<h1>LLC network at {{ s.label }}</h1>
+<p>{{ s.n_llcs }} LLCs, {{ s.deals }} sales, {{ usd(s.price) }} paid{% if s.first_sale %}, {{ s.first_sale.strftime("%b %Y") }} to {{ s.last_sale.strftime("%b %Y") }}{% endif %}. {% if s.parent %}Parent named in a public record: <a href="{{ s.parent_url }}" rel="noopener">{{ s.parent }}</a>.{% else %}No public record yet names the parent. A shared address links these LLCs but does not by itself prove common ownership.{% endif %}</p>
+<h2>LLCs</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>LLC</th><th>Linked by</th><th class="n">Deals</th><th class="n">Price paid</th><th>Last sale</th></tr></thead><tbody>
+{% for m in members %}<tr><td><a href="/property/llc/{{ m.member_norm | urlencode }}">{{ m.member_norm }}</a></td><td>{{ m.via | replace("_", " ") }}</td><td class="n">{{ m.deals }}</td><td class="n">{{ usd(m.price) }}</td><td>{{ m.last_sale.strftime("%b %Y") if m.last_sale }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>Sales</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Sale</th><th>Buyer</th><th>Seller</th><th>County</th><th class="n">Price</th><th class="n">Parcels</th><th>Source</th></tr></thead><tbody>
+{% for d in deals %}<tr><td>{{ d.sale_date.strftime("%b %Y") if d.sale_date }}</td><td>{{ d.grantee }}</td><td>{{ d.grantor }}</td><td>{{ d.county }}, {{ d.state }}</td><td class="n">{{ usd(d.price) }}</td><td class="n">{{ d.parcels }}</td><td><a href="{{ d.source_url }}" rel="noopener">assessor record</a></td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

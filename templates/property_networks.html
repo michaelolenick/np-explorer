@@ -1,0 +1,15 @@
+{% set page_path = "/property/networks" %}
+{% set page_title = "Biggest shadow-LLC networks" %}
+{% set page_description = "Groups of LLCs that share a mailing or registered-agent address on deeds and state registries, ranked by LLCs, price paid and acres." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% macro usd(x) %}{% if x is not none %}${{ "{:,.0f}".format(x) }}{% endif %}{% endmacro %}
+<p class="muted"><a href="/property">Property records</a> &middot; <a href="/property/buyers">Biggest buyers</a></p>
+<h1>Most-used shadow-LLC networks</h1>
+<p>LLCs joined by a shared mailing or registered-agent address (addresses used by more than 150 LLCs are commercial agents and are ignored). Rank by <a href="?by=llcs">LLCs</a> &middot; <a href="?by=price">price paid</a> &middot; <a href="?by=acres">acres</a>.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>#</th><th>Shared address</th><th class="n">LLCs</th><th class="n">Deals</th><th class="n">Price paid</th><th>Last sale</th><th>Counties</th><th>Parent (public record)</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ (page - 1) * per + loop.index }}</td><td><a href="/property/network/{{ r.cluster_id }}">{{ r.label }}</a></td><td class="n">{{ r.n_llcs }}</td><td class="n">{{ r.deals }}</td><td class="n">{{ usd(r.price) }}</td><td>{{ r.last_sale.strftime("%b %Y") if r.last_sale }}</td><td>{{ (r.counties or []) | join(", ") }}</td><td>{% if r.parent %}<a href="{{ r.parent_url }}" rel="noopener">{{ r.parent }}</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<p>{% if page > 1 %}<a href="/property/networks?by={{ by }}&page={{ page - 1 }}">Previous</a> {% endif %}Page {{ page }} {% if rows | length == per %}<a href="/property/networks?by={{ by }}&page={{ page + 1 }}">Next</a>{% endif %}</p>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% set page_path = "/property/llc/" ~ key %}
+{% set page_title = llc_name %}
+{% set page_description = "Land purchases, parcels, registry record, network and cross-references for " ~ llc_name ~ "." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% macro usd(x) %}{% if x is not none %}${{ "{:,.0f}".format(x) }}{% endif %}{% endmacro %}
+<p class="muted"><a href="/property">Property records</a> &middot; <a href="/property/buyers">Biggest buyers</a></p>
+<h1>{{ llc_name }}</h1>
+{% if cl %}<p>Part of a network of {{ cl.n_llcs }} LLCs sharing {{ cl.label }}: <a href="/property/network/{{ cl.cluster_id }}">see the network</a>.{% if cl.parent %} Parent named in a public record: <a href="{{ cl.parent_url }}" rel="noopener">{{ cl.parent }}</a>.{% endif %}</p>{% endif %}
+{% for p in parent %}<p>Public record ties this LLC to <strong>{{ p.parent }}</strong>: <a href="{{ p.evidence_url }}" rel="noopener">{{ p.evidence_note or "source" }}</a>.</p>{% endfor %}
+{% if links and links.links %}<h2>Elsewhere on FURP</h2><ul>{% for l in links.links %}<li><a href="{{ l.url }}">{{ l.name }}</a> <span class="muted">{{ l.record }} ({{ l.how }})</span></li>{% endfor %}</ul>{% endif %}
+{% if deals %}<h2>Bought</h2><div class="scroll"><table class="sortable"><thead><tr><th>Sale</th><th>Seller</th><th>Where</th><th>Type</th><th class="n">Price</th><th class="n">Parcels</th><th>Source</th></tr></thead><tbody>
+{% for d in deals %}<tr><td>{{ d.sale_date.strftime("%b %Y") if d.sale_date }}</td><td>{{ d.grantor }}</td><td>{{ d.city }} {{ d.county }}, {{ d.state }}</td><td>{{ d.ptype }}</td><td class="n">{{ usd(d.price) }}</td><td class="n">{{ d.parcels }}</td><td><a href="{{ d.source_url }}" rel="noopener">assessor record</a> (retrieved from the county)</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if sold %}<h2>Sold</h2><div class="scroll"><table class="sortable"><thead><tr><th>Sale</th><th>Buyer</th><th>County</th><th class="n">Price</th><th>Source</th></tr></thead><tbody>
+{% for d in sold %}<tr><td>{{ d.sale_date.strftime("%b %Y") if d.sale_date }}</td><td><a href="/property/llc/{{ d.grantee_norm | urlencode }}">{{ d.grantee }}</a></td><td>{{ d.county }}, {{ d.state }}</td><td class="n">{{ usd(d.price) }}</td><td><a href="{{ d.source_url }}" rel="noopener">record</a></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if parcels %}<h2>Parcels owned</h2><div class="scroll"><table class="sortable"><thead><tr><th>Parcel</th><th>County</th><th>Site</th><th class="n">Acres</th><th>Source</th></tr></thead><tbody>
+{% for p in parcels %}<tr><td>{{ p.parcel_id }}</td><td>{{ p.county }}, {{ p.state }}</td><td>{{ p.site_address }}</td><td class="n">{{ p.acres }}</td><td><a href="{{ p.source_url }}" rel="noopener">county GIS</a></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if ents %}<h2>State registry record</h2><ul>{% for e in ents %}<li>{{ e.state }} {{ e.etype }}, {{ e.status }}{% if e.formed %}, formed {{ e.formed }}{% endif %}{% if e.agent %}; registered agent {{ e.agent }}{% endif %}{% if e.agent_addr %} ({{ e.agent_addr }}){% endif %} <a href="{{ e.source_url }}" rel="noopener">source</a></li>{% endfor %}</ul>{% endif %}
+{% endblock %}
