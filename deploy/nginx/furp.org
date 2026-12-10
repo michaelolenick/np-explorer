@@ -42,6 +42,7 @@ server {
     access_log /var/log/nginx/access.log;
     access_log /var/log/nginx/np-limited.log np_limited if=$np_limited;
     access_log /var/log/nginx/np-bots.log np_bots if=$np_bot_ua;
+    access_log /var/log/nginx/np-dc-limited.log np_limited if=$np_dc_limited;
 
     # One canonical host: www redirects to the bare domain (one copy of every page for search engines).
     if ($host = www.furp.org) {
@@ -65,6 +66,8 @@ server {
     location ~ ^/(person|org|filing|contractor|patent)/ {
         limit_req zone=np_ceiling burst=600 nodelay;
         limit_req zone=np_crawl burst=100 nodelay;
+        limit_req zone=np_dc_ip burst=10 nodelay;       # data centers: 10 a minute per IP, 60 per network (np-limits.conf)
+        limit_req zone=np_dc_asn burst=30 nodelay;
         proxy_cache np_page;
         proxy_cache_key "$scheme$host$request_uri";
         proxy_cache_valid 200 301 15m;
@@ -87,6 +90,8 @@ server {
     location ~ ^/(search|person/|contractors|ask|api/search|api/person/) {
         limit_req zone=np_ceiling burst=600 nodelay;
         limit_req zone=np_crawl burst=100 nodelay;
+        limit_req zone=np_dc_ip burst=10 nodelay;       # data centers: 10 a minute per IP, 60 per network (np-limits.conf)
+        limit_req zone=np_dc_asn burst=30 nodelay;
         include /etc/nginx/snippets/np-proxy.conf;
     }
 
@@ -115,6 +120,8 @@ server {
     location / {
         limit_req zone=np_ceiling burst=600 nodelay;
         limit_req zone=np_crawl burst=100 nodelay;
+        limit_req zone=np_dc_ip burst=10 nodelay;       # data centers: 10 a minute per IP, 60 per network (np-limits.conf)
+        limit_req zone=np_dc_asn burst=30 nodelay;
         include /etc/nginx/snippets/np-proxy.conf;
     }
 
@@ -152,6 +159,18 @@ server {
 
     # Static files: no rate limit, long cache. style.css and site.js are linked with ?v=<hash>,
     # so a change reaches browsers at once.
+    # 2026-12-09 (owner): Google Analytics only counts people. Data-center networks (any, search engines included) are served an
+    # empty setup file, so the tag never sends a hit for them; everyone else gets the real file.
+    location = /static/ga.js {
+        alias /home/michael/np-explorer/static/ga.js;
+        default_type application/javascript;
+        expires 365d;
+        if ($np_dc_asn != "") {
+            add_header Cache-Control "no-store" always;
+            return 200 "/* analytics off for data-center traffic */\n";
+        }
+    }
+
     location /static/ {
         alias /home/michael/np-explorer/static/;
         expires 365d;

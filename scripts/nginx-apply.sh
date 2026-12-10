@@ -13,6 +13,7 @@ np-proxy.conf:/etc/nginx/snippets/np-proxy.conf
 np-bad-agents.conf:/etc/nginx/np-bad-agents.conf
 np-cloudflare.conf:/etc/nginx/np-cloudflare.conf
 furp.org:/etc/nginx/sites-available/furp.org"
+[ -f /etc/nginx/np-dc-ranges.conf ] || echo "# written by scripts/update_dc_ranges.py" | sudo tee /etc/nginx/np-dc-ranges.conf >/dev/null
 sudo mkdir -p /var/cache/nginx/furp && sudo chown www-data:www-data /var/cache/nginx/furp
 BACKUP="/root/nginx-bak-$(date +%Y%m%d%H%M%S)"
 sudo mkdir -p "$BACKUP"

@@ -2,3 +2,4 @@
 SHELL=/bin/sh
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 17 4 * * 1 root /usr/bin/python3 /home/michael/np-explorer/scripts/update_crawler_ips.py >> /var/log/np-explorer/crawlers.log 2>&1
+23 4 * * 1 root /usr/bin/python3 /home/michael/np-explorer/scripts/update_dc_ranges.py >> /var/log/np-explorer/dc-ranges.log 2>&1
