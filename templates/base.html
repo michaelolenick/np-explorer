@@ -13,7 +13,7 @@
 {%- set site_name = "furp.org" -%}
 {%- set full_title = (seo_title ~ " | " ~ site_name) if seo_title is defined else ((page_title ~ " | " ~ site_name) if page_title is defined else (site_name ~ " | Public Data Explorer")) -%}
 {%- set page_description = seo.description if seo is defined and seo and seo.description else page_description | default("") -%}
-{%- set description = page_description | default("FURP stands for Find UR People. Public records are everywhere. We connect them: nonprofit filings, public pay, SEC data, political money, lobbying and federal awards, with every number linked to its source.", true) -%}
+{%- set description = page_description | default("Google for people, built from public records. Question about a person, a fund, or even a food recall? FURP it.", true) -%}
 <html lang="en">
 <head>
 <meta charset="utf-8">

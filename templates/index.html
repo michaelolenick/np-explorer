@@ -1,5 +1,5 @@
 {% set page_path = "/" %}
-{% set page_description = "FURP stands for Find UR People. Public records are everywhere. We connect them: nonprofit filings, public pay, SEC data, political money, lobbying and federal awards, with every number linked to its source." %}
+{% set page_description = "Google for people, built from public records. Question about a person, a fund, or even a food recall? FURP it." %}
 {% set scripts = ["/static/site.js"] %}
 {% set home_minimal = true %}
 {% extends "base.html" %}
@@ -9,6 +9,7 @@
     options to the results page, the leaderboards to the menu and the footer. -#}
 <div class="home">
 <h1 class="home-headline">The records are public. The picture isn&rsquo;t.</h1>
+<p class="home-tagline">Google for people, built from public records, not what people say about themselves.</p>
 <p class="home-sub">Giving, investing, pitching, or eating? FURP it first.</p>
 {%- set rc = record_count() %}{% if rc %}
 <p class="home-count"><strong>{{ "{:,}".format(rc.rows) }} records</strong> in {{ "{:,}".format(rc.tables) }} tables, all cross-referenced. <a href="/data">What&rsquo;s in it</a></p>
@@ -18,6 +19,7 @@
 <input type="search" id="q" name="q" placeholder="A name, fund, charity, school, or question" autofocus maxlength="300" autocomplete="off" spellcheck="false">
 <button type="submit">SEARCH</button>
 </form>
+<p class="home-prompt">Question about a person, a fund, or even a food recall? FURP it.</p>
 {#- Owner, 2026-11-05: Like searches and the dreamer link fold under More options (as on the search pages); the
     category index stays in plain view, without the NTEE wording. -#}
 <details class="more-options home-options">
