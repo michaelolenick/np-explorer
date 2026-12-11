@@ -51,7 +51,7 @@ def test_front_page_text():
     assert ("Google for people, built from public records. Question about a person, a fund, or even a food recall? "
             "FURP it.") in html   # meta/OG description (owner, 2026-12-10)
     assert "<p class=\"home-find\">FURP: Find UR People</p>" in html   # top tagline (owner, 2026-12-11)
-    assert html.index("FURP: Find UR People") < html.index("Google for people, built from public records.")
+    assert html.index("home-find") < html.index("home-tagline")
     assert "Google for people, built from public records." in html and "Question about a person, a fund, or even a food recall? FURP it." in html
     assert "Like LinkedIn, without the lying." in about
     assert "LinkedIn is what people say about themselves. FURP is what the public record shows." in about
