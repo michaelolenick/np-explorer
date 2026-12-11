@@ -111,5 +111,21 @@ def holder(request: Request, key: str = Query("", max_length=160)):
     name = rows[0]["name_raw"] if rows else behind[0]["person_name"]
     kind = rows[0]["kind"] if rows else "person"
     issuers = len({r["cik"] for r in rows})
-    return _render(request, "sellers_holder.html", key=key, holder_name=name, kind=kind, rows=rows, ppl=ppl, behind=behind, links=links, issuers=issuers,
+    donations, same_name = [], []
+    if kind == "person":
+        try:
+            from app import who
+            if who.ready():
+                for c in who.search(name).get("cards", []):
+                    if c.get("tier", 9) > 2:
+                        continue
+                    for r in c["rows"]:
+                        if r["src"] in ("secsell", "secfn"):
+                            continue
+                        row = {"label": r["label"], "org": r.get("org"), "role": r.get("role"), "place": ", ".join(x for x in (r.get("city"), r.get("state")) if x),
+                               "years": who.yrs(r), "amount": r.get("amount"), "url": who.src_url(r)}
+                        (donations if r["group"] == "donations" else same_name).append(row)
+        except Exception:  # noqa: BLE001 - an extra block; never fail the page
+            pass
+    return _render(request, "sellers_holder.html", key=key, donations=donations[:25], same_name=same_name[:25], holder_name=name, kind=kind, rows=rows, ppl=ppl, behind=behind, links=links, issuers=issuers,
                    who_url="/who?q=" + quote(name) if kind == "person" else None)
