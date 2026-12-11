@@ -1,0 +1,13 @@
+{% set page_path = "/sellers/search" %}
+{% set page_title = "Selling stockholders: " ~ q if q else "Selling stockholders: search" %}
+{% set page_description = "Search selling stockholders and issuers in SEC resale registration statements." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/sellers">Selling stockholders</a></p>
+<h1>Search selling stockholders</h1>
+<form action="/sellers/search" method="get" class="filters"><label>Name or issuer <input name="q" value="{{ q }}" size="30"></label> <button>Search</button></form>
+{% if q %}<h2>Holders</h2>{% if holders %}<div class="scroll"><table class="sortable"><thead><tr><th>Name</th><th class="n">Issuers</th><th class="n">Rows</th><th>Latest</th></tr></thead><tbody>
+{% for r in holders %}<tr><td><a href="/sellers/holder?key={{ r.name_norm | urlencode }}">{{ r.name }}</a></td><td class="n">{{ r.issuers }}</td><td class="n">{{ r.rows }}</td><td>{{ r.last }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p>No holder matches.</p>{% endif %}
+<h2>Issuers</h2>{% if issuers %}<ul>{% for r in issuers %}<li><a href="/sellers/issuer/{{ r.cik }}">{{ r.issuer }}</a> <span class="muted">{{ r.filings }} filings, latest {{ r.last }}</span></li>{% endfor %}</ul>{% else %}<p>No issuer matches (issuer search matches the start of the name).</p>{% endif %}{% endif %}
+{% endblock %}

@@ -31,6 +31,7 @@ SOURCES = {
     "epa_defendant": ("Environmental enforcement (EPA ECHO)", "Defendant in EPA enforcement cases", lambda k: "/epa/company/" + quote(k, safe="")),
     "ferc_party": ("Energy dockets (FERC eLibrary)", "Party or company named in FERC dockets", lambda k: "/energy/party/" + quote(k, safe="")),   # loader/ferc.py, loader/xref.py
     "gleif": ("Legal entity identifiers (GLEIF)", "Legal entity (LEI) and its parent company", lambda k: f"/gleif/lei/{k}"),   # loader/gleif.py, loader/xref.py
+    "sec_seller": ("Selling stockholders (SEC resale filings)", "Selling stockholder in an SEC filing", lambda k: "/sellers/holder?key=" + quote(k, safe="")),   # loader/sellers_link.py
     "property_llc": ("Property records and LLCs", "Land buyer or LLC (property records)", lambda k: "/property/llc/" + quote(k, safe="")),   # loader/property_link.py
     "org": ("Nonprofits (IRS Form 990)", "Nonprofit", lambda k: f"/org/{k}"),
     "person": ("People (Form 990 officers, directors and employees)", "Person page", lambda k: f"/person/{k}"),

@@ -1,0 +1,18 @@
+{% set page_path = "/sellers/issuer/" ~ cik %}
+{% set page_title = issuer_name ~ ": selling stockholders" %}
+{% set page_description = "Selling stockholders named in " ~ issuer_name ~ " resale registration statements, with shares offered and links to each SEC filing." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% macro n(x) %}{% if x is not none %}{{ "{:,.0f}".format(x) }}{% endif %}{% endmacro %}
+<p class="muted"><a href="/sellers">Selling stockholders</a></p>
+<h1>{{ issuer_name }}</h1>
+<p class="muted">CIK {{ cik }} &middot; <a href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={{ cik }}&type=&dateb=&owner=include&count=40" rel="noopener">all filings on sec.gov</a>{% for l in links %} &middot; <a href="{{ l.url }}">{{ l.name }}</a> ({{ l.label }}){% endfor %}</p>
+<h2>Selling stockholders ({{ rows | length }})</h2>
+<p class="muted">Most recent row for each holder; the filing link is the filing that row comes from.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Holder</th><th class="n">Owned before</th><th class="n">Offered</th><th class="n">After</th><th class="n">% before</th><th>People named in footnotes</th><th>Filing</th></tr></thead><tbody>
+{% for r in rows %}<tr><td><a href="/sellers/holder?key={{ r.name_norm | urlencode }}">{{ r.name_raw }}</a>{% if r.in_filings > 1 %} <span class="muted">({{ r.in_filings }} filings)</span>{% endif %}</td><td class="n">{{ n(r.shares_before) }}</td><td class="n">{{ n(r.shares_offered) }}</td><td class="n">{{ n(r.shares_after) }}</td><td class="n">{% if r.pct_before is not none %}{{ "%.2f" | format(r.pct_before) if r.pct_before else "<1" }}{% endif %}</td><td>{{ r.people or "" }}</td><td><a href="{{ r.url }}" rel="noopener">{{ r.form }} {{ r.filed }}</a></td></tr>{% endfor %}</tbody></table></div>
+<h2>Filings read</h2>
+<ul>{% for f in filings %}<li>{{ f.filed }} {{ f.form }}: {{ f.n_rows }} holder rows <a href="{{ f.url }}" rel="noopener">original</a></li>{% endfor %}</ul>
+{% endblock %}

@@ -1,0 +1,23 @@
+{% set page_path = "/sellers" %}
+{% set page_title = "Selling stockholders in SEC filings" %}
+{% set page_description = "Every person and entity named as a selling stockholder in SEC resale registration statements, linked to the original filing and cross-referenced to FURP donors, nonprofits and funds." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% macro n(x) %}{% if x is not none %}{{ "{:,.0f}".format(x) }}{% endif %}{% endmacro %}
+<h1>Selling stockholders in SEC filings</h1>
+<p>People and entities named in the &ldquo;Selling Stockholders&rdquo; tables of resale registration statements (S-1, S-3, F-1, F-3, POS AM, 424B and amendments), exactly as filed, with shares owned before, shares offered, shares after, the footnotes, and a link to the original filing on sec.gov. Footnotes often name the person behind an LLC or fund; those people are captured too. Read by deterministic code, no AI.</p>
+<form action="/sellers/search" method="get" class="filters"><label>Name or issuer <input name="q" size="30" placeholder="Andrew Yashchuk, Nakamoto"></label> <button>Search</button></form>
+<p class="muted">{{ "{:,}".format(tot.filings) }} filings read ({{ "{:,}".format(tot.with_tables) }} with a selling-holder table) &middot; {{ "{:,}".format(tot.rows) }} holder rows &middot; {{ "{:,}".format(tot.issuers) }} issuers &middot; {{ "{:,}".format(tot.fn_people) }} people named in footnotes &middot; filings dated {{ tot.first }} to {{ tot.last }}. The crawl works backward from the newest filings, so older years fill in over time.</p>
+{% if frequent %}<h2>Holders who appear at the most issuers</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Holder</th><th class="n">Issuers</th><th class="n">Rows</th><th>Latest</th></tr></thead><tbody>
+{% for r in frequent %}<tr><td><a href="/sellers/holder?key={{ r.name_norm | urlencode }}">{{ r.name }}</a></td><td class="n">{{ r.issuers }}</td><td class="n">{{ r.rows }}</td><td>{{ r.last }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if big %}<h2>Issuers with the most selling holders</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Issuer</th><th class="n">Holders</th><th>Latest filing</th></tr></thead><tbody>
+{% for r in big %}<tr><td><a href="/sellers/issuer/{{ r.cik }}">{{ r.issuer }}</a></td><td class="n">{{ r.holders }}</td><td>{{ r.last }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<h2>Latest filings read</h2>
+<div class="scroll"><table><thead><tr><th>Issuer</th><th>Form</th><th>Filed</th><th class="n">Holders</th><th>Filing</th></tr></thead><tbody>
+{% for r in recent %}<tr><td><a href="/sellers/issuer/{{ r.cik }}">{{ r.issuer }}</a></td><td>{{ r.form }}</td><td>{{ r.filed }}</td><td class="n">{{ r.n_rows }}</td><td><a href="{{ r.url }}" rel="noopener">sec.gov</a></td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Source: SEC EDGAR filings. Names, share counts and footnotes are reproduced as filed; percentages shown as &ldquo;*&rdquo; (under 1%) are recorded as 0.</p>
+{% endblock %}

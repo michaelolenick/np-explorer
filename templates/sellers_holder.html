@@ -1,0 +1,20 @@
+{% set page_path = "/sellers/holder" %}
+{% set page_title = holder_name ~ ": SEC holdings" %}
+{% set page_description = "SEC resale registration statements naming " ~ holder_name ~ " as a selling stockholder, with shares offered and a link to each original filing." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% macro n(x) %}{% if x is not none %}{{ "{:,.0f}".format(x) }}{% endif %}{% endmacro %}
+<p class="muted"><a href="/sellers">Selling stockholders</a></p>
+<h1>{{ holder_name }}</h1>
+<p class="muted">Named as a selling {{ "person" if kind == "person" else "holder" }} in {{ rows | length }} filing row{{ "" if rows | length == 1 else "s" }} at {{ issuers }} issuer{{ "" if issuers == 1 else "s" }}.{% if who_url %} <a href="{{ who_url }}">Search this name across FURP (donations, 990s, funds)</a>.{% endif %}</p>
+<h2>SEC holdings</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Issuer</th><th>Form</th><th>Filed</th><th class="n">Owned before</th><th class="n">Offered</th><th class="n">After</th><th class="n">% before</th><th>Filing</th></tr></thead><tbody>
+{% for r in rows %}<tr><td><a href="/sellers/issuer/{{ r.cik }}">{{ r.issuer }}</a></td><td>{{ r.form }}</td><td>{{ r.filed }}</td><td class="n">{{ n(r.shares_before) }}</td><td class="n">{{ n(r.shares_offered) }}</td><td class="n">{{ n(r.shares_after) }}</td><td class="n">{% if r.pct_before is not none %}{{ "%.2f" | format(r.pct_before) if r.pct_before else "<1" }}{% endif %}</td><td><a href="{{ r.url }}" rel="noopener">sec.gov</a></td></tr>
+{% if r.footnote_text %}<tr><td colspan="8" class="muted">{{ r.footnote_text }}</td></tr>{% endif %}{% endfor %}</tbody></table></div>
+{% if ppl %}<h2>People named in the footnotes</h2><ul>{% for p in ppl %}<li><a href="/sellers/holder?key={{ p.person_norm | urlencode }}">{{ p.person }}</a>{% if p.role %} <span class="muted">({{ p.role }})</span>{% endif %} &middot; <a href="/who?q={{ p.person | urlencode }}">search FURP</a> &middot; <span class="muted">{{ p.issuer }}, {{ p.form }} {{ p.filed }}</span> <a href="{{ p.url }}" rel="noopener">filing</a></li>{% endfor %}</ul>{% endif %}
+{% if behind %}<h2>Named in footnotes as behind these holders</h2><ul>{% for b in behind %}<li><a href="/sellers/holder?key={{ b.name_norm | urlencode }}">{{ b.entity }}</a>{% if b.role %} <span class="muted">({{ b.role }})</span>{% endif %} <span class="muted">{{ b.issuers }} issuer{{ "" if b.issuers == 1 else "s" }}, latest {{ b.last }}</span></li>{% endfor %}</ul>{% endif %}
+{% if links and links.links %}<h2>Elsewhere on FURP</h2><ul>{% for l in links.links %}<li><a href="{{ l.url }}">{{ l.name }}</a> <span class="muted">{{ l.record }} ({{ l.how }})</span></li>{% endfor %}</ul>{% endif %}
+<p class="muted">Source: SEC EDGAR. Names, share counts and footnotes are reproduced as filed; a percentage shown as &ldquo;*&rdquo; (under 1%) is recorded as 0. The match to other FURP records is by exact normalized name.</p>
+{% endblock %}

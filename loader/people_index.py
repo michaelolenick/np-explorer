@@ -39,6 +39,12 @@ SOURCES: list[tuple[str, str]] = [
       FROM op_recipients o WHERE o.kind <> 'teaching_hospital' OR o.kind IS NULL"""),
  ("lobby", """SELECT l.name, NULL, NULL, 'federal lobbyist' role, NULL, NULL, NULL, NULL::int, NULL::int, NULL::int, NULL::numeric, l.lobbyist_id::text, 2
       FROM (SELECT lobbyist_id, max(name) name FROM lda_activity_lobbyists WHERE lobbyist_id IS NOT NULL GROUP BY lobbyist_id) l"""),
+ ("secsell", """SELECT max(h.name_raw), max(h.issuer), h.cik::text, 'selling stockholder in an SEC resale filing: ' || coalesce(to_char(max(h.shares_offered), 'FM999,999,999,999'), 'n/a') || ' shares offered (' || max(h.form) || ')' role,
+      NULL, NULL, NULL, NULL::int, extract(year from min(h.filed))::int, extract(year from max(h.filed))::int, NULL::numeric, h.name_norm, 2
+      FROM sellers.holders h WHERE h.kind = 'person' GROUP BY h.name_norm, h.cik"""),
+ ("secfn", """SELECT max(p.person), max(h.issuer), h.cik::text, 'named in SEC filing footnote: ' || coalesce(max(p.role), 'control person') || ' of ' || max(h.name_raw) role,
+      NULL, NULL, NULL, NULL::int, extract(year from min(h.filed))::int, extract(year from max(h.filed))::int, NULL::numeric, p.person_norm, 2
+      FROM sellers.footnote_people p JOIN sellers.holders h ON h.id = p.holder_id GROUP BY p.person_norm, h.cik, h.name_norm"""),
  ("secins", """SELECT max(s.owner_name), NULL, NULL, 'SEC insider (' || coalesce(max(s.title), max(s.relationship), 'owner') || ')' role, max(s.state), max(s.city),
       NULL, NULL::int, NULL::int, NULL::int, NULL::numeric, s.owner_cik, 2
       FROM sec_insider_owners s WHERE s.owner_cik IS NOT NULL GROUP BY s.owner_cik"""),

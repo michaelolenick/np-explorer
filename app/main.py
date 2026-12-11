@@ -1690,6 +1690,7 @@ app.include_router(ipos_mod.router)                       # /ipos, /ipos/filings
 from app import districts as districts_mod  # noqa: E402  (US school districts: app/districts.py, loader/k12.py)
 app.include_router(districts_mod.router)                   # /districts, /districts/<state>, /district/<leaid>
 from app import property as property_mod  # noqa: E402  (property records and LLC unmasking: app/property.py)
+from app import sellers as sellers_mod  # noqa: E402  (selling stockholders in SEC resale filings: app/sellers.py)
 from app import maib as maib_mod  # noqa: E402  (UK marine accidents, MAIB open data: app/maib.py)
 from app import gleif as gleif_mod  # noqa: E402  (GLEIF legal entity identifiers and parents: app/gleif.py)
 app.include_router(gleif_mod.router)                      # /gleif, /gleif/search, /gleif/lei/<lei>
@@ -1699,6 +1700,7 @@ from app import epa as epa_mod  # noqa: E402  (EPA environmental enforcement, EC
 app.include_router(epa_mod.router)                        # /epa, /epa/search, /epa/facility/<id>, /epa/case/<id>, /epa/company/<name>
 from app import press as press_mod  # noqa: E402  (press-release repository: app/press.py, loader/press.py)
 app.include_router(press_mod.router)
+app.include_router(sellers_mod.router)                    # /sellers, /sellers/issuer/<cik>, /sellers/holder?key=
 app.include_router(property_mod.router)                   # /property, /property/buyers, /property/networks, /property/llc/<name>
 app.include_router(maib_mod.router)                       # /maib, /maib/occurrences, /maib/occurrence/<id>
 from app import s1_xref as s1_xref_mod  # noqa: E402  (people and holders named in S-1s: app/s1_xref.py)

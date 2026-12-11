@@ -108,7 +108,8 @@ NICK_FORMS = {f: set(s.split()) for f, s in nicknames.FORMAL.items()}
 SRC = {
     "p990": ("990s", "Nonprofit 990 filings"),
     "formd": ("funds", "Form D (private fund / issuer)"), "advown": ("funds", "Form ADV (adviser owner)"),
-    "iapd": ("funds", "Investment adviser / broker (IAPD)"), "secins": ("funds", "SEC insider (Section 16)"),
+    "iapd": ("funds", "Investment adviser / broker (IAPD)"), "secins": ("funds", "SEC insider (Section 16)"), "secsell": ("funds", "Selling stockholder (SEC resale filing)"),
+    "secfn": ("funds", "Named in an SEC resale-filing footnote"),
     "fund": ("funds", "Form D / ADV person"),
     "sos": ("companies", "State business registration"), "agent": ("companies", "State registered agent"),
     "ukoff": ("companies", "UK Companies House officer"), "ukpsc": ("companies", "UK person with significant control"),
@@ -322,6 +323,8 @@ def src_url(r: dict) -> str | None:
             return f"/inventor/{quote(ref, safe='')}"
         if s == "lobby" and ref:
             return f"/lobbying/lobbyist/{quote(ref, safe='')}"
+        if s in ("secsell", "secfn") and ref:
+            return "/sellers/holder?key=" + quote(ref, safe="")
         if s == "secins" and ref:
             return f"/corporate/insider/{quote(ref, safe='')}"
         if s in ("epost", "donor990") and r.get("org_key"):
