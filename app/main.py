@@ -1088,7 +1088,11 @@ def person_page(request: Request, key: str, year: str = "", fragment: int = 0, a
               "lobbying": lobbying.person_lobbying(cluster_id)}
     meta = seo.person(data, extras, slugs.canonical("person", cluster_id, c["display_name"]),
                       org_names=data.get("org_names"))
-    return render(request, "person.html", report_url=report, active=active, fragment=False, seo=meta,
+    from app import lead as lead_mod
+    lead = lead_mod.person(c, data, extras)
+    if lead:                                                 # the lead sentence is the meta description; name plus key fact is the title (owner, 2026-12-11)
+        meta = {**meta, "description": lead["sentence"], "title": lead["title"]}
+    return render(request, "person.html", report_url=report, active=active, fragment=False, seo=meta, lead=lead,
                   **extras, **data)
 
 
@@ -1120,8 +1124,12 @@ def org_page(request: Request, key: str):
                   f"{o['name']}: " + (f"revenue ${rev:,.0f}" if rev else "nonprofit profile") + (f", {o.get('state')}" if o.get("state") else ""))
     except Exception:  # noqa: BLE001
         pass
+    from app import lead as lead_mod
+    lead = lead_mod.org(data, everyone, extras)
+    if lead:
+        meta = {**meta, "description": lead["sentence"], "title": lead["title"]}
     return render(request, "org.html", everyone=everyone, org_institutions=colleges.org_institutions(ein),
-                  seo=meta, connected=connected, **extras, **data, **_org_funding(ein))
+                  seo=meta, lead=lead, connected=connected, **extras, **data, **_org_funding(ein))
 
 
 def _org_funding(ein: str) -> dict:

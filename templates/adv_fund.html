@@ -2,6 +2,7 @@
 {% set comment_key = ("fund", fund_id) %}
 {% set page_title = latest.fund_name ~ ": private fund size by year (Form ADV)" %}
 {% set page_description = latest.fund_name ~ ": gross asset value and investors by year from SEC Form ADV, with its Form D offerings and adviser." %}
+{%- if lead is defined and lead %}{% set page_description = lead.sentence %}{% set seo_title = lead.title %}{% endif %}
 {% set seo = {"jsonld": seo_ld("Organization", latest.fund_name, page_path, fund_id=fund_id)} %}
 {% set wide = true %}
 {% set nav_section = "/more" %}
@@ -10,6 +11,7 @@
 {% set fake_warning_small = true %}{% include "_fake_warning.html" %}
 <p class="muted"><a href="/corporate">Corporate insiders and private money</a></p>
 <h1>{{ latest.fund_name }}</h1>
+{% if lead is defined and lead %}<p class="lead-sentence">{{ lead.sentence }}</p>{% endif %}
 <dl class="facts">
 <dt>Private fund ID</dt><dd>{{ fund_id }}</dd>
 <dt>Fund type</dt><dd>{{ latest.fund_type or "-" }}</dd>

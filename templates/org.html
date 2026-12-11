@@ -1,10 +1,10 @@
 {% set o = org %}
 {% set comment_key = ("org", o.ein) %}
 {% set page_path = entity_path("org", o.ein, o.name) %}
-{%- if not filings %}{% set robots = "noindex, follow" %}{% endif %}{# almost no data yet: no e-filed returns #}
 {% set page_title = o.name or (o.ein | ein) %}
 {%- if seo is defined and seo %}{% set seo_title = seo.title %}{% endif %}
 {% set page_description = (o.name or "") ~ ": officers, directors, pay, grants and finances from IRS Form 990 filings." %}
+{%- if lead is defined and lead %}{% set page_description = lead.sentence %}{% endif %}
 {% set wide = true %}
 {% set scripts = ["/static/site.js"] %}
 {% set ideas_box = "org" %}
@@ -14,6 +14,7 @@
 {#- 0. Header, identity, headline -#}
 <h1>{{ o.name or (o.ein | ein) }}{% if o.daf_sponsor %} <a class="tag" href="#daf" title="Its returns say it maintains donor-advised funds">DAF sponsor</a>{% endif %}</h1>
 {#- Donor line (owner, 2026-11-03): to the spending section, else officer pay, else Finances. -#}
+{% if lead is defined and lead %}<p class="lead-sentence">{{ lead.sentence }}</p>{% endif %}
 <p class="donor-line">Reduce your risk when donating: <a href="{% if expenses %}#spending{% elif everyone | selectattr("total") | list %}#people{% else %}#finances{% endif %}">see where the money actually goes</a>.</p>
 {% with cite_kind="org", cite_years=filings | map(attribute="tax_year") | list %}{% include "_cite.html" %}{% endwith %}
 {% if foia_public is defined and foia_public() %}<p class="foia-link"><a class="foia-btn" href="/records-request?ein={{ o.ein }}">Request records</a> <span class="muted">federal FOIA, state public-records request, or IRS 6104(d) request (dev preview)</span></p>{% endif %}

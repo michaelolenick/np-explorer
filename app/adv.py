@@ -194,4 +194,5 @@ def fund_page(request: Request, fund_id: str):
     data = fund(fund_id)
     if not data:
         raise HTTPException(404)
-    return _render(request, "adv_fund.html", note=NOTE, iapd=iapd, **data)
+    from app import lead as lead_mod
+    return _render(request, "adv_fund.html", note=NOTE, iapd=iapd, lead=lead_mod.fund(data), **data)

@@ -1,26 +1,38 @@
 #!/usr/bin/env python3
-"""Write /etc/nginx/np-crawlers.conf from the IP ranges Google and Bing publish for their crawlers.
+"""Write /etc/nginx/np-crawlers.conf: the verified search-engine crawler addresses.
 
-nginx's np-limits.conf includes it in a geo block: requests from these ranges skip the
-per-visitor rate limits (see deploy/nginx/np-limits.conf). Run as root weekly by
-/etc/cron.d/np-crawlers; reloads nginx only when the list changed and the config tests clean.
-Standard library only, so it runs with the system python3.
+Sources (owner, 2026-12-11; verify by address, never by user agent):
+  Googlebot   developers.google.com/static/search/apis/ipranges/googlebot.json
+  Bingbot     bing.com/toolbox/bingbot.json
+  DuckDuckBot duckduckgo.com/duckduckbot.json, plus addresses seen in np-bots.log whose reverse DNS is *.duckduckgo.com and forwards back
+  Applebot    search.developer.apple.com/applebot.json, plus seen addresses whose reverse DNS is *.applebot.apple.com and forwards back
+
+nginx's np-limits.conf includes the file in a geo block ($np_crawler): those addresses skip every rate limit; a request that only CLAIMS
+to be a search bot (user agent) from any other address is treated as a scraper (np_fakebot zone). Run as root daily by /etc/cron.d/np-crawlers;
+reloads nginx only when the list changed and the config tests clean. Standard library only.
 
 Usage: sudo python3 scripts/update_crawler_ips.py
 """
 
 import ipaddress
 import json
+import re
+import socket
 import subprocess
 import sys
 import urllib.request
 from pathlib import Path
 
-SOURCES = {
-    "Googlebot": "https://developers.google.com/static/search/apis/ipranges/googlebot.json",
-    "Bingbot": "https://www.bing.com/toolbox/bingbot.json",
+SOURCES = {   # name: (url, required)
+    "Googlebot": ("https://developers.google.com/static/search/apis/ipranges/googlebot.json", True),
+    "Bingbot": ("https://www.bing.com/toolbox/bingbot.json", True),
+    "DuckDuckBot": ("https://duckduckgo.com/duckduckbot.json", False),
+    "Applebot": ("https://search.developer.apple.com/applebot.json", False),
 }
+RDNS = {"DuckDuckBot": (re.compile(r"duckduckbot", re.I), (".duckduckgo.com",)),
+        "Applebot": (re.compile(r"applebot", re.I), (".applebot.apple.com",))}
 DEST = Path("/etc/nginx/np-crawlers.conf")
+BOTLOG = Path("/var/log/nginx/np-bots-other.log")
 UA = "np-explorer/1.0 (+https://furp.org; crawler IP list refresh)"
 
 
@@ -36,21 +48,74 @@ def ranges(url: str) -> list[str]:
     return out
 
 
+def rdns_verified(name: str, covered: list) -> list[str]:
+    """Addresses that claimed this bot in the bot log and pass reverse DNS (PTR ends with the bot's domain, and the name resolves back)."""
+    pat, suffixes = RDNS[name]
+    seen = set()
+    try:
+        with BOTLOG.open(errors="replace") as f:
+            for ln in f:
+                if pat.search(ln):
+                    seen.add(ln.split(" ", 1)[0])
+    except OSError:
+        return []
+    out = []
+    for ip in sorted(seen):
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if any(a in n for n in covered):
+            continue
+        try:
+            host = socket.gethostbyaddr(ip)[0].lower().rstrip(".")
+            if not host.endswith(suffixes):
+                continue
+            back = {x[4][0] for x in socket.getaddrinfo(host, None)}
+        except OSError:
+            continue
+        if ip in back:
+            out.append(str(ipaddress.ip_network(ip)))
+    return out
+
+
+def old_section(old: str | None, name: str) -> list[str]:
+    if not old:
+        return []
+    out, on = [], False
+    for ln in old.splitlines(keepends=True):
+        if ln.startswith("# "):
+            on = ln.startswith(f"# {name}:")
+            if on:
+                continue
+        elif on and ln.strip():
+            out.append(ln)
+    return out
+
+
 def main() -> int:
+    old = DEST.read_text() if DEST.exists() else None
     lines = ["# Written by scripts/update_crawler_ips.py; do not edit by hand.\n"]
-    for name, url in SOURCES.items():
+    for name, (url, required) in SOURCES.items():
         try:
             nets = ranges(url)
-        except Exception as e:  # noqa: BLE001 - keep the current file if a source is down
-            print(f"{name}: could not fetch {url}: {e}; keeping {DEST}", file=sys.stderr)
-            return 1
-        if not nets:
-            print(f"{name}: no prefixes in {url}; keeping {DEST}", file=sys.stderr)
-            return 1
-        lines.append(f"# {name}: {url} ({len(nets)} ranges)\n")
-        lines += [f"{n} 1;\n" for n in sorted(set(nets))]
+            if not nets:
+                raise ValueError("no prefixes")
+        except Exception as e:  # noqa: BLE001 - keep the current list if a source is down
+            if required:
+                print(f"{name}: could not fetch {url}: {e}; keeping {DEST}", file=sys.stderr)
+                return 1
+            print(f"{name}: could not fetch {url}: {e}; keeping its previous ranges", file=sys.stderr)
+            lines.append(f"# {name}: {url} (previous list kept)\n")
+            lines += old_section(old, name)
+            continue
+        nets = sorted(set(nets))
+        extra = []
+        if name in RDNS:
+            extra = rdns_verified(name, [ipaddress.ip_network(n) for n in nets])
+        lines.append(f"# {name}: {url} ({len(nets)} ranges{', +%d by reverse DNS' % len(extra) if extra else ''})\n")
+        lines += [f"{n} 1;\n" for n in sorted(set(nets) | set(extra))]
     new = "".join(lines)
-    old = DEST.read_text() if DEST.exists() else None
     if new == old:
         print(f"unchanged: {DEST}")
         return 0

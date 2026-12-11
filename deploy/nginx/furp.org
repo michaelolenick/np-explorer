@@ -42,6 +42,7 @@ server {
     access_log /var/log/nginx/access.log;
     access_log /var/log/nginx/np-limited.log np_limited if=$np_limited;
     access_log /var/log/nginx/np-bots.log np_bots if=$np_bot_ua;
+    access_log /var/log/nginx/np-bots-other.log np_bots_other if=$np_bot_ua_other;
     access_log /var/log/nginx/np-dc-limited.log np_limited if=$np_dc_limited;
 
     # One canonical host: www redirects to the bare domain (one copy of every page for search engines).
@@ -64,7 +65,8 @@ server {
 
     # 2026-12-08: public record pages are cached 15 minutes (np_page, np-limits.conf); the 900/min ceiling and the crawler cap still apply.
     location ~ ^/(person|org|filing|contractor|patent)/ {
-        limit_req zone=np_ceiling burst=600 nodelay;
+        limit_req zone=np_ceiling2 burst=600 nodelay;
+        limit_req zone=np_fakebot burst=20 nodelay;
         limit_req zone=np_crawl burst=100 nodelay;
         limit_req zone=np_dc_ip burst=10 nodelay;       # data centers: 10 a minute per IP, 60 per network (np-limits.conf)
         limit_req zone=np_dc_asn burst=30 nodelay;
@@ -88,7 +90,8 @@ server {
     # Search, person and Ask pages (and their JSON): 30 a minute, burst 10. Popups: 120 a minute.
     # Google and Bing crawlers (by published IP range) skip those and get 600 a minute: np-limits.conf.
     location ~ ^/(search|person/|contractors|ask|api/search|api/person/) {
-        limit_req zone=np_ceiling burst=600 nodelay;
+        limit_req zone=np_ceiling2 burst=600 nodelay;
+        limit_req zone=np_fakebot burst=20 nodelay;
         limit_req zone=np_crawl burst=100 nodelay;
         limit_req zone=np_dc_ip burst=10 nodelay;       # data centers: 10 a minute per IP, 60 per network (np-limits.conf)
         limit_req zone=np_dc_asn burst=30 nodelay;
@@ -101,7 +104,8 @@ server {
     location ~ ^/space/[^/]+/upload$ {
         client_max_body_size 2200m;     # 2 GB uploads (owner, 2026-11-12)
         client_body_timeout 600s;
-        limit_req zone=np_ceiling burst=600 nodelay;
+        limit_req zone=np_ceiling2 burst=600 nodelay;
+        limit_req zone=np_fakebot burst=20 nodelay;
         proxy_pass http://np_explorer;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -118,7 +122,8 @@ server {
     }
 
     location / {
-        limit_req zone=np_ceiling burst=600 nodelay;
+        limit_req zone=np_ceiling2 burst=600 nodelay;
+        limit_req zone=np_fakebot burst=20 nodelay;
         limit_req zone=np_crawl burst=100 nodelay;
         limit_req zone=np_dc_ip burst=10 nodelay;       # data centers: 10 a minute per IP, 60 per network (np-limits.conf)
         limit_req zone=np_dc_asn burst=30 nodelay;

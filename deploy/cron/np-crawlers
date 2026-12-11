@@ -1,5 +1,5 @@
-# /etc/cron.d/np-crawlers: refresh the Google/Bing crawler IP ranges nginx exempts from visitor rate limits.
+# /etc/cron.d/np-crawlers: refresh (daily) the Google, Bing, DuckDuckGo and Apple crawler addresses nginx exempts from visitor rate limits.
 SHELL=/bin/sh
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
-17 4 * * 1 root /usr/bin/python3 /home/michael/np-explorer/scripts/update_crawler_ips.py >> /var/log/np-explorer/crawlers.log 2>&1
+17 4 * * * root /usr/bin/python3 /home/michael/np-explorer/scripts/update_crawler_ips.py >> /var/log/np-explorer/crawlers.log 2>&1
 23 4 * * 1 root /usr/bin/python3 /home/michael/np-explorer/scripts/update_dc_ranges.py >> /var/log/np-explorer/dc-ranges.log 2>&1

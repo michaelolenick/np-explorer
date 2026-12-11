@@ -1,12 +1,14 @@
 {% set page_path = pol.donor_url(name_norm, zip5) %}
 {% set page_title = donor_name ~ " (" ~ (zip5 or "no zip") ~ "): campaign contributions" %}
 {% set page_description = donor_name ~ ": itemized federal campaign contributions reported to the FEC, by cycle and recipient." %}
+{%- if lead is defined and lead %}{% set page_description = lead.sentence %}{% set seo_title = lead.title %}{% endif %}
 {% set wide = true %}
 {% set nav_section = "/politics" %}
 {% extends "base.html" %}
 {% block content %}
 <p class="muted"><a href="/politics">Campaign contributions</a></p>
 <h1>{{ donor_name }}</h1>
+{% if lead is defined and lead %}<p class="lead-sentence">{{ lead.sentence }}</p>{% endif %}
 {% with cite_kind="page" %}{% include "_cite.html" ignore missing %}{% endwith %}
 <dl class="facts">
 <dt>Zip code</dt><dd>{{ zip5 or "Not reported" }}</dd>

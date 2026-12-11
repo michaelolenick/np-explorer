@@ -333,7 +333,8 @@ def donor_page(request: Request, zip5: str, name_slug: str):
     data = donor(zip5, name_slug)
     if not data:
         raise HTTPException(404)
-    return _render(request, "politics_donor.html", **data)
+    from app import lead as lead_mod
+    return _render(request, "politics_donor.html", lead=lead_mod.donor(data), **data)
 
 
 @router.get("/politics/committee/{key}", response_class=HTMLResponse)

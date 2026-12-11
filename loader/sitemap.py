@@ -243,8 +243,10 @@ _ENTITY = {
                                      AND id NOT IN (SELECT person_id FROM suppressed_people WHERE active AND person_id IS NOT NULL)
                                      AND name_norm NOT IN (SELECT name_norm FROM suppressed_people WHERE active)
                                    ORDER BY id""", "person"),
-    "contractor": _entity("contractor", """SELECT min(id) AS id, min(name_raw) AS name FROM contractors
-                                           WHERE name_norm <> '' GROUP BY name_norm ORDER BY 1""", "contractor"),
+    # The page's canonical id is the lowest id of the vendor_key group and its slug the name on that row (2026-12-11: the old
+    # per-name_norm grouping listed ids the page redirects away from).
+    "contractor": _entity("contractor", """SELECT DISTINCT ON (vendor_key) id, name_raw FROM contractors
+                                           WHERE vendor_key IS NOT NULL AND name_norm <> '' ORDER BY vendor_key, id""", "contractor"),
     "institution": _entity("institution", "SELECT unitid, name FROM colleges WHERE NOT closed ORDER BY unitid",
                            "institution"),
     "student-loan-trust": _entity("student-loan-trust", "SELECT cik, name FROM student_loan_trusts ORDER BY cik", "trust"),
@@ -285,3 +287,11 @@ REQUIRES["today"] = "home_ideas"
 
 # Hubs and guides (owner, 2026-10-30): the fake-VC check, Nearby + Similar, deep queries and the /top hub.
 STATIC_PAGES += ["/how-to-spot-a-fake", "/nearby", "/deep", "/top"]
+
+
+# Selling stockholders in SEC resale filings (loader/sellers.py): the hub, every issuer with a selling-holder table, and holders at two or more issuers.
+STATIC_PAGES.append("/sellers")
+KINDS += [("sellers-issuer", "SELECT DISTINCT cik FROM sellers.holders WHERE cik IS NOT NULL ORDER BY 1", lambda r: f"/sellers/issuer/{r[0]}"),
+          ("sellers-holder", "SELECT name_norm FROM sellers.frequent ORDER BY name_norm",
+           lambda r: "/sellers/holder?key=" + __import__("urllib.parse", fromlist=["quote"]).quote(r[0], safe=""))]
+REQUIRES.update({"sellers-issuer": "sellers.holders", "sellers-holder": "sellers.frequent"})
