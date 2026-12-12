@@ -202,6 +202,7 @@ def run(status=None, only: set[str] | None = None) -> list[str]:
     prev: dict = state.get("files", {})
     kinds_state: dict = state.get("kinds", {})
     have_previous = bool(prev)
+    prev_built = state.get("built", "")
     today = date.today()
     files: dict[str, dict] = {} if not only else {n: v for n, v in prev.items()}
     counts: dict[str, int] = {}
@@ -255,28 +256,41 @@ def run(status=None, only: set[str] | None = None) -> list[str]:
                     emit_file(f"{k.name}-{n:05d}.xml.gz", k.name, entries, locs, newest)
                 entries, locs, size, newest = [], [], 0, date.min
 
-            with conn.cursor(name="sm_" + re.sub("[^a-z0-9]", "_", k.name)) as cur:
-                cur.itersize = 20000
-                cur.execute(_wrap(k))
-                for r in cur:
-                    p = k.path(r)
-                    if not p:
-                        continue
-                    own, xd = r[-4], r[-2]
-                    d = max([x for x in (own, xd) if x and x.year >= 1990], default=fb)
-                    d = min(d, today)
-                    loc = escape(SITE_URL + p)
-                    line = f"<url><loc>{loc}</loc><lastmod>{d.isoformat()}</lastmod></url>\n"
-                    if len(entries) >= k.per_file or size + len(line) > MAX_BYTES:
-                        flush()
-                    entries.append(line)
-                    locs.append(loc)
-                    size += len(line)
-                    newest = max(newest, d)
-                    total += 1
-                flush()
+            try:
+                with conn.cursor(name="sm_" + re.sub("[^a-z0-9]", "_", k.name)) as cur:
+                    cur.itersize = 20000
+                    cur.execute(_wrap(k))
+                    for r in cur:
+                        p = k.path(r)
+                        if not p:
+                            continue
+                        own, xd = r[-4], r[-2]
+                        d = max([x for x in (own, xd) if x and x.year >= 1990], default=fb)
+                        d = min(d, today)
+                        loc = escape(SITE_URL + p)
+                        line = f"<url><loc>{loc}</loc><lastmod>{d.isoformat()}</lastmod></url>\n"
+                        if len(entries) >= k.per_file or size + len(line) > MAX_BYTES:
+                            flush()
+                        entries.append(line)
+                        locs.append(loc)
+                        size += len(line)
+                        newest = max(newest, d)
+                        total += 1
+                    flush()
+            except Exception as e:  # noqa: BLE001 - one kind failing must not lose the others; its previous files stay
+                status.emit(f"sitemap: {k.name} FAILED, previous files kept ({type(e).__name__}: {str(e)[:200]})")
+                for nm, v in prev.items():
+                    if v.get("kind") == k.name:
+                        files.setdefault(nm, v)
+                try:
+                    conn.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
+                continue
             counts[k.name] = total
             kinds_state.setdefault(k.name, {})["count"] = total
+            store.put(STATE, json.dumps({"files": {**{n: v for n, v in prev.items() if n not in files}, **files},
+                                         "kinds": kinds_state, "built": prev_built}, sort_keys=True).encode())
             status.emit(f"sitemap: {k.name}: {total:,} URLs in {n} files, {rewritten[0] - before} rewritten")
 
     pages_n = len(static)

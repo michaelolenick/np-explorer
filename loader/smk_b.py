@@ -165,7 +165,7 @@ KINDS = [
          lambda r: f"/maib/occurrence/{r[0]}", requires=("maib.occurrences",), fallback=MAIB_LOADED),
     Kind("maib-report",
          """SELECT slug, slug AS xkey, coalesce(published::date, date_of_occurrence) AS moddate, slug AS sk FROM maib.documents
-            WHERE slug ~ '^[a-z0-9-]{1,300}$'""",
+            WHERE slug ~ '^[a-z0-9-]+$' AND length(slug) <= 300""",
          lambda r: f"/maib/report/{r[0]}", requires=("maib.documents",), xkind="maib_report", fallback=MAIB_LOADED),
     Kind("maib-reason",
          f"""SELECT r.reason, NULL::text AS xkey, max(coalesce(d.published::date, d.date_of_occurrence)) AS moddate, r.reason AS sk
