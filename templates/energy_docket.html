@@ -1,7 +1,6 @@
 {% set page_path = "/energy/docket/" ~ d.base %}
 {% set page_title = "FERC docket " ~ d.base ~ (": " ~ (d.title | truncate(90)) if d.title else "") %}
 {% set page_description = "FERC docket " ~ d.base ~ (" (" ~ energy.prefix_label(d.prefix) | lower ~ ")" if energy.prefix_label(d.prefix) else "") ~ ": " ~ (d.n_docs | num) ~ " documents filed " ~ d.first_filed ~ " to " ~ d.last_filed ~ (", " ~ (d.title | truncate(120)) if d.title else "") ~ ". Parties and filings from FERC eLibrary." %}
-{% if d.n_docs < 2 %}{% set robots = "noindex, follow" %}{% endif %}
 {% set nav_section = "/more" %}
 {% set scripts = ["/static/site.js"] %}
 {% extends "base.html" %}

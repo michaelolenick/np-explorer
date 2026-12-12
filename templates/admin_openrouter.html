@@ -1,0 +1,21 @@
+{% set page_title = "Approve OpenRouter" %}
+{% set page_path = "/admin/openrouter" %}
+{% set robots = "noindex, nofollow" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>OpenRouter approval</h1>
+{% if notice %}<p class="notice"><strong>{{ notice }}</strong></p>{% endif %}
+<p>Today is {{ day }}. {% if approved or file_ok %}<strong>OpenRouter is approved for today.</strong>{% else %}OpenRouter is <strong>not</strong> approved: nothing goes there except the person-only backup, within the daily cap.{% endif %}
+Backup calls so far today: {{ used }} of {{ cap }}.</p>
+<form method="post" action="/admin/openrouter">
+  <input type="hidden" name="csrf" value="{{ csrf_token }}">
+  {% if approved or file_ok %}<button name="action" value="revoke">Remove today's approval</button>
+  {% else %}<button name="action" value="approve">Approve OpenRouter for today ({{ day }})</button>{% endif %}
+</form>
+<h2>Why FURP uses OpenRouter at all</h2>
+<p>{{ why_general }}</p>
+<h2>Recent requests, and why each one</h2>
+{% for a in asks %}<div class="card"><p><strong>{{ a.at.strftime("%Y-%m-%d %H:%M") }} UTC &mdash; {{ a.what }}</strong></p>
+<p>{{ a.why or "No further detail recorded." }}</p>{% if a.detail %}<pre>{{ a.detail }}</pre>{% endif %}</div>
+{% else %}<p class="muted">No requests recorded yet.</p>{% endfor %}
+{% endblock %}

@@ -287,8 +287,13 @@ def check_server() -> list[Check]:
     left = (exp - time.time()) / 86400
     out.append(Check("linkedin", "LinkedIn connected for the daily post", bool(os.environ.get("LINKEDIN_ACCESS_TOKEN")) and left > 7,
                      "not connected" if not exp else f"expires in {left:.0f} days"))
-    sm = Path("/data/sitemaps/sitemap.xml")
-    age = (time.time() - sm.stat().st_mtime) / 86400 if sm.exists() else 99
+    try:                                   # the sitemaps live in Azure Blob Storage (loader/sitemap.py): age of the last build
+        from datetime import datetime as _dt
+        from loader import sitemap as _sm
+        built = json.loads(_sm.Store().get(_sm.STATE) or b"{}").get("built")
+        age = (_dt.now() - _dt.fromisoformat(built)).total_seconds() / 86400 if built else 99
+    except Exception:  # noqa: BLE001
+        age = 99
     out.append(Check("sitemap", "Sitemap rebuilt in the last two days", age < 2.5, f"{age:.1f} days old"))
     return out
 

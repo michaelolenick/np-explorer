@@ -1,7 +1,6 @@
 {% set page_path = "/epa/facility/" ~ f.registry_id %}
 {% set page_title = f.name ~ (", " ~ f.city if f.city else "") ~ (", " ~ f.state if f.state else "") ~ ": EPA inspections, violations and penalties" %}
 {% set page_description = f.name ~ (" in " ~ f.city ~ ", " ~ f.state if f.city and f.state else "") ~ ": " ~ ((f.inspection_count or 0) | num) ~ " EPA-tracked inspections, " ~ ((f.formal_count or 0) | num) ~ " formal enforcement actions" ~ (", " ~ (f.total_penalties | short_money) ~ " in penalties" if f.total_penalties else "") ~ ". Compliance status and program IDs from EPA ECHO." %}
-{% if not (f.inspection_count or f.formal_count or f.total_penalties or f.case_count or f.informal_count) %}{% set robots = "noindex, follow" %}{% endif %}
 {% set nav_section = "/more" %}
 {% set scripts = ["/static/site.js"] %}
 {% extends "base.html" %}

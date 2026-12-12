@@ -1,7 +1,6 @@
 {% set page_path = "/energy/party/" ~ p.norm %}
 {% set page_title = p.name ~ ": FERC dockets and filings" %}
 {% set page_description = p.name ~ " is named on " ~ (p.n_docs | num) ~ " FERC documents in " ~ ((p.n_dockets or 0) | num) ~ " dockets (" ~ p.first_filed ~ " to " ~ p.last_filed ~ "). Dockets, roles and linked company records." %}
-{% if p.n_docs < 3 %}{% set robots = "noindex, follow" %}{% endif %}
 {% set nav_section = "/more" %}
 {% set scripts = ["/static/site.js"] %}
 {% extends "base.html" %}

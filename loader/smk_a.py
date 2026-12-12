@@ -1,0 +1,285 @@
+"""Sitemap kinds, group A: SEC corporate pages (Form D, insiders, advisers, funds), IPOs and S-1s, selling stockholders,
+student-loan ABS, federal-spending recipients, Open Payments, Form 5500, and the Form D category pages.
+
+Every SQL here returns only pages that answer 200 with no redirect and no noindex (see loader/smkind.py). Names of
+people are checked against the suppression list (app/suppress.py tables suppressed_people and privacy_suppressions),
+in SQL where the table has a normalized name and again in path() on the displayed name."""
+
+from __future__ import annotations
+
+from urllib.parse import quote
+
+from app import slugs
+from loader.smkind import Kind
+
+# ---------------------------------------------------------------- suppression
+
+# normalized names that must not be listed: suppressed_people.name_norm plus the 'name' values of privacy_suppressions
+SUPP_SQL = ("(SELECT name_norm FROM suppressed_people WHERE active "
+            "UNION SELECT btrim(regexp_replace(lower(value), '[^a-z0-9]+', ' ', 'g')) FROM privacy_suppressions WHERE kind = 'name')")
+SUPP_IDS = "(SELECT person_id FROM suppressed_people WHERE active AND person_id IS NOT NULL)"
+
+_supp: set | None = None
+
+
+def _load_supp() -> set:
+    global _supp
+    if _supp is None:
+        from app.names import normalize_name
+        from loader import db
+        out: set = set()
+        try:
+            with db.connect() as conn:
+                for (n,) in conn.execute("SELECT name FROM suppressed_people WHERE active").fetchall():
+                    out.add(normalize_name(n))
+                for (n,) in conn.execute("SELECT name_norm FROM suppressed_people WHERE active").fetchall():
+                    out.add(n)
+                for (v,) in conn.execute("SELECT value FROM privacy_suppressions WHERE kind = 'name'").fetchall():
+                    out.add(normalize_name(v))
+        except Exception:  # noqa: BLE001 - tables missing: nothing suppressed
+            pass
+        _supp = {x for x in out if x}
+    return _supp
+
+
+def suppressed(name) -> bool:
+    """True when this displayed name (any order, e.g. "READ, MATTHEW D") is on the suppression list."""
+    if not name:
+        return False
+    from app.names import normalize_name
+    return normalize_name(name) in _load_supp()
+
+
+def _slug_path(prefix):
+    return lambda r: f"{prefix}{slugs.slug(r[1])}-{r[0]}"
+
+
+def _person_slug_path(prefix):
+    return lambda r: None if suppressed(r[1]) else f"{prefix}{slugs.slug(r[1])}-{r[0]}"
+
+
+# ---------------------------------------------------------------- SEC: companies, insiders, Form D
+
+# Companies: every issuer with insider filings (a ten-digit CIK, as the page looks it up), plus companies that have only
+# executive-pay or buyback data (the page exists for those too). The name is the one the page uses for its slug.
+COMPANY_SQL = """
+SELECT cik,
+       coalesce(nullif(name, ''),
+                (SELECT e.entity_name FROM sec_exec_pay e WHERE e.cik = a.cik ORDER BY e.period_end DESC LIMIT 1),
+                (SELECT s.name FROM sec_fin_subs s WHERE s.cik = a.cik ORDER BY s.filed DESC LIMIT 1)) AS name,
+       cik AS xkey, d AS moddate, lpad(cik, 12, '0') AS sk FROM (
+  SELECT DISTINCT ON (ltrim(issuer_cik, '0')) ltrim(issuer_cik, '0') AS cik, issuer_name AS name, filing_date AS d
+  FROM sec_insider_filings WHERE issuer_cik ~ '^[0-9]{10}$' AND issuer_cik <> '0000000000'
+  ORDER BY ltrim(issuer_cik, '0'), filing_date DESC NULLS LAST, (nullif(issuer_name, '') IS NULL), accession DESC) a
+UNION ALL
+SELECT p.cik, p.name, p.cik, p.d, lpad(p.cik, 12, '0') FROM (
+  SELECT DISTINCT ON (e.cik) e.cik, e.entity_name AS name, e.period_end AS d FROM sec_exec_pay e
+  WHERE e.cik ~ '^[1-9][0-9]*$' AND NOT EXISTS (SELECT 1 FROM sec_insider_filings f WHERE f.issuer_cik = lpad(e.cik, 10, '0'))
+  ORDER BY e.cik, e.period_end DESC) p
+UNION ALL
+SELECT b.cik, (SELECT s.name FROM sec_fin_subs s WHERE s.cik = b.cik ORDER BY s.filed DESC LIMIT 1), b.cik, b.d, lpad(b.cik, 12, '0') FROM (
+  SELECT cik, max(period_end) AS d FROM sec_buybacks WHERE qtrs IN (1, 4) AND cik ~ '^[1-9][0-9]*$' GROUP BY cik) b
+  WHERE NOT EXISTS (SELECT 1 FROM sec_insider_filings f WHERE f.issuer_cik = lpad(b.cik, 10, '0'))
+    AND NOT EXISTS (SELECT 1 FROM sec_exec_pay e WHERE e.cik = b.cik)
+"""
+
+INSIDER_SQL = f"""
+SELECT cik, name, cik AS xkey, d AS moddate, lpad(cik, 12, '0') AS sk FROM (
+  SELECT DISTINCT ON (o.owner_cik) ltrim(o.owner_cik, '0') AS cik, o.owner_name AS name, f.filing_date AS d, o.name_norm
+  FROM sec_insider_owners o JOIN sec_insider_filings f ON f.accession = o.accession
+  WHERE o.owner_cik ~ '^[0-9]{{10}}$' AND o.owner_cik <> '0000000000'
+  ORDER BY o.owner_cik, f.filing_date DESC NULLS LAST, f.accession DESC) x
+WHERE coalesce(name_norm, '') NOT IN {SUPP_SQL}
+"""
+
+FORMD_SQL = f"""
+SELECT accession, issuer_name, cik AS xkey, filing_date AS moddate, accession AS sk FROM sec_formd
+WHERE accession ~ '^[0-9]{{10}}-[0-9]{{2}}-[0-9]{{6}}$'
+  AND lower(regexp_replace(coalesce(issuer_name, ''), '[^A-Za-z0-9]+', ' ', 'g')) NOT IN {SUPP_SQL}
+"""
+
+ENTITY_SQL = """
+SELECT id, name, id::text AS xkey, last_date AS moddate, lpad(id::text, 12, '0') AS sk FROM sec_formd_parties WHERE kind = 'entity'
+"""
+
+FUND_PERSON_SQL = f"""
+SELECT id, name, id::text AS xkey, last_date AS moddate, lpad(id::text, 12, '0') AS sk FROM sec_formd_parties
+WHERE kind = 'person' AND coalesce(name_norm, '') NOT IN {SUPP_SQL}
+  AND coalesce(cluster_id, 0) NOT IN {SUPP_IDS}
+"""
+
+# A person on Form ADV with a Form D page redirects to it (formd_party_id): those are not listed here.
+ADVISER_PERSON_SQL = f"""
+SELECT id, name, id::text AS xkey, make_date(last_year, 12, 31) AS moddate, lpad(id::text, 12, '0') AS sk FROM adv_people
+WHERE formd_party_id IS NULL AND coalesce(name_norm, '') NOT IN {SUPP_SQL}
+  AND coalesce(cluster_id, 0) NOT IN {SUPP_IDS}
+"""
+
+# Private funds on Form ADV (the page needs at least one report with a year).
+FUND_SQL = """
+SELECT fund_id, NULL::text AS xkey, make_date(max(year), 12, 31) AS moddate, fund_id AS sk FROM adv_funds
+WHERE fund_id ~ '^805-[0-9]{6,12}$' AND year IS NOT NULL GROUP BY fund_id
+"""
+
+# ---------------------------------------------------------------- IPOs and S-1s
+
+IPO_SQL = """
+SELECT cik, name, cik AS xkey, last_filed AS moddate, lpad(cik, 12, '0') AS sk FROM ipo_companies
+WHERE cik ~ '^[0-9]{1,10}$'
+"""
+
+
+def _ipo_path(r):
+    s = slugs.slug(r[1]) if r[1] else ""
+    return f"/ipos/{s}-{int(r[0])}" if s else f"/ipos/{int(r[0])}"
+
+
+# the page looks the key up with dashes turned into spaces, so only keys of plain words round-trip
+UNDERWRITER_SQL = """
+SELECT name_key, name_key AS xkey, last AS moddate, name_key AS sk FROM ipo_underwriters
+WHERE name_key ~ '^[a-z0-9]+( [a-z0-9]+)*$' AND length(name_key) <= 200
+"""
+
+_PID = "coalesce(p.pid, regexp_replace(p.name_key, '[^a-z]+', '-', 'g') || '-1')"
+IPO_PERSON_SQL = f"""
+SELECT pid, name, NULL::text AS xkey, mx AS moddate, pid AS sk FROM (
+  SELECT {_PID} AS pid, (array_agg(p.name ORDER BY length(p.name) DESC))[1] AS name, max(p.loaded)::date AS mx,
+         bool_or(p.name_key IN {SUPP_SQL}) AS gone
+  FROM s1_people p JOIN ipo_companies co USING (cik) GROUP BY 1) x
+WHERE NOT gone AND pid ~ '^[a-z]+(-[a-z]+)*-[0-9]{{1,3}}$'
+"""
+
+_HK = "regexp_replace(lower(e.name_key), '[^a-z0-9]+', '-', 'g')"
+IPO_HOLDER_SQL = f"""
+SELECT k, name, NULL::text AS xkey, mx AS moddate, k AS sk FROM (
+  SELECT {_HK} AS k, (array_agg(e.name ORDER BY length(e.name) DESC))[1] AS name, max(e.loaded)::date AS mx,
+         bool_or(e.name_key IN {SUPP_SQL}) AS gone
+  FROM s1_entities e JOIN ipo_companies co USING (cik) GROUP BY 1) x
+WHERE NOT gone AND k ~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' AND length(k) BETWEEN 2 AND 120
+"""
+
+# S-1 strategic profiles: only companies whose profile is already read and stored, so a crawler never starts a build.
+S1_SQL = """
+SELECT cik, cik AS xkey, max(filed) AS moddate, lpad(cik, 12, '0') AS sk FROM s1_profile
+WHERE version = 8 AND cik ~ '^[1-9][0-9]*$' GROUP BY cik
+"""
+
+# ---------------------------------------------------------------- selling stockholders
+
+SELLERS_ISSUER_SQL = """
+SELECT cik, cik::text AS xkey, max(filed) AS moddate, lpad(cik::text, 12, '0') AS sk FROM sellers.holders
+WHERE cik IS NOT NULL GROUP BY cik
+"""
+
+
+def _holder_key_path(r):
+    return None if suppressed(r[1]) else "/sellers/holder?key=" + quote(r[0], safe="")
+
+
+# Holders at two or more issuers, computed from the rows (the sellers.frequent view is only refreshed by the loader).
+SELLERS_HOLDER_SQL = f"""
+SELECT name_norm, name, name_norm AS xkey, last AS moddate, name_norm AS sk FROM (
+  SELECT name_norm, max(name_raw) AS name, max(filed) AS last FROM sellers.holders GROUP BY name_norm
+  HAVING count(DISTINCT cik) >= 2) f
+WHERE name_norm = btrim(regexp_replace(upper(name_norm), '[^A-Z0-9]+', ' ', 'g'))
+  AND name_norm <> '' AND lower(name_norm) NOT IN {SUPP_SQL}
+"""
+
+# ---------------------------------------------------------------- student-loan ABS
+
+TRUST_SQL = "SELECT cik, name, NULL::text AS xkey, last_report AS moddate, lpad(cik::text, 12, '0') AS sk FROM student_loan_trusts"
+SL_ISSUER_SQL = "SELECT slug, slug AS xkey, retrieved_at::date AS moddate, slug AS sk FROM student_loan_parties WHERE slug <> ''"
+
+# ---------------------------------------------------------------- federal spending, Open Payments, Form 5500
+
+RECIPIENT_SQL = f"""
+SELECT uei, name, uei AS xkey, NULL::date AS moddate, uei AS sk FROM fed_recipient_names
+WHERE uei ~ '^[A-Z0-9]{{12}}$'
+  AND lower(btrim(regexp_replace(coalesce(core, ''), '[^a-z0-9]+', ' ', 'g'))) NOT IN {SUPP_SQL}
+"""
+
+OP_RECIPIENT_SQL = f"""
+SELECT key, name, key AS xkey, make_date(last_year::int, 12, 31) AS moddate, key AS sk FROM op_recipients
+WHERE key ~ '^[phn][0-9a-f]{{1,20}}$' AND coalesce(name_norm, '') NOT IN {SUPP_SQL}
+"""
+OP_COMPANY_SQL = "SELECT id, id::text AS xkey, make_date(last_year::int, 12, 31) AS moddate, id AS sk FROM op_payers"
+
+F5500_SPONSOR_SQL = """
+SELECT ein, ein AS xkey, make_date(last_year::int, 12, 31) AS moddate, ein AS sk FROM form5500_sponsors WHERE ein ~ '^[0-9]{9}$'
+"""
+
+# People named on Form 5500 (preparers and signers): one page per state and normalized name.
+F5500_NAME_SQL = f"""
+SELECT n.state || ':' || n.name_norm AS k, NULL::text AS xkey, NULL::date AS moddate, n.state || ':' || n.name_norm AS sk
+FROM form5500_names n
+WHERE n.kind IN ('preparer', 'admin_signer', 'sponsor_signer', 'dfe_signer')
+  AND n.state ~ '^[A-Z]{{2}}$' AND n.name_norm ~ '^[a-z0-9 ]{{3,120}}$' AND n.name_norm = btrim(n.name_norm)
+  AND n.name_norm NOT IN {SUPP_SQL}
+GROUP BY n.state, n.name_norm
+"""
+
+# ---------------------------------------------------------------- Form D category pages
+
+CATEGORY_SQL = """
+SELECT p, NULL::text AS xkey, NULL::date AS moddate, p AS sk FROM (
+  SELECT '/categories/formd/' || group_name AS p FROM (SELECT DISTINCT group_name FROM formd_taxonomy) g
+  UNION ALL SELECT '/categories/formd/' || group_name || '/' || industry FROM formd_taxonomy
+  UNION ALL SELECT '/categories/formd/fund/' || k FROM unnest(ARRAY['venture', 'private_equity', 'hedge', 'real_estate',
+                                                                     'operating_company', 'other']) k) t
+"""
+
+
+def _cat_path(r):
+    return quote(r[0], safe="/")
+
+
+KINDS = [
+    Kind("corporate-company", COMPANY_SQL, lambda r: slugs.canonical("company", r[0], r[1]),
+         requires=("sec_insider_filings", "sec_exec_pay", "sec_buybacks", "sec_fin_subs"), xkind="sec",
+         fallback="SELECT max(filing_date) FROM sec_insider_filings"),
+    Kind("corporate-insider", INSIDER_SQL, lambda r: None if suppressed(r[1]) else slugs.canonical("insider", r[0], r[1]),
+         requires=("sec_insider_owners", "sec_insider_filings"), xkind="sec_insider",
+         fallback="SELECT max(filing_date) FROM sec_insider_filings"),
+    Kind("corporate-form-d", FORMD_SQL, lambda r: slugs.canonical("formd", r[0], r[1]),
+         requires=("sec_formd",), xkind="formd", fallback="SELECT max(filing_date) FROM sec_formd"),
+    Kind("corporate-entity", ENTITY_SQL, _slug_path("/corporate/entity/"), requires=("sec_formd_parties",),
+         xkind="formd_party", fallback="SELECT max(filing_date) FROM sec_formd"),
+    Kind("corporate-fund-person", FUND_PERSON_SQL, _person_slug_path("/corporate/fund-person/"),
+         requires=("sec_formd_parties",), xkind="formd_party", fallback="SELECT max(filing_date) FROM sec_formd"),
+    Kind("corporate-adviser-person", ADVISER_PERSON_SQL, _person_slug_path("/corporate/adviser-person/"),
+         requires=("adv_people",), xkind="adv_person", fallback="SELECT make_date(max(year), 12, 31) FROM adv_funds"),
+    Kind("corporate-fund", FUND_SQL, lambda r: f"/corporate/fund/{r[0]}", requires=("adv_funds",),
+         fallback="SELECT make_date(max(year), 12, 31) FROM adv_funds"),
+    Kind("ipos-company", IPO_SQL, _ipo_path, requires=("ipo_companies",), xkind="ipo_company",
+         fallback="SELECT max(loaded)::date FROM ipo_companies"),
+    Kind("ipos-underwriter", UNDERWRITER_SQL, lambda r: "/ipos/underwriters/" + r[0].replace(" ", "-"),
+         requires=("ipo_underwriters",), xkind="ipo_underwriter", fallback="SELECT max(updated)::date FROM ipo_underwriters"),
+    Kind("ipos-person", IPO_PERSON_SQL, lambda r: None if suppressed(r[1]) else f"/ipos/person/{r[0]}",
+         requires=("s1_people", "ipo_companies"), fallback="SELECT max(loaded)::date FROM s1_people"),
+    Kind("ipos-holder", IPO_HOLDER_SQL, lambda r: None if suppressed(r[1]) else f"/ipos/holder/{r[0]}",
+         requires=("s1_entities", "ipo_companies"), fallback="SELECT max(loaded)::date FROM s1_entities"),
+    Kind("sellers-issuer", SELLERS_ISSUER_SQL, lambda r: f"/sellers/issuer/{r[0]}", requires=("sellers.holders",),
+         xkind="sec", fallback="SELECT max(filed) FROM sellers.filings"),
+    Kind("sellers-holder", SELLERS_HOLDER_SQL, _holder_key_path, requires=("sellers.holders",), xkind="sec_seller",
+         fallback="SELECT max(filed) FROM sellers.filings"),
+    Kind("student-loan-trust", TRUST_SQL, lambda r: slugs.canonical("trust", r[0], r[1]), requires=("student_loan_trusts",),
+         fallback="SELECT max(last_report) FROM student_loan_trusts"),
+    Kind("student-loan-issuer", SL_ISSUER_SQL, lambda r: f"/student-loans/issuer/{r[0]}", requires=("student_loan_parties",),
+         xkind="sl_issuer", fallback="SELECT max(retrieved_at)::date FROM student_loan_parties"),
+    Kind("federal-recipient", RECIPIENT_SQL, lambda r: None if suppressed(r[1]) else slugs.canonical("recipient", r[0], r[1]),
+         requires=("fed_recipient_names",), xkind="fed", fallback="SELECT max(built)::date FROM fed_recipient_names"),
+    Kind("openpayments-recipient", OP_RECIPIENT_SQL, lambda r: None if suppressed(r[1]) else f"/openpayments/recipient/{r[0]}",
+         requires=("op_recipients",), xkind="op_recipient", fallback="SELECT make_date(max(last_year)::int, 12, 31) FROM op_recipients"),
+    Kind("openpayments-company", OP_COMPANY_SQL, lambda r: f"/openpayments/company/{r[0]}", requires=("op_payers",),
+         xkind="op_payer", fallback="SELECT make_date(max(last_year)::int, 12, 31) FROM op_payers"),
+    Kind("form5500-sponsor", F5500_SPONSOR_SQL, lambda r: f"/form5500/sponsor/{r[0]}", requires=("form5500_sponsors",),
+         xkind="f5500_sponsor", fallback="SELECT make_date(max(last_year)::int, 12, 31) FROM form5500_sponsors"),
+    Kind("form5500-name", F5500_NAME_SQL, lambda r: "/form5500/name/" + quote(r[0], safe=":"), requires=("form5500_names",),
+         xkind="f5500_person", fallback="SELECT max(loaded)::date FROM form5500_files"),
+    Kind("categories-formd", CATEGORY_SQL, _cat_path, requires=("formd_taxonomy",),
+         fallback="SELECT max(filing_date) FROM sec_formd"),
+]
+
+STATIC = ["/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
+          "/ipos/by/year", "/ipos/by/state", "/ipos/by/industry", "/ipos/by/incorporation",
+          "/federal-spending"]

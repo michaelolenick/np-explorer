@@ -795,6 +795,9 @@ def parse(question: str, ip: str, trusted: bool = False) -> dict:
     from app import openrouter_gate
     if not trusted and openrouter_gate.pasted_site_text(question):    # our own hint text pasted back: no model
         return {"intent": "unknown", "reason": "hint", "how": "fallback"}
+    if not trusted and openrouter_gate.ai_ok.get() is False:      # a crawler or a client that never ran JavaScript: cache and rules only
+        _usage(skipped=1)
+        return {"intent": "unknown", "reason": "no-ai-for-bots", "how": "fallback"}
     if not trusted and not limit.allow(ip):          # trusted: the nightly suggestion checker
         _usage(fallbacks=1)
         return {"intent": "unknown", "reason": "limit", "how": "fallback"}

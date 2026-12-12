@@ -200,7 +200,8 @@ def retry(step: str, payload: dict, timeout: float, usable, first_model: str, wh
                         if not (os.environ.get("OPENAI_API_KEY") or os.environ.get("OPENROUTER_API_KEY"))
                         else "LLM_FALLBACK_MODELS is empty: no fallback models.")
         return out
-    log_attempt(step, first_model, why)
+    log_attempt(step, first_model, why, None,
+                f"{'person' if openrouter_gate.human.get() else 'non-person'}: {re.sub(chr(10), ' ', question or '')[:200]}")
     asked = False
     for model in models(question)[:limit]:
         direct = model.startswith("openai:")

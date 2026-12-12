@@ -35,6 +35,6 @@ def test_record_pages_are_not_noindex():
 
 def test_contractor_sitemap_uses_the_pages_canonical_id():
     from loader import sitemap
-    kinds = {k[0]: k for k in sitemap.KINDS}
-    sql = kinds["contractor"][1]
+    kinds = {k.name: k for k in sitemap.all_kinds()[0]}
+    sql = kinds["contractor"].sql
     assert "vendor_key" in sql and "DISTINCT ON" in sql

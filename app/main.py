@@ -829,6 +829,7 @@ def nl_search(request: Request, q: str, structured: bool = False):
     else:
         from app import openrouter_gate
         openrouter_gate.human.set(openrouter_gate.looks_human(request))   # OpenRouter backup: people only
+        openrouter_gate.ai_ok.set(openrouter_gate.client_may_use_ai(request))   # no AI call for crawlers or clients without JavaScript
         parsed = ask.parse(q, _client_ip(request))
     if parsed["intent"] == "documents" and not structured:
         # Uploaded documents are per reader (marks), so never through the shared result cache (owner, 2026-11-12).
@@ -1617,6 +1618,10 @@ app.include_router(reporters.router)
 from app import who  # noqa: E402
 
 app.include_router(who.router)
+from app import openrouter_admin  # noqa: E402
+app.include_router(openrouter_admin.router)
+from app import sitemapserve  # noqa: E402
+app.include_router(sitemapserve.router)
 # === END who block ===
 
 # === BEGIN fedspend block (USAspending federal awards: app/fedspend.py) ===

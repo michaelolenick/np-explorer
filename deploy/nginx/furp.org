@@ -144,22 +144,31 @@ server {
         add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; object-src 'none'" always;
     }
 
-    # Sitemap index and per-type sitemaps, rebuilt nightly (loader/sitemap.py).
+    # Sitemap index and child files (loader/sitemap.py, nightly). The files are stored in Azure Blob Storage but are served
+    # from furp.org: app/sitemapserve.py reads the private container and answers, and this server caches each file for an
+    # hour (np_sitemap). Search engines only ever see furp.org addresses: no redirect or link to the blob.
     location = /sitemap.xml {
-        root /data/sitemaps;
-        try_files /sitemap.xml @static_sitemap;
-        expires 1h;
+        proxy_cache np_sitemap;
+        proxy_cache_key "$scheme$host$request_uri";
+        proxy_cache_valid 200 1h;
+        proxy_cache_valid 404 1m;
+        proxy_cache_lock on;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+        add_header X-Cache-Status $upstream_cache_status always;
+        add_header X-Content-Type-Options "nosniff" always;
+        include /etc/nginx/snippets/np-proxy.conf;
     }
 
-    location @static_sitemap {
-        root /home/michael/np-explorer/static;
-        try_files /sitemap.xml =404;
-    }
-
-    location /sitemaps/ {
-        alias /data/sitemaps/;
-        types { application/gzip gz; }
-        expires 1h;
+    location ^~ /sitemaps/ {
+        proxy_cache np_sitemap;
+        proxy_cache_key "$scheme$host$request_uri";
+        proxy_cache_valid 200 1h;
+        proxy_cache_valid 404 1m;
+        proxy_cache_lock on;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+        add_header X-Cache-Status $upstream_cache_status always;
+        add_header X-Content-Type-Options "nosniff" always;
+        include /etc/nginx/snippets/np-proxy.conf;
     }
 
     # Static files: no rate limit, long cache. style.css and site.js are linked with ?v=<hash>,

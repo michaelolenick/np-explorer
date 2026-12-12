@@ -1,7 +1,6 @@
 {% set page_path = "/epa/company/" ~ t.name_norm %}
 {% set page_title = t.name ~ ": EPA enforcement cases and penalties" %}
 {% set page_description = t.name ~ " is a defendant in " ~ t.cases ~ " EPA enforcement case" ~ ("s" if t.cases != 1) ~ " (fiscal years " ~ t.first_year ~ " to " ~ t.last_year ~ ")" ~ (" with " ~ (t.penalties | short_money) ~ " in penalties assessed" if t.penalties else "") ~ ". Cases, facilities and linked company records." %}
-{% if t.cases < 2 and not t.penalties %}{% set robots = "noindex, follow" %}{% endif %}
 {% set nav_section = "/more" %}
 {% set scripts = ["/static/site.js"] %}
 {% extends "base.html" %}

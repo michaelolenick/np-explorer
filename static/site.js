@@ -3,6 +3,12 @@
 (function () {
   "use strict";
 
+  // Marks a browser that runs JavaScript: the plain-English search only calls an AI model for clients that carry this
+  // (crawlers and scripts do not), app/openrouter_gate.py.
+  try {
+    document.cookie = "furp_js=1; path=/; max-age=31536000; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+  } catch (e) { /* cookies off: no AI answers, the plain search still works */ }
+
   // --- Year tabs --------------------------------------------------------------
 
   function selectTab(person, key, href, updateUrl) {

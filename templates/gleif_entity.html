@@ -1,7 +1,6 @@
 {% set page_path = "/gleif/lei/" ~ e.lei %}
 {% set page_title = e.name ~ " (LEI " ~ e.lei ~ "): parent, subsidiaries and records" %}
 {% set page_description = e.name ~ (" in " ~ e.city ~ ", " ~ e.country if e.city else "") ~ ", legal entity " ~ e.lei ~ (": parent " ~ ultimate.name if ultimate else "") ~ (", " ~ n_ult ~ " entities ultimately owned" if n_ult else "") ~ ". GLEIF record with linked company records." %}
-{% if not (parent or ultimate or n_direct) %}{% set robots = "noindex, follow" %}{% endif %}
 {% set nav_section = "/more" %}
 {% set scripts = ["/static/site.js"] %}
 {% extends "base.html" %}

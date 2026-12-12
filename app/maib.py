@@ -416,7 +416,7 @@ def reason_page(request: Request, slug: str, page: int = Query(1, ge=1, le=100),
 
 @router.get("/maib/report/{slug}", response_class=HTMLResponse)
 def report_page(request: Request, slug: str):
-    if not re.fullmatch(r"[a-z0-9-]{1,130}", slug):
+    if not re.fullmatch(r"[a-z0-9-]{1,300}", slug):
         raise HTTPException(404)
     d = report(slug)
     if not d:

@@ -521,7 +521,7 @@ def run_index(start, end, workers):
         conn.execute("INSERT INTO sellers.progress (quarter, listed) VALUES (%s,%s) ON CONFLICT (quarter) DO UPDATE SET listed=EXCLUDED.listed, updated=now()", (qtr, len(items)))
         conn.commit()
         print(f"{qtr}: {len(items)} filings listed, {len(todo)} to read", flush=True)
-        done = [0]; rows = [0]; lock = threading.Lock()
+        done = [0]; rows = [0]; lock = threading.Lock(); fresh = set()
 
         def one(d):
             try:
@@ -530,12 +530,30 @@ def run_index(start, end, workers):
                 print(f"  ! {d['accession']} {type(e).__name__}: {e}", flush=True); return
             with lock:
                 done[0] += 1; rows[0] += n
+                if n:
+                    fresh.add(d["cik"])
                 if done[0] % 100 == 0:
                     print(f"  {qtr} {done[0]}/{len(todo)} filings, {rows[0]} holder rows", flush=True)
         with ThreadPoolExecutor(workers) as ex:
             list(ex.map(one, todo))
         conn.execute("UPDATE sellers.progress SET done=true, updated=now() WHERE quarter=%s", (qtr,)); conn.commit()
+        _indexnow(fresh)
         print(f"{qtr} done: {done[0]} filings, {rows[0]} holder rows", flush=True)
+
+
+class _Say:
+    def emit(self, m):
+        print("  " + m, flush=True)
+
+
+def _indexnow(ciks):
+    """Tell IndexNow about the issuer pages this quarter created or changed (owner, 2026-12-11). Never raises."""
+    try:
+        from app.config import SITE_URL
+        from loader import indexnow
+        indexnow.submit(_Say(), [f"{SITE_URL}/sellers/issuer/{c}" for c in sorted(ciks)])
+    except Exception as e:  # noqa: BLE001
+        print(f"  indexnow skipped: {e}", flush=True)
 
 
 def status():

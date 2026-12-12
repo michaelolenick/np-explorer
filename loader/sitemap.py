@@ -1,297 +1,411 @@
-"""Nightly sitemap index: static pages, boards, and every organization, person, contractor,
-filing and grants-by-year page.
+"""Sitemaps for every public record page, stored in Azure Blob Storage (account furpstore, container `sitemaps`).
 
-Written to /data/sitemaps; nginx serves /sitemap.xml and /sitemaps/* from there.
-Each file's <lastmod> in the index changes only when that file's URL list changes
-(tracked in lastmod.json), so search engines can trust it. run() returns the URLs that
-weren't in the previous sitemap (new pages), for loader/indexnow.py.
+One nightly job (this module, run by scripts/load.py) streams every kind's rows from the database, cuts them into files
+of at most 50,000 URLs / 45 MB, gzips them and uploads only the files whose contents changed. The web servers serve
+/sitemap.xml and /sitemaps/* by fetching from the container through app/sitemapserve.py behind a one-hour nginx cache,
+so every sitemap URL stays on furp.org and the blob address is never exposed.
+
+* Kinds live in loader/smk_*.py (see loader/smkind.py for the SQL contract). Order inside a kind: records with the most
+  cross-reference datasets first (xlinks), then a stable key.
+* <lastmod> = the later of the record's own date and the date of its newest cross-reference (xlinks.added); records
+  with neither get the dataset's load date, never today's date. A new cross-reference therefore changes the record's
+  lastmod and its file's contents, and the file is rewritten; unchanged files are not touched.
+* /sitemap.xml lists pages and the priority files first, then every child file. An index holds at most 50,000 files;
+  beyond that sitemap-2.xml, sitemap-3.xml ... are written (and must be listed in robots.txt and Search Console).
+* run() returns the new URLs for loader/indexnow.py.
+
+CLI:  python -m loader.sitemap run [--only kind,kind]   build (SITEMAP_DIR=<dir> writes to a local folder instead of the blob)
+      python -m loader.sitemap check [--n 20] [--base http://127.0.0.1:8000]   fetch random listed URLs: 200, no redirect, no noindex
+      python -m loader.sitemap counts                   URLs and files by type
 """
 
 from __future__ import annotations
 
 import gzip
 import hashlib
+import importlib
+import io
 import json
 import os
+import random
 import re
-import shutil
-from datetime import date
+import sys
+from datetime import date, datetime
 from xml.sax.saxutils import escape
 
-from app.config import DATA_DIR, SITE_URL
+from app.config import SITE_URL
 from loader import db
 
-PER_FILE = 50000   # the sitemap protocol's limit per file
-OUT = DATA_DIR / "sitemaps"
-STATIC_PAGES = ["/", "/categories", "/boards", "/schools", "/schools/990s", "/schools/pay", "/schools/student-loans", "/about", "/data", "/privacy", "/terms", "/support", "/contact"]
-
-# (file prefix, query, row -> path). Ordered by a stable key so new rows mostly land in
-# the last file and earlier files (and their lastmod) stay unchanged.
-KINDS = [
-    ("org", "SELECT ein FROM organizations WHERE latest_filing_year IS NOT NULL ORDER BY ein",
-     lambda r: f"/org/{r[0]}"),
-    ("person", """SELECT id FROM person_clusters
-                  WHERE id NOT IN (SELECT person_id FROM suppressed_people WHERE active AND person_id IS NOT NULL)
-                    AND name_norm NOT IN (SELECT name_norm FROM suppressed_people WHERE active) ORDER BY id""",
-     lambda r: f"/person/{r[0]}"),
-    # A contractor page shows every row with that name; min(id) is its canonical URL.
-    ("contractor", "SELECT min(id) FROM contractors WHERE vendor_key IS NOT NULL GROUP BY vendor_key ORDER BY 1",
-     lambda r: f"/contractor/{r[0]}"),
-    ("filing", "SELECT id FROM filings ORDER BY id",
-     lambda r: f"/filing/{r[0]}"),
-    ("grants", "SELECT ein, tax_year FROM grants WHERE tax_year IS NOT NULL GROUP BY ein, tax_year ORDER BY ein, tax_year",
-     lambda r: f"/org/{r[0]}/grants/{r[1]}"),
-    # Built by loader/funders.py; skipped until its tables exist (REQUIRES below).
-    ("funders", "SELECT DISTINCT recipient_ein FROM org_funders ORDER BY 1", lambda r: f"/org/{r[0]}/funders"),
-    ("similar", "SELECT ein FROM org_profile WHERE ntee_code IS NOT NULL ORDER BY ein", lambda r: f"/org/{r[0]}/similar"),
-    ("funders-like", "SELECT ein FROM org_profile WHERE ntee_code IS NOT NULL ORDER BY ein",
-     lambda r: f"/org/{r[0]}/funders-like"),
-    # Schools (loader/colleges.py).
-    ("institution", "SELECT unitid FROM colleges WHERE NOT closed ORDER BY unitid", lambda r: f"/institution/{r[0]}"),
-    ("institution-payroll", "SELECT DISTINCT unitid FROM college_payroll_years ORDER BY 1",
-     lambda r: f"/institution/{r[0]}/payroll"),
-]
-REQUIRES = {"funders": "org_funders", "similar": "org_profile", "funders-like": "org_profile",
-            "institution": "colleges", "institution-payroll": "college_payroll_years"}
-# Kinds added after launch use smaller files (at most 45,000 URLs); the older kinds keep the protocol's
-# 50,000 so their existing files (and lastmod dates) stay as they are.
-PER_KIND = {"institution": 45000, "institution-payroll": 45000}
-
-# === BEGIN student-loans block (student loan ABS pages) ===
-STATIC_PAGES.append("/student-loans")
-KINDS += [
-    ("student-loan-trust", "SELECT cik FROM student_loan_trusts ORDER BY cik", lambda r: f"/student-loans/trust/{r[0]}"),
-    ("student-loan-issuer", "SELECT slug FROM student_loan_parties ORDER BY slug",
-     lambda r: f"/student-loans/issuer/{r[0]}"),
-]
-REQUIRES.update({"student-loan-trust": "student_loan_trusts", "student-loan-issuer": "student_loan_parties"})
-PER_KIND.update({"student-loan-trust": 45000, "student-loan-issuer": 45000})
-# === END student-loans block ===
+MAX_URLS = 50000
+MAX_BYTES = 45 * 1024 * 1024          # protocol limit is 50 MB uncompressed; stay clear of it
+MAX_INDEX = 50000
+STATE = "_state/state.json"
+GROUPS = ["smk_core", "smk_a", "smk_b", "smk_c"]
+PRIORITY_FIRST = ["pages", "priority-org", "priority-funder", "priority-person"]
+LATE = {"person"}                      # a re-cluster can renumber many people; their URLs go last to IndexNow
+STATIC_PAGES = ["/", "/categories", "/boards", "/schools", "/schools/990s", "/schools/pay", "/schools/student-loans", "/about",
+                "/data", "/privacy", "/terms", "/support", "/contact", "/more", "/get-ideas", "/about/news", "/developers",
+                "/recalls", "/fara", "/fara/registrants", "/fara/principals", "/fara/people", "/energy", "/energy/puc", "/epa",
+                "/epa/cases", "/gleif", "/form5500", "/openpayments", "/pay", "/pay/search", "/today", "/about/daily",
+                "/how-to-spot-a-fake", "/nearby", "/deep", "/top", "/student-loans", "/sellers"]
 
 
-def _write(path, urls) -> str:
-    """Write one gzipped urlset; return a hash of its contents. mtime=0 keeps unchanged files byte-identical."""
-    body = "".join(f"<url><loc>{escape(SITE_URL + u)}</loc></url>\n" for u in urls)
-    with open(path, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as f:
-        f.write(('<?xml version="1.0" encoding="UTF-8"?>\n'
-                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-                 + body + "</urlset>\n").encode("utf-8"))
-    return hashlib.sha1(body.encode("utf-8")).hexdigest()
+# ---------------------------------------------------------------- storage
 
+class Store:
+    """The `sitemaps` container, or a local folder when SITEMAP_DIR is set (tests, dry runs)."""
+
+    def __init__(self):
+        self.dir = os.environ.get("SITEMAP_DIR")
+        self._cc = None
+
+    def _container(self):
+        if self._cc is None:
+            from azure.identity import DefaultAzureCredential, ManagedIdentityCredential
+            from azure.storage.blob import ContainerClient
+            cred = DefaultAzureCredential() if os.environ.get("BLOB_USE_DEFAULT_CREDENTIAL") else ManagedIdentityCredential()
+            self._cc = ContainerClient(os.environ.get("SITEMAP_ACCOUNT_URL", "https://furpstore.blob.core.windows.net"),
+                                       os.environ.get("SITEMAP_CONTAINER", "sitemaps"), credential=cred)
+        return self._cc
+
+    def put(self, name: str, data: bytes) -> None:
+        if self.dir:
+            p = os.path.join(self.dir, name)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p + ".tmp", "wb") as f:
+                f.write(data)
+            os.replace(p + ".tmp", p)
+            return
+        from azure.storage.blob import ContentSettings
+        ctype = "application/gzip" if name.endswith(".gz") else "application/xml" if name.endswith(".xml") else "application/json"
+        self._container().upload_blob(name, data, overwrite=True,
+                                      content_settings=ContentSettings(content_type=ctype, cache_control="public, max-age=3600"))
+
+    def get(self, name: str) -> bytes | None:
+        if self.dir:
+            try:
+                with open(os.path.join(self.dir, name), "rb") as f:
+                    return f.read()
+            except OSError:
+                return None
+        from azure.core.exceptions import ResourceNotFoundError
+        try:
+            return self._container().download_blob(name).readall()
+        except ResourceNotFoundError:
+            return None
+
+    def delete(self, name: str) -> None:
+        if self.dir:
+            try:
+                os.remove(os.path.join(self.dir, name))
+            except OSError:
+                pass
+            return
+        from azure.core.exceptions import ResourceNotFoundError
+        try:
+            self._container().delete_blob(name)
+        except ResourceNotFoundError:
+            pass
+
+    def names(self, prefix: str = "") -> list[str]:
+        if self.dir:
+            out = []
+            for root, _, files in os.walk(self.dir):
+                for f in files:
+                    out.append(os.path.relpath(os.path.join(root, f), self.dir))
+            return [n for n in out if n.startswith(prefix)]
+        return [b.name for b in self._container().list_blobs(name_starts_with=prefix)]
+
+
+# ---------------------------------------------------------------- kinds
+
+def all_kinds():
+    kinds, static = [], list(STATIC_PAGES)
+    for g in GROUPS:
+        try:
+            m = importlib.import_module(f"loader.{g}")
+        except ModuleNotFoundError as e:
+            if e.name != f"loader.{g}":
+                raise
+            continue
+        kinds += getattr(m, "KINDS", [])
+        static += getattr(m, "STATIC", [])
+    names = [k.name for k in kinds]
+    dup = {n for n in names if names.count(n) > 1}
+    if dup:
+        raise SystemExit(f"duplicate sitemap kinds: {sorted(dup)}")
+    return kinds, list(dict.fromkeys(static))
+
+
+def _wrap(k) -> str:
+    """The kind's SQL with the cross-reference counts joined in and richness-tier ordering applied."""
+    if k.xkind:
+        return (f"SELECT t.*, x.d, coalesce(x.n, 0) FROM ({k.sql}) t "
+                f"LEFT JOIN sm_xmax x ON x.kind = {_lit(k.xkind)} AND x.key = t.xkey "
+                f"ORDER BY least(coalesce(x.n, 0), 3) DESC, t.sk")
+    return f"SELECT t.*, NULL::date, 0 FROM ({k.sql}) t ORDER BY t.sk"
+
+
+def _lit(s: str) -> str:
+    return "'" + s.replace("'", "''") + "'"
+
+
+_FB: dict = {}
+
+
+def _fallback(conn, k, kinds_state, today) -> date:
+    f = k.fallback
+    if f and f.lstrip().upper().startswith("SELECT"):
+        if f not in _FB:
+            _FB[f] = conn.execute(f).fetchone()[0]
+        v = _FB[f]
+        if isinstance(v, datetime):
+            v = v.date()
+        if v:
+            return min(v, today)
+    elif f:
+        return min(date.fromisoformat(f), today)
+    first = kinds_state.setdefault(k.name, {}).setdefault("first", today.isoformat())
+    return date.fromisoformat(first)
+
+
+# ---------------------------------------------------------------- build
 
 _LOC = re.compile(r"<loc>([^<]+)</loc>")
 
 
-def _locs(path) -> set[str]:
-    """The URLs in a previously written urlset (already XML-escaped, which is fine for comparing)."""
-    with gzip.open(path, "rt", encoding="utf-8") as f:
-        return set(_LOC.findall(f.read()))
+def _gz(text: str) -> bytes:
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as f:
+        f.write(text.encode("utf-8"))
+    return buf.getvalue()
 
 
-def run(status) -> list[str]:
+def _urlset(entries: list[str]) -> str:
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            + "".join(entries) + "</urlset>\n")
+
+
+class _Say:
+    phase = ""
+
+    def emit(self, msg):
+        print(msg, flush=True)
+
+
+def run(status=None, only: set[str] | None = None) -> list[str]:
+    status = status or _Say()
     status.phase = "sitemap"
-    tmp = DATA_DIR / "sitemaps.tmp"
-    shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True)
-    try:
-        previous = json.loads((OUT / "lastmod.json").read_text())
-    except (OSError, ValueError):
-        previous = {}
-    today = date.today().isoformat()
-    hashes: dict[str, str] = {}
+    store = Store()
+    raw = store.get(STATE)
+    state = json.loads(raw) if raw else {}
+    prev: dict = state.get("files", {})
+    kinds_state: dict = state.get("kinds", {})
+    have_previous = bool(prev)
+    today = date.today()
+    files: dict[str, dict] = {} if not only else {n: v for n, v in prev.items()}
     counts: dict[str, int] = {}
-    # New URLs by kind. Only files whose contents changed are compared with their previous
-    # version; with no previous sitemap at all, nothing counts as new (it would be everything).
     added: dict[str, list[str]] = {}
-    have_previous = OUT.exists()
+    rewritten = [0]
 
-    def write(name: str, kind: str, paths: list[str]) -> None:
-        hashes[name] = _write(tmp / name, paths)
-        if have_previous and previous.get(name, {}).get("sha1") != hashes[name]:
-            old = _locs(OUT / name) if (OUT / name).exists() else set()
-            added.setdefault(kind, []).extend(u for u in (escape(SITE_URL + p) for p in paths) if u not in old)
+    def emit_file(name, kind, entries, locs, newest):
+        body = _urlset(entries)
+        sha = hashlib.sha1(body.encode("utf-8")).hexdigest()
+        old = prev.get(name)
+        if not old or old.get("sha1") != sha:
+            data = _gz(body)
+            if have_previous and old:
+                prior = store.get(name)
+                seen = set(_LOC.findall(gzip.decompress(prior).decode("utf-8"))) if prior else set()
+                added.setdefault(kind, []).extend(u for u in locs if u not in seen)
+            elif have_previous:
+                added.setdefault(kind, []).extend(locs)
+            store.put(name, data)
+            rewritten[0] += 1
+        stamp = newest if newest != date.min else (date.fromisoformat(old["lastmod"]) if old and old.get("sha1") == sha else today)
+        files[name] = {"sha1": sha, "lastmod": stamp.isoformat(), "n": len(entries), "kind": kind}
 
-    from app import boards
-    write("pages.xml.gz", "pages", STATIC_PAGES + [f"/boards/{b.slug}" for b in boards.visible()])
+    kinds, static = all_kinds()
+    with db.connect() as conn:
+        if not only:
+            _priority(conn, status, emit_file, today, static)
+        conn.execute("DROP TABLE IF EXISTS sm_xmax")
+        conn.execute("CREATE TEMP TABLE sm_xmax AS SELECT src_kind AS kind, src_key AS key, max(added)::date AS d, "
+                     "count(DISTINCT dst_kind) AS n FROM xlinks GROUP BY 1, 2")
+        conn.execute("CREATE INDEX ON sm_xmax (kind, key)")
+        conn.execute("ANALYZE sm_xmax")
+        for k in kinds:
+            if only and k.name not in only:
+                continue
+            if any(not conn.execute("SELECT to_regclass(%s) IS NOT NULL", (t,)).fetchone()[0] for t in k.requires):
+                status.emit(f"sitemap: {k.name} skipped (missing {k.requires})")
+                continue
+            fb = _fallback(conn, k, kinds_state, today)
+            before = rewritten[0]
+            n = total = 0
+            entries: list[str] = []
+            locs: list[str] = []
+            size = 0
+            newest = date.min
+
+            def flush():
+                nonlocal n, entries, locs, size, newest
+                if entries:
+                    n += 1
+                    emit_file(f"{k.name}-{n:05d}.xml.gz", k.name, entries, locs, newest)
+                entries, locs, size, newest = [], [], 0, date.min
+
+            with conn.cursor(name="sm_" + re.sub("[^a-z0-9]", "_", k.name)) as cur:
+                cur.itersize = 20000
+                cur.execute(_wrap(k))
+                for r in cur:
+                    p = k.path(r)
+                    if not p:
+                        continue
+                    own, xd = r[-4], r[-2]
+                    d = max([x for x in (own, xd) if x and x.year >= 1990], default=fb)
+                    d = min(d, today)
+                    loc = escape(SITE_URL + p)
+                    line = f"<url><loc>{loc}</loc><lastmod>{d.isoformat()}</lastmod></url>\n"
+                    if len(entries) >= k.per_file or size + len(line) > MAX_BYTES:
+                        flush()
+                    entries.append(line)
+                    locs.append(loc)
+                    size += len(line)
+                    newest = max(newest, d)
+                    total += 1
+                flush()
+            counts[k.name] = total
+            kinds_state.setdefault(k.name, {})["count"] = total
+            status.emit(f"sitemap: {k.name}: {total:,} URLs in {n} files, {rewritten[0] - before} rewritten")
+
+    pages_n = len(static)
+    if not only:
+        _index(store, files, today)
+        stale = set(prev) - set(files)
+        for name in stale:
+            store.delete(name)
+    state = {"files": files, "kinds": kinds_state, "built": datetime.now().isoformat(timespec="seconds")}
+    store.put(STATE, json.dumps(state, sort_keys=True).encode())
+    new = sum(len(v) for v in added.values())
+    status.emit(f"sitemap: {len(files)} files, {sum(counts.values()) + pages_n:,} URLs, {rewritten[0]} files rewritten, {new:,} new URLs")
+    order = PRIORITY_FIRST + [k.name for k in kinds if k.name not in LATE] + sorted(LATE)
+    return [u.replace("&amp;", "&") for k in sorted(added, key=lambda k: order.index(k) if k in order else len(order))
+            for u in added[k]]
+
+
+def _priority(conn, status, emit_file, today, static):
+    from app import slugs, top
+    emit_file("pages.xml.gz", "pages",
+              [f"<url><loc>{escape(SITE_URL + u)}</loc></url>\n" for u in static + _boards_pages()],
+              [escape(SITE_URL + u) for u in static + _boards_pages()], date.min)
     try:
         from loader import priority
         priority.build()
     except Exception as e:  # noqa: BLE001 - last night's list stands; the sitemap still builds
         status.emit(f"sitemap: priority pages not rebuilt ({e})")
-    with db.connect() as conn:
-        if conn.execute("SELECT to_regclass('priority_pages') IS NOT NULL").fetchone()[0]:
-            from app import top
-            seen: set[str] = set()          # a URL appears in one file only (an organization can be both a top org and a top funder)
-            for kind, slug_kind in (("org", "org"), ("funder", "org"), ("person", "person")):
-                rows = conn.execute("SELECT ident, name FROM priority_pages WHERE kind = %s ORDER BY rank",
-                                    (kind,)).fetchall()
-                hub = [f"/top/{kind}/{p}" for p, _, _ in top.pages(len(rows))]
-                paths = [x for x in hub + [_slugs.canonical(slug_kind, i, n) for i, n in rows] if x not in seen]
-                seen.update(paths)
-                write(f"priority-{kind}.xml.gz", f"priority-{kind}", paths)
-        for kind, sql, path in KINDS:
-            need = REQUIRES.get(kind)
-            if need and not conn.execute("SELECT to_regclass(%s) IS NOT NULL", (need,)).fetchone()[0]:
-                continue
-            with conn.cursor(name=f"sitemap_{kind.replace('-', '_')}") as cur:
-                per = PER_KIND.get(kind, PER_FILE)
-                cur.itersize = per
-                cur.execute(sql)
-                n = total = 0
-                while rows := cur.fetchmany(per):
-                    n += 1
-                    total += len(rows)
-                    name = f"{kind}-{n:04d}.xml.gz"
-                    write(name, kind, [path(r) for r in rows])
-                counts[kind] = total
-
-    lastmod = {name: {"sha1": h, "lastmod": previous[name]["lastmod"]
-                      if previous.get(name, {}).get("sha1") == h else today}
-               for name, h in hashes.items()}
-    (tmp / "lastmod.json").write_text(json.dumps(lastmod, indent=0, sort_keys=True))
-    # /sitemap.xml (the one submitted to search engines): the hub pages and the priority pages only (owner,
-    # 2026-10-30). /sitemaps/all.xml: every file, priority ones included, for when the priority set is indexed.
-    for index, names in (("sitemap.xml", [n for n in hashes if n == "pages.xml.gz" or n.startswith("priority-")]),
-                         ("all.xml", list(hashes))):
-        with open(tmp / index, "w", encoding="utf-8") as f:
-            f.write('<?xml version="1.0" encoding="UTF-8"?>\n'
-                    '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n')
-            for name in names:
-                f.write(f"<sitemap><loc>{SITE_URL}/sitemaps/{name}</loc><lastmod>{lastmod[name]['lastmod']}</lastmod></sitemap>\n")
-            f.write("</sitemapindex>\n")
-    for p in tmp.iterdir():
-        p.chmod(0o644)
-    tmp.chmod(0o755)
-    old = DATA_DIR / "sitemaps.old"
-    shutil.rmtree(old, ignore_errors=True)
-    if OUT.exists():
-        OUT.rename(old)
-    os.rename(tmp, OUT)
-    shutil.rmtree(old, ignore_errors=True)
-    changed = sum(1 for v in lastmod.values() if v["lastmod"] == today)
-    new = sum(len(v) for v in added.values())
-    status.emit(f"sitemap: {len(hashes)} files, {sum(counts.values()) + len(STATIC_PAGES):,} URLs "
-                f"({', '.join(f'{k} {v:,}' for k, v in counts.items())}); {changed} changed today, {new:,} new URLs")
-    # Most useful first: a re-cluster can renumber many person pages, so they go last.
-    order = ["pages", "priority-org", "priority-funder", "priority-person", "filing", "org", "institution", "institution-payroll", "contractor", "grants", "funders",
-             "similar", "funders-like", "student-loan-trust",
-             "student-loan-issuer", "person"]
-    return [u.replace("&amp;", "&") for k in sorted(added, key=lambda k: order.index(k) if k in order else len(order))
-            for u in added[k]]
-
-# FEC campaign contributions (app/politics.py): the hub, committees and donors of $10,000+ in a cycle.
-STATIC_PAGES.extend(["/more", "/get-ideas"])
-if __import__("os").environ.get("POLITICS_PUBLIC") == "1":
-    STATIC_PAGES.extend(["/politics", "/politics/donors"])
-    KINDS += [
-        ("politics-committee", "SELECT DISTINCT cmte_id FROM fec_committee_totals ORDER BY 1",
-         lambda r: f"/politics/committee/{r[0]}"),
-        ("politics-donor", "SELECT DISTINCT coalesce(zip5, '00000'), name_norm FROM fec_donor_totals ORDER BY 1, 2",
-         lambda r: "/politics/donor/{}/{}".format(r[0], "-".join(__import__("re").sub("[^a-z0-9]+", " ", r[1]).split()))),
-    ]
-REQUIRES.update({"politics-committee": "fec_committee_totals", "politics-donor": "fec_donor_totals"})
-
-if __import__("os").environ.get("FEDSPEND_PUBLIC") == "1":
-    STATIC_PAGES.append("/federal-spending")
-
-if __import__("os").environ.get("SEC_PUBLIC") == "1":
-    STATIC_PAGES.append("/corporate")
-    KINDS += [
-        ("corporate-company", "SELECT DISTINCT ltrim(issuer_cik, '0') FROM sec_insider_filings WHERE issuer_cik IS NOT NULL ORDER BY 1",
-         lambda r: f"/corporate/company/{r[0]}"),
-        ("corporate-insider", "SELECT DISTINCT ltrim(key, '0') FROM sec_person_links WHERE source = 'insider' ORDER BY 1",
-         lambda r: f"/corporate/insider/{r[0]}"),
-    ]
-    REQUIRES.update({"corporate-company": "sec_insider_filings", "corporate-insider": "sec_person_links"})
-    # Private funds (Form ADV, app/adv.py) with at least two years of reports and $1 million at some point.
-    KINDS += [("corporate-fund", "SELECT fund_id FROM adv_funds WHERE fund_id ~ '^805-[0-9]+$' GROUP BY fund_id "
-               "HAVING count(DISTINCT year) >= 2 AND max(gav) >= 1000000 ORDER BY 1",
-               lambda r: f"/corporate/fund/{r[0]}")]
-    REQUIRES["corporate-fund"] = "adv_funds"
-
-if __import__("os").environ.get("LDA_PUBLIC") == "1":
-    STATIC_PAGES.append("/lobbying")
-    KINDS += [("lobbying-client", "SELECT DISTINCT client_id FROM lda_filings ORDER BY 1",
-               lambda r: f"/lobbying/client/{r[0]}"),
-              ("lobbying-firm", "SELECT DISTINCT registrant_id FROM lda_filings ORDER BY 1",
-               lambda r: f"/lobbying/firm/{r[0]}")]
-    KINDS += [("lobbying-lobbyist", "SELECT DISTINCT lobbyist_id FROM lda_activity_lobbyists ORDER BY 1",
-               lambda r: f"/lobbying/lobbyist/{r[0]}")]
-    REQUIRES.update({"lobbying-client": "lda_filings", "lobbying-firm": "lda_filings",
-                     "lobbying-lobbyist": "lda_activity_lobbyists"})
-
-STATIC_PAGES.append("/about/news")
-STATIC_PAGES.append("/developers")      # the API and MCP server for AI assistants (owner, 2026-10-27)
+    if conn.execute("SELECT to_regclass('priority_pages') IS NOT NULL").fetchone()[0]:
+        seen: set[str] = set()
+        for kind, slug_kind in (("org", "org"), ("funder", "org"), ("person", "person")):
+            rows = conn.execute("SELECT ident, name FROM priority_pages WHERE kind = %s ORDER BY rank", (kind,)).fetchall()
+            hub = [f"/top/{kind}/{p}" for p, _, _ in top.pages(len(rows))]
+            paths = [x for x in hub + [slugs.canonical(slug_kind, i, n) for i, n in rows] if x not in seen]
+            seen.update(paths)
+            emit_file(f"priority-{kind}.xml.gz", f"priority-{kind}",
+                      [f"<url><loc>{escape(SITE_URL + u)}</loc></url>\n" for u in paths],
+                      [escape(SITE_URL + u) for u in paths], date.min)
 
 
-# === Readable entity URLs (owner, 2026-10-21) ===
-# Entity pages are listed under their slug URLs (app/slugs.py), every one of them (owner, 2026-10-25: no gradual
-# rollout), split into files of PER_FILE. Pages with almost no data are left out (and carry noindex) until they
-# have more.
-from app import slugs as _slugs  # noqa: E402
+def _boards_pages():
+    from app import boards
+    return [f"/boards/{b.slug}" for b in boards.visible()]
 
 
-def _entity(kind, sql, slug_kind):
-    return (kind, sql, lambda r: _slugs.canonical(slug_kind, r[0], r[1]))
+def _index(store, files, today):
+    names = [n for n in files if n == "pages.xml.gz" or n.startswith("priority-")]
+    names = sorted(names, key=lambda n: (PRIORITY_FIRST.index(n.split(".")[0]) if n.split(".")[0] in PRIORITY_FIRST else 9, n))
+    names += sorted(n for n in files if n not in names)
+    chunks = [names[i:i + MAX_INDEX] for i in range(0, len(names), MAX_INDEX)] or [[]]
+    for i, chunk in enumerate(chunks, 1):
+        out = ['<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n']
+        out += [f"<sitemap><loc>{SITE_URL}/sitemaps/{n}</loc><lastmod>{files[n]['lastmod']}</lastmod></sitemap>\n" for n in chunk]
+        out.append("</sitemapindex>\n")
+        store.put("sitemap.xml" if i == 1 else f"sitemap-{i}.xml", "".join(out).encode())
+    if len(chunks) > 1:
+        print(f"sitemap: {len(names)} files need {len(chunks)} index files: list sitemap-2.xml ... in robots.txt and Search Console", flush=True)
+    store.put("all.xml", store.get("sitemap.xml") or b"")
 
 
-_ENTITY = {
-    "org": _entity("org", """SELECT ein, name FROM organizations WHERE latest_filing_year IS NOT NULL ORDER BY ein""",
-                   "org"),
-    "person": _entity("person", """SELECT id, display_name FROM person_clusters
-                                   WHERE NOT is_institution AND NOT (n_filings < 2 AND coalesce(max_comp, 0) = 0)
-                                     AND id NOT IN (SELECT person_id FROM suppressed_people WHERE active AND person_id IS NOT NULL)
-                                     AND name_norm NOT IN (SELECT name_norm FROM suppressed_people WHERE active)
-                                   ORDER BY id""", "person"),
-    # The page's canonical id is the lowest id of the vendor_key group and its slug the name on that row (2026-12-11: the old
-    # per-name_norm grouping listed ids the page redirects away from).
-    "contractor": _entity("contractor", """SELECT DISTINCT ON (vendor_key) id, name_raw FROM contractors
-                                           WHERE vendor_key IS NOT NULL AND name_norm <> '' ORDER BY vendor_key, id""", "contractor"),
-    "institution": _entity("institution", "SELECT unitid, name FROM colleges WHERE NOT closed ORDER BY unitid",
-                           "institution"),
-    "student-loan-trust": _entity("student-loan-trust", "SELECT cik, name FROM student_loan_trusts ORDER BY cik", "trust"),
-    "politics-committee": _entity("politics-committee", """SELECT DISTINCT ON (t.cmte_id) t.cmte_id, c.name
-                                  FROM fec_committee_totals t LEFT JOIN fec_committees c ON c.cmte_id = t.cmte_id
-                                  ORDER BY t.cmte_id, c.cycle DESC""", "committee"),
-    "corporate-company": _entity("corporate-company", """SELECT DISTINCT ON (issuer_cik) ltrim(issuer_cik, '0'), issuer_name
-                                 FROM sec_insider_filings WHERE issuer_cik IS NOT NULL ORDER BY issuer_cik, filing_date DESC""",
-                                 "company"),
-    "corporate-insider": _entity("corporate-insider", """SELECT DISTINCT ON (o.owner_cik) ltrim(o.owner_cik, '0'), o.owner_name
-                                 FROM sec_person_links l JOIN sec_insider_owners o ON o.owner_cik = l.key
-                                 WHERE l.source = 'insider' ORDER BY o.owner_cik""", "insider"),
-    "lobbying-client": _entity("lobbying-client", """SELECT DISTINCT ON (client_id) client_id, client_name FROM lda_filings
-                               ORDER BY client_id, dt_posted DESC NULLS LAST""", "client"),
-    "lobbying-firm": _entity("lobbying-firm", """SELECT DISTINCT ON (registrant_id) registrant_id, registrant_name FROM lda_filings
-                             ORDER BY registrant_id, dt_posted DESC NULLS LAST""", "firm"),
-}
-_ENTITY["lobbying-lobbyist"] = _entity("lobbying-lobbyist", """SELECT DISTINCT ON (lobbyist_id) lobbyist_id, name
-                                       FROM lda_activity_lobbyists ORDER BY lobbyist_id""", "lobbyist")
-KINDS[:] = [_ENTITY.get(k[0], k) for k in KINDS]
+# ---------------------------------------------------------------- check and counts
 
-# Food recalls (app/recalls.py): the hub and firms with at least two recalls (single-recall firms carry noindex).
-STATIC_PAGES.append("/recalls")
-from app.recalls import CATEGORIES as _RECALL_CATEGORIES  # noqa: E402
-STATIC_PAGES.extend(f"/recalls/{slug}" for slug in _RECALL_CATEGORIES)
-STATIC_PAGES.extend(["/fara", "/fara/registrants", "/fara/principals", "/fara/people"])
-STATIC_PAGES.extend(["/energy", "/energy/puc", "/epa", "/epa/cases", "/gleif"])      # the 2026-12-07 hubs; entity pages are the long tail (not listed)
-STATIC_PAGES.extend(["/form5500", "/openpayments", "/pay", "/pay/search"])
-KINDS.append(_entity("recall-firm", "SELECT firm_id, name FROM food_recall_firms WHERE recalls >= 2 ORDER BY firm_id",
-                     "recallfirm"))
-REQUIRES["recall-firm"] = "food_recall_firms"
-
-# The day's finds (app/ideas.py): /today, the About index, and one page per nightly pool.
-STATIC_PAGES += ["/today", "/about/daily"]
-KINDS.append(("today", "SELECT DISTINCT pool FROM home_ideas WHERE pool IS NOT NULL ORDER BY 1",
-              lambda r: f"/today/{r[0].isoformat()}"))
-REQUIRES["today"] = "home_ideas"
-
-# Hubs and guides (owner, 2026-10-30): the fake-VC check, Nearby + Similar, deep queries and the /top hub.
-STATIC_PAGES += ["/how-to-spot-a-fake", "/nearby", "/deep", "/top"]
+def _noindex(headers, html: str) -> bool:
+    if "noindex" in headers.get("x-robots-tag", "").lower():
+        return True
+    return any("noindex" in m.lower() for m in re.findall(r'<meta[^>]+name=["\']robots["\'][^>]*>', html[:60000], re.I))
 
 
-# Selling stockholders in SEC resale filings (loader/sellers.py): the hub, every issuer with a selling-holder table, and holders at two or more issuers.
-STATIC_PAGES.append("/sellers")
-KINDS += [("sellers-issuer", "SELECT DISTINCT cik FROM sellers.holders WHERE cik IS NOT NULL ORDER BY 1", lambda r: f"/sellers/issuer/{r[0]}"),
-          ("sellers-holder", "SELECT name_norm FROM sellers.frequent ORDER BY name_norm",
-           lambda r: "/sellers/holder?key=" + __import__("urllib.parse", fromlist=["quote"]).quote(r[0], safe=""))]
-REQUIRES.update({"sellers-issuer": "sellers.holders", "sellers-holder": "sellers.frequent"})
+def check(n: int = 20, base: str = "http://127.0.0.1:8000", per_kind: int = 0, kinds: set[str] | None = None) -> int:
+    """Fetch random URLs from different child files; each must be 200, not redirect, not noindex."""
+    import httpx
+    store = Store()
+    state = json.loads(store.get(STATE) or b"{}")
+    names = [x for x, v in state.get("files", {}).items() if not kinds or v["kind"] in kinds]
+    by_kind: dict[str, list[str]] = {}
+    for x in names:
+        by_kind.setdefault(state["files"][x]["kind"], []).append(x)
+    picks: list[tuple[str, str]] = []
+    if per_kind:
+        for kind, fs in by_kind.items():
+            for f in random.sample(fs, min(len(fs), per_kind)):
+                picks.append((kind, f))
+    else:
+        for f in random.sample(names, min(len(names), n)):
+            picks.append((state["files"][f]["kind"], f))
+    bad = 0
+    tested = 0
+    with httpx.Client(base_url=base, timeout=60, follow_redirects=False,
+                      headers={"Host": SITE_URL.split("//")[1], "X-Forwarded-Proto": "https", "User-Agent": "FURP sitemap check"}) as c:
+        for kind, f in picks:
+            data = store.get(f)
+            urls = [u.replace("&amp;", "&") for u in _LOC.findall(gzip.decompress(data).decode())]
+            url = random.choice(urls)
+            path = url.replace(SITE_URL, "")
+            try:
+                r = c.get(path)
+                problem = (f"status {r.status_code} -> {r.headers.get('location', '')}" if r.status_code != 200
+                           else "noindex" if _noindex(r.headers, r.text) else "")
+            except Exception as e:  # noqa: BLE001
+                problem = f"error {type(e).__name__}"
+            tested += 1
+            if problem:
+                bad += 1
+            print(("FAIL " if problem else "ok   ") + f"{kind:22} {f:34} {path[:90]} {problem}", flush=True)
+    print(f"checked {tested}, failed {bad}")
+    return bad
+
+
+def counts():
+    state = json.loads(Store().get(STATE) or b"{}")
+    by: dict[str, list[int]] = {}
+    for v in state.get("files", {}).values():
+        c = by.setdefault(v["kind"], [0, 0])
+        c[0] += v["n"]
+        c[1] += 1
+    for k, (u, f) in sorted(by.items()):
+        print(f"{k:28} {u:>12,} URLs {f:>5} files")
+    print(f"{'TOTAL':28} {sum(v[0] for v in by.values()):>12,} URLs {sum(v[1] for v in by.values()):>5} files")
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
+    args = sys.argv[2:]
+    def opt(name, default=None):
+        return args[args.index(name) + 1] if name in args else default
+    if cmd == "run":
+        o = opt("--only")
+        run(only=set(o.split(",")) if o else None)
+    elif cmd == "check":
+        sys.exit(1 if check(int(opt("--n", 20)), opt("--base", "http://127.0.0.1:8000"), int(opt("--per-kind", 0)),
+                            set(opt("--only").split(",")) if opt("--only") else None) else 0)
+    elif cmd == "counts":
+        counts()

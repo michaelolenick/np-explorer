@@ -1,6 +1,6 @@
 {% set page_path = "/brain/" %}
 {% set page_title = "Item" %}
-{% set robots = "noindex" %}
+{% set robots = none if public else "noindex" %}
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ item.title }}</h1>

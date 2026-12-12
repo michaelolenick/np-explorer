@@ -4,7 +4,6 @@
 {% set seo = {"jsonld": seo_ld("Organization", a.name or "Assignee", page_path, assignee=a.assignee_id, address={"addressLocality": a.city, "addressRegion": a.state, "addressCountry": a.country})} %}
 {% set wide = true %}
 {% set nav_section = "/more" %}
-{% set robots = "noindex, follow" if (a.n_patents or 0) < 2 else none %}
 {% extends "base.html" %}
 {% block content %}
 <p class="muted">Patents &middot; assignee</p>
