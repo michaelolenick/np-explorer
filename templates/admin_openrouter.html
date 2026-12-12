@@ -15,7 +15,7 @@ Backup calls so far today: {{ used }} of {{ cap }}.</p>
 <h2>Why FURP uses OpenRouter at all</h2>
 <p>{{ why_general }}</p>
 <h2>Recent requests, and why each one</h2>
-{% for a in asks %}<div class="card"><p><strong>{{ a.at.strftime("%Y-%m-%d %H:%M") }} UTC &mdash; {{ a.what }}</strong></p>
+{% for a in asks %}<div class="card"><p><strong>{{ a.at.strftime("%Y-%m-%d %H:%M") }} UTC - {{ a.what }}</strong></p>
 <p>{{ a.why or "No further detail recorded." }}</p>{% if a.detail %}<pre>{{ a.detail }}</pre>{% endif %}</div>
 {% else %}<p class="muted">No requests recorded yet.</p>{% endfor %}
 {% endblock %}

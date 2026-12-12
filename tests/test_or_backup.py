@@ -27,7 +27,7 @@ def test_looks_human(monkeypatch):
 def test_backup_only_for_people_under_cap_and_with_off_switch(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENROUTER_APPROVAL_DIR", str(tmp_path))
     monkeypatch.setattr(g, "_used_today", lambda: 0)
-    monkeypatch.setattr(g, "ask_owner", lambda what: True)
+    monkeypatch.setattr(g, "ask_owner", lambda what, *a: True)
     assert not g.backup_ok()                                           # default: not flagged human
     tok = g.human.set(True)
     try:
