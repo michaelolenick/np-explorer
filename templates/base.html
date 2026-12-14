@@ -69,6 +69,7 @@
 <script src="{{ src }}{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" defer></script>
 {%- endfor %}
 {%- endif %}
+{%- if request is defined and request.state.chat_add %}<meta name="furp-chat" content="{{ request.state.chat_add | tojson | forceescape }}">{% endif %}
 </head>
 {#- Every page uses the same column, so all pages share the same side margins: the wide layout capped at 880px
     ("wide contained"). The owner asked for this twice (2026-10-20, 2026-10-21); tests/test_layout.py checks a sample

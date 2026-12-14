@@ -2110,4 +2110,6 @@ class CleanPath:
 
 app.add_middleware(OldDomain)
 app.add_middleware(CleanPath)
-app.add_middleware(HeadAsGet)  # added last = outermost
+app.add_middleware(HeadAsGet)
+from app.edgecache import EdgeCache  # noqa: E402  (Cache-Control for Cloudflare, owner 2026-12-14)
+app.add_middleware(EdgeCache)  # added last = outermost: sees every response's final headers

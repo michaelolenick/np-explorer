@@ -9,6 +9,36 @@
     document.cookie = "furp_js=1; path=/; max-age=31536000; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
   } catch (e) { /* cookies off: no AI answers, the plain search still works */ }
 
+  // Two cookies the server used to set on every public page are set here instead: a Set-Cookie header keeps Cloudflare from caching a page.
+  // ssv = the analytics visitor id; furp_chat = the "viewed ..." context the plain-English chat reads (same format as app/chat.py).
+  try {
+    var secure = location.protocol === "https:" ? "; Secure" : "";
+    if (!/(?:^|; )ssv=/.test(document.cookie) && window.crypto && crypto.getRandomValues) {
+      var rnd = new Uint8Array(16); crypto.getRandomValues(rnd);
+      var vid = Array.prototype.map.call(rnd, function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+      document.cookie = "ssv=" + vid + "; path=/; max-age=31536000; SameSite=Lax" + secure;
+    }
+    var cm = document.querySelector('meta[name="furp-chat"]');
+    if (cm) {
+      var add = JSON.parse(cm.getAttribute("content")), turns = [];
+      var m = document.cookie.match(/(?:^|; )furp_chat=([^;]*)/);
+      if (m) {
+        try { turns = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/^"|"$/g, "").replace(/-/g, "+").replace(/_/g, "/"))))); } catch (e) { turns = []; }
+      }
+      var last = turns[turns.length - 1];
+      if (!(last && last.k === add.k && last.id === add.id && last.t === add.t && last.q === add.q)) {
+        turns.push(add);
+        var enc = "";
+        while (turns.length) {
+          enc = btoa(unescape(encodeURIComponent(JSON.stringify(turns)))).replace(/\+/g, "-").replace(/\//g, "_");
+          if (enc.length <= 3500) break;
+          turns.shift();
+        }
+        document.cookie = "furp_chat=" + enc + "; path=/; SameSite=Lax" + secure;
+      }
+    }
+  } catch (e) { /* cookies off: the visit simply isn't remembered */ }
+
   // --- Year tabs --------------------------------------------------------------
 
   function selectTab(person, key, href, updateUrl) {
