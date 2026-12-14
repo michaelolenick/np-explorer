@@ -247,3 +247,18 @@ server {
     }
     location / { return 301 https://furp.org$request_uri; }
 }
+
+# 2026-12-14 (owner): a request whose Host is not one of ours (the bare IP, a stranger's domain pointed at us) gets nothing.
+# Port 80: connection closed with no reply (444). Port 443: TLS handshake refused when the name asked for is not ours (no certificate shown).
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    return 444;
+}
+server {
+    listen 443 ssl http2 default_server;
+    listen [::]:443 ssl http2 default_server;
+    server_name _;
+    ssl_reject_handshake on;
+}
