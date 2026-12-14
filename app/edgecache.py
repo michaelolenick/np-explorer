@@ -60,11 +60,13 @@ class EdgeCache:
                 return await send(message)
             status = message["status"]
             base = [(k, v) for k, v in message["headers"] if k not in (b"cache-control", b"x-accel-expires")]
+            own = next((v for k, v in message["headers"] if k == b"cache-control"), b"")
             if not private:
                 stripped = [(k, v) for k, v in base
                             if not (k == b"set-cookie" and v.split(b"=", 1)[0].strip().decode("latin-1") in PASSIVE_COOKIES)]
                 if status in (200, 301, 308) and not any(k == b"set-cookie" for k, _ in stripped):
                     return await send({**message, "headers": stripped + [(b"cache-control", PUBLIC), (b"x-accel-expires", b"900")]})
-            await send({**message, "headers": base + [(b"cache-control", PRIVATE)]})
+            keep = own if b"no-store" in own else PRIVATE          # a page that already says no-store keeps its own header
+            await send({**message, "headers": base + [(b"cache-control", keep)]})
 
         await self.app(scope, receive, wrapped)
