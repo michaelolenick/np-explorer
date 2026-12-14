@@ -67,6 +67,8 @@ server {
     location ~ ^/(person|org|filing|contractor|patent)/ {
         limit_req zone=np_ceiling2 burst=600 nodelay;
         limit_req zone=np_fakebot burst=20 nodelay;
+        if ($np_selfref_nojs) { return 403; }          # np_selfref_nojs (np-limits.conf)
+        limit_req zone=np_cold burst=160 nodelay;       # np_cold (np-limits.conf)
         limit_req zone=np_crawl burst=100 nodelay;
         limit_req zone=np_dc_ip burst=10 nodelay;       # data centers: 10 a minute per IP, 60 per network (np-limits.conf)
         limit_req zone=np_dc_asn burst=30 nodelay;
@@ -92,6 +94,8 @@ server {
     location ~ ^/(search|person/|contractors|ask|api/search|api/person/) {
         limit_req zone=np_ceiling2 burst=600 nodelay;
         limit_req zone=np_fakebot burst=20 nodelay;
+        if ($np_selfref_nojs) { return 403; }          # np_selfref_nojs (np-limits.conf)
+        limit_req zone=np_cold burst=160 nodelay;       # np_cold (np-limits.conf)
         limit_req zone=np_crawl burst=100 nodelay;
         limit_req zone=np_dc_ip burst=10 nodelay;       # data centers: 10 a minute per IP, 60 per network (np-limits.conf)
         limit_req zone=np_dc_asn burst=30 nodelay;
@@ -106,6 +110,8 @@ server {
         client_body_timeout 600s;
         limit_req zone=np_ceiling2 burst=600 nodelay;
         limit_req zone=np_fakebot burst=20 nodelay;
+        if ($np_selfref_nojs) { return 403; }          # np_selfref_nojs (np-limits.conf)
+        limit_req zone=np_cold burst=160 nodelay;       # np_cold (np-limits.conf)
         proxy_pass http://np_explorer;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -124,6 +130,8 @@ server {
     location / {
         limit_req zone=np_ceiling2 burst=600 nodelay;
         limit_req zone=np_fakebot burst=20 nodelay;
+        if ($np_selfref_nojs) { return 403; }          # np_selfref_nojs (np-limits.conf)
+        limit_req zone=np_cold burst=160 nodelay;       # np_cold (np-limits.conf)
         limit_req zone=np_crawl burst=100 nodelay;
         limit_req zone=np_dc_ip burst=10 nodelay;       # data centers: 10 a minute per IP, 60 per network (np-limits.conf)
         limit_req zone=np_dc_asn burst=30 nodelay;
