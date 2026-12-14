@@ -22,7 +22,7 @@ TAG = "np-cf"
 
 
 def fetch(u: str) -> list[str]:
-    raw = urllib.request.urlopen(u, timeout=30).read().decode().split()
+    raw = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "curl/8.5.0 (FURP cf_refresh)"}), timeout=30).read().decode().split()
     return [str(ipaddress.ip_network(x)) for x in raw]
 
 
