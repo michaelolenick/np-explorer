@@ -21,7 +21,7 @@
     and Analytics records the page as "(not set)" (2026-10-22). -#}
 <title>{% block title %}{{ full_title }}{% endblock %}</title>
 <meta name="description" content="{{ description }}">
-{%- if ga_id is defined and ga_id %}
+{%- if ga_id is defined and ga_id and include_analytics|default(true) %}
 <!-- Google tag (gtag.js). The setup lines are in /static/ga.js: the CSP allows no inline scripts. -->
 <script async src="https://www.googletagmanager.com/gtag/js?id={{ ga_id }}"></script>
 <script src="/static/ga.js{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" data-ga-id="{{ ga_id }}"></script>
