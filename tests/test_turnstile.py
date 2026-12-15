@@ -34,7 +34,7 @@ def test_widget_only_when_keys_exist(monkeypatch):
 
 def test_every_signup_box_carries_the_widget(monkeypatch):
     monkeypatch.setenv("TURNSTILE_SITE_KEY", "1x00000000000000000000BB")
-    for path in ("/", "/get-ideas"):
+    for path in ("/about", "/boards", "/get-ideas"):
         assert 'class="cf-turnstile"' in client.get(path).text, path
 
 

@@ -126,10 +126,10 @@ def test_stale_or_missing_token_is_not_a_bot_but_a_fast_one_is():
 
 def test_signup_boxes_everywhere_and_in_place(monkeypatch):
     home = client.get("/").text
-    assert "Surprising public-records finds every morning." in home and "10 " not in home.split("ideas-signup-head")[1][:60]
-    assert 'name="src" value="home"' in home and 'name="website"' in home                       # honeypot kept
-    assert "See a sample" not in home and home.count('name="email"') == 1                       # one signup, no sample link
-    assert home.index('class="ideas-signup') > home.index('id="ideas"')                         # under the examples
+    assert "ideas-signup" not in home and "data-signup" not in home      # front page kept clean (owner, 2026-12-15)
+    for path, src in (("/about", "about"), ("/boards", "leaderboards")):   # the signup lives under About and Leaderboards
+        page = client.get(path).text
+        assert 'name="src" value="%s"' % src in page and 'name="website"' in page and page.count('name="email"') == 1
     org = client.get("/about").text
     assert "Surprising finds, every morning. Free." not in org or True
     got = []
