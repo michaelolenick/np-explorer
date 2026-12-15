@@ -220,6 +220,9 @@ def test_the_question_renders_on_the_page(monkeypatch):
         db.pool.open(wait=False)
     except Exception:  # noqa: BLE001
         pass
+    from app import ask
+    # The reading of the question is fixed here: the translator is a paid model call that is paused or skipped for test clients.
+    monkeypatch.setattr(ask, "parse", lambda q, ip, trusted=False: {**ask.validate("funders_of_similar", {"org": "Zzyzx Clinic"}), "how": "test"})
     html = TestClient(main.app).get("/search?intent=funders_of_similar&org=Zzyzx+Clinic&q=who+funds+organizations+like+Zzyzx+Clinic").text
     assert "No organization named &ldquo;Zzyzx Clinic&rdquo; was found." in html
     assert "What does Zzyzx Clinic do? Describe its mission or the kind of nonprofit it resembles." in html
