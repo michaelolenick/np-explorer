@@ -25,3 +25,8 @@ def test_rows():
     assert fin[0] == 10004 and fin[1] == dt.date(2024, 3, 31) and fin[2] == 232953 and fin[8] == 41
     sod = fdic.sod_row({"YEAR": 2024, "UNINUMBR": 6394, "CERT": 10004, "STALPBR": "WI", "DEPSUMBR": 82350, "BKMO": 1})
     assert sod[0] == 2024 and sod[1] == 6394 and sod[7] == "WI" and sod[11] == 82350 and sod[12] is True
+
+
+def test_enforcement_lists():
+    assert fdic._list("Harry C. Calcutt;William Green;") == ["Harry C. Calcutt", "William Green"]
+    assert fdic._sum("35,000;") == 35000 and fdic._sum("0;0;") == 0 and fdic._sum("N/A;") is None

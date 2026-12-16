@@ -36,6 +36,12 @@
 {% endif %}
 {% if acquired %}<p class="muted">Failed institutions this bank acquired: {% for a in acquired %}{% if a.cert %}<a href="/banks/{{ a.cert }}">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %} ({{ a.faildate.year if a.faildate else "" }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
 {% set xo_kind, xo_key = "fdic_bank", b.cert | string %}{% include "_xlinks_out.html" %}
+{% if enforcement %}
+<h2>Enforcement actions ({{ enforcement | length }})</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Issued</th><th>Order</th><th>Respondents</th><th class="n">Civil money penalty</th><th class="n">Restitution</th><th>Docket</th><th>Document</th></tr></thead>
+<tbody>{% for e in enforcement %}<tr><td>{{ e.issued or "" }}</td><td>{{ e.title or e.action_type or "" }}</td><td>{{ e.respondents | join("; ") }}</td><td class="n">{{ e.cmp_total | money if e.cmp_total else "" }}</td><td class="n">{{ e.restitution_total | money if e.restitution_total else "" }}</td><td>{{ e.docket or "" }}</td><td>{% if e.file_url %}<a href="{{ e.file_url }}" rel="noopener">FDIC order&nbsp;&#8599;</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">FDIC Enforcement Decisions and Orders (https://orders.fdic.gov), matched to this bank by FDIC certificate number.</p>
+{% endif %}
 {% if fin %}
 <h2>Financial history</h2>
 <p class="muted">Year-end Call Reports, and the latest quarter. Amounts as reported, in dollars.</p>

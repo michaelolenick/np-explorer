@@ -103,10 +103,13 @@ def bank(cert: int) -> dict | None:
         gleif = None
         if b["lei"] and conn.execute("SELECT to_regclass('gleif.entities') IS NOT NULL AS t").fetchone()["t"]:
             gleif = conn.execute("SELECT lei, name FROM gleif.entities WHERE lei = %s", (b["lei"],)).fetchone()
+        enf = conn.execute("""SELECT title, issued, terminated, respondents, cmp_total, restitution_total, action_type, docket, file_url FROM fdic.enforcement
+                              WHERE cert = %s ORDER BY issued DESC NULLS LAST LIMIT 100""", (cert,)).fetchall() \
+            if conn.execute("SELECT to_regclass('fdic.enforcement') IS NOT NULL AS t").fetchone()["t"] else []
         acquired = conn.execute("""SELECT id, cert, name, faildate FROM fdic.failures WHERE acquirer = %s AND acquirer_state IS NOT DISTINCT FROM %s
                                    ORDER BY faildate DESC LIMIT 25""", (b["name"], b["state"])).fetchall()
     return {"b": b, "fin": fin, "branches": branches, "n_branches": n_branches, "failure": failure, "siblings": siblings,
-            "gleif": gleif, "acquired": acquired}
+            "gleif": gleif, "acquired": acquired, "enforcement": enf}
 
 
 def failures(year: int | None, page: int, per: int = 100) -> dict:

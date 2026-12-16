@@ -68,6 +68,11 @@ CREATE TABLE IF NOT EXISTS fdic.sod (
     state text, zip text, county text, stcnty text, deposits bigint, main_office boolean, lat double precision,
     lon double precision, PRIMARY KEY (year, uninum));
 CREATE INDEX IF NOT EXISTS fdic_sod_cert ON fdic.sod (cert, year);
+CREATE TABLE IF NOT EXISTS fdic.enforcement (
+    id serial PRIMARY KEY, title text, issued date, terminated date, respondents text[], cmp_total bigint, restitution_total bigint,
+    bank_name text, bank_city text, bank_state text, cert integer, category text, action_type text, docket text, file_name text, file_url text);
+CREATE INDEX IF NOT EXISTS fdic_enf_cert ON fdic.enforcement (cert);
+CREATE INDEX IF NOT EXISTS fdic_enf_issued ON fdic.enforcement (issued DESC);
 CREATE TABLE IF NOT EXISTS fdic.loads (name text PRIMARY KEY, rows integer, api_index text, loaded timestamptz);
 """
 
@@ -291,6 +296,55 @@ def load_sod(conn, years=3, status=print) -> int:
     return total
 
 
+ENFORCEMENT_FILE = "/bulk/fdic/EDOOrders.csv"
+
+
+def _list(v):
+    return [x.strip() for x in (v or "").split(";") if x.strip()]
+
+
+def _sum(v) -> int | None:
+    tot, seen = 0, False
+    for x in _list(v):
+        try:
+            tot += int(float(x.replace(",", "").replace("$", ""))); seen = True
+        except ValueError:
+            pass
+    return tot if seen else None
+
+
+def load_enforcement(conn, status=print) -> int:
+    """Enforcement decisions and orders (FDIC Enforcement Decisions and Orders search, orders.fdic.gov), from the CSV export the owner
+    uploaded to /bulk/fdic/EDOOrders.csv (the site does not allow automated access, so this file is refreshed by hand).
+    Lists in a row (respondents, amounts) are separated by semicolons."""
+    import csv
+    import os
+    if not os.path.exists(ENFORCEMENT_FILE):
+        status("fdic: no enforcement file")
+        return 0
+    rows = []
+    with open(ENFORCEMENT_FILE, encoding="utf-8-sig", newline="") as f:
+        rd = csv.reader(f)
+        next(rd)
+        for r in rd:
+            if len(r) < 17 or not r[3].strip():
+                continue
+            certs = [c for c in _list(r[11]) if c.isdigit()]
+            names, cities, states = _list(r[8]), _list(r[9]), _list(r[10])
+            rows.append((_s(r[0], 300), _date(r[1]), _date(r[2]), _list(r[3]), _sum(r[4]), _sum(r[6]), _s(names[0], 200) if names else None,
+                         _s(cities[0], 100) if cities else None, _state(states[0]) if states else None, int(certs[0]) if certs else None,
+                         _s(r[12], 120), _s(r[13], 120), _s(r[14], 200), _s(r[15], 100), _s(r[16], 400)))
+    conn.execute("TRUNCATE fdic.enforcement RESTART IDENTITY")
+    with conn.cursor() as cur:
+        cur.executemany("""INSERT INTO fdic.enforcement (title, issued, terminated, respondents, cmp_total, restitution_total, bank_name, bank_city,
+                           bank_state, cert, category, action_type, docket, file_name, file_url) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", rows)
+    conn.execute("""INSERT INTO fdic.loads (name, rows, loaded) VALUES ('enforcement', %s, now())
+                    ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, loaded = now()""", (len(rows),))
+    conn.commit()
+    status(f"fdic: enforcement orders: {len(rows):,}")
+    return len(rows)
+
+
 def load(parts=None, status=print) -> None:
     with db.connect() as conn:
         conn.execute(DDL)
@@ -303,6 +357,8 @@ def load(parts=None, status=print) -> None:
             load_financials(conn, status)
         if not parts or "sod" in parts:
             load_sod(conn, status=status)
+        if not parts or "enforcement" in parts:
+            load_enforcement(conn, status)
 
 
 def summarize(status=print) -> None:
@@ -328,7 +384,7 @@ def summarize(status=print) -> None:
 def main(argv=None) -> None:
     args = list(argv if argv is not None else sys.argv[1:])
     cmds = [a for a in args if a in ("load", "summarize")] or ["load", "summarize"]
-    parts = [a for a in args if a in ("institutions", "locations", "failures", "financials", "sod")]
+    parts = [a for a in args if a in ("institutions", "locations", "failures", "financials", "sod", "enforcement")]
     if "load" in cmds:
         load(parts or None)
     if "summarize" in cmds:
