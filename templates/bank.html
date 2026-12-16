@@ -1,0 +1,57 @@
+{% set page_path = "/banks/" ~ b.cert %}
+{% set comment_key = ("bank", b.cert | string) %}
+{% set page_title = b.name ~ ": FDIC-insured bank" %}
+{% set page_description = b.name ~ (", " ~ b.city ~ ", " ~ b.state if b.city and b.state else "") ~ ": assets, deposits, branches, quarterly financials, holding company" ~ (" and failure record" if failure else "") ~ ", from the FDIC." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/banks">FDIC-insured banks</a></p>
+<h1>{{ b.name }}</h1>
+<dl class="facts">
+{% if b.asset is not none %}<dt>Assets</dt><dd>{{ (b.asset * 1000) | money }} <span class="muted">as of {{ b.repdte }}</span></dd>{% endif %}
+{% if b.deposits is not none %}<dt>Deposits</dt><dd>{{ (b.deposits * 1000) | money }}</dd>{% endif %}
+{% if b.equity is not none %}<dt>Equity</dt><dd>{{ (b.equity * 1000) | money }}</dd>{% endif %}
+{% if b.net_income is not none %}<dt>Net income</dt><dd>{{ (b.net_income * 1000) | money }}{% if b.roa is not none %} <span class="muted">return on assets {{ "%.2f" | format(b.roa) }}%{% if b.roe is not none %}, on equity {{ "%.2f" | format(b.roe) }}%{% endif %}</span>{% endif %}</dd>{% endif %}
+<dt>Status</dt><dd>{% if b.active %}Active, FDIC-insured since {{ b.insured.year if b.insured else "?" }}{% else %}Closed{% if b.inactive_since %} {{ b.inactive_since }}{% endif %}{% endif %}{% if b.estab %} <span class="muted">established {{ b.estab.year }}</span>{% endif %}</dd>
+<dt>Where</dt><dd>{{ b.address or "" }}{% if b.address %}, {% endif %}{{ b.city or "" }}{% if b.state %}, {{ b.state }}{% endif %} {{ b.zip or "" }}{% if b.county %} <span class="muted">{{ b.county }} County</span>{% endif %}</dd>
+{% if b.offices %}<dt>Offices</dt><dd>{{ b.offices | num }}</dd>{% endif %}
+{% if b.holding_company %}<dt>Holding company</dt><dd>{{ b.holding_company }}{% if siblings %} <span class="muted">({{ siblings | length }} other insured institution{{ "s" if siblings | length != 1 }} below)</span>{% endif %}</dd>{% endif %}
+{% if b.reg_agent %}<dt>Primary regulator</dt><dd>{{ b.reg_agent }}</dd>{% endif %}
+{% if b.web %}<dt>Website</dt><dd>{{ b.web }}</dd>{% endif %}
+{% if gleif %}<dt>Legal entity</dt><dd><a href="/gleif/lei/{{ gleif.lei }}">{{ gleif.name }}</a> <span class="tag">EXACT</span> <span class="muted">(same LEI {{ gleif.lei }})</span></dd>{% elif b.lei %}<dt>LEI</dt><dd>{{ b.lei }}</dd>{% endif %}
+<dt>FDIC certificate</dt><dd>{{ b.cert }}{% if b.fed_rssd %} <span class="muted">Federal Reserve RSSD {{ b.fed_rssd }}</span>{% endif %}</dd>
+<dt>Source</dt><dd><a href="{{ fd.detail_url(b.cert) }}" rel="noopener">FDIC BankFind&nbsp;&#8599;</a> &middot; <a href="{{ fd.API_DOCS }}" rel="noopener">FDIC API&nbsp;&#8599;</a></dd>
+</dl>
+{% if failure %}
+<h2>Failure</h2>
+<dl class="facts">
+<dt>Failed</dt><dd>{{ failure.faildate }}{% if failure.resolution %} <span class="muted">resolution type {{ failure.resolution }}</span>{% endif %}</dd>
+{% if failure.cost is not none %}<dt>Cost to the Deposit Insurance Fund</dt><dd>{{ (failure.cost * 1000) | money }}</dd>{% endif %}
+{% if failure.assets is not none %}<dt>Assets at failure</dt><dd>{{ (failure.assets * 1000) | money }}</dd>{% endif %}
+{% if failure.deposits is not none %}<dt>Deposits at failure</dt><dd>{{ (failure.deposits * 1000) | money }}</dd>{% endif %}
+{% if failure.acquirer %}<dt>Acquired by</dt><dd>{{ failure.acquirer }}{% if failure.acquirer_city %}, {{ failure.acquirer_city }}{% endif %}{% if failure.acquirer_state %}, {{ failure.acquirer_state }}{% endif %}</dd>{% endif %}
+</dl>
+{% if failure.comments %}<p class="muted">{{ failure.comments }}</p>{% endif %}
+{% endif %}
+{% if acquired %}<p class="muted">Failed institutions this bank acquired: {% for a in acquired %}{% if a.cert %}<a href="/banks/{{ a.cert }}">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %} ({{ a.faildate.year if a.faildate else "" }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+{% set xo_kind, xo_key = "fdic_bank", b.cert | string %}{% include "_xlinks_out.html" %}
+{% if fin %}
+<h2>Financial history</h2>
+<p class="muted">Year-end Call Reports, and the latest quarter. Amounts as reported, in dollars.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Report date</th><th class="n">Net income</th><th class="n">Assets</th><th class="n">Deposits</th><th class="n">Equity</th><th class="n">ROA %</th><th class="n">ROE %</th><th class="n">Employees</th><th class="n">Net loans</th><th class="n">Noncurrent loans %</th><th class="n">Tier 1 capital %</th></tr></thead>
+<tbody>{% for f in fin %}<tr><td>{{ f.repdte }}</td><td class="n">{{ (f.net_income * 1000) | money if f.net_income is not none else "" }}</td><td class="n">{{ (f.asset * 1000) | short_money if f.asset is not none else "" }}</td><td class="n">{{ (f.deposits * 1000) | short_money if f.deposits is not none else "" }}</td><td class="n">{{ (f.equity * 1000) | short_money if f.equity is not none else "" }}</td><td class="n">{{ "%.2f" | format(f.roa) if f.roa is not none else "" }}</td><td class="n">{{ "%.2f" | format(f.roe) if f.roe is not none else "" }}</td><td class="n">{{ f.employees | num if f.employees is not none else "" }}</td><td class="n">{{ (f.loans * 1000) | short_money if f.loans is not none else "" }}</td><td class="n">{{ "%.2f" | format(f.noncurrent_ratio) if f.noncurrent_ratio is not none else "" }}</td><td class="n">{{ "%.2f" | format(f.capital_ratio) if f.capital_ratio is not none else "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% if branches %}
+<h2>Branches and offices ({{ n_branches | num }})</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Office</th><th class="n">Deposits{% if branches[0].sod_year %}, {{ branches[0].sod_year }}{% endif %}</th><th>Address</th><th>City</th><th>State</th><th>County</th><th>Type</th><th>Opened</th></tr></thead>
+<tbody>{% for l in branches %}<tr><td>{{ l.office_name or l.name }}{% if l.main_office %} <span class="tag">MAIN</span>{% endif %}</td><td class="n">{{ (l.sod_deposits * 1000) | money if l.sod_deposits is not none else "" }}</td><td>{{ l.address or "" }}</td><td>{{ l.city or "" }}</td><td>{{ l.state or "" }}</td><td>{{ l.county or "" }}</td><td>{{ l.service_type or "" }}</td><td>{{ l.estab.year if l.estab else "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% if n_branches > 300 %}<p class="muted">The 300 offices with the most deposits.</p>{% endif %}
+{% endif %}
+{% if siblings %}
+<h2>Other institutions of {{ b.holding_company }}</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Bank</th><th class="n">Assets</th><th>City</th><th>State</th><th>Status</th></tr></thead>
+<tbody>{% for s in siblings %}<tr><td><a href="/banks/{{ s.cert }}">{{ s.name }}</a></td><td class="n">{{ (s.asset * 1000) | short_money if s.asset is not none else "" }}</td><td>{{ s.city or "" }}</td><td>{{ s.state or "" }}</td><td>{{ "Active" if s.active else "Closed" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">{{ fd.SOURCE }} Links to other records on this site are by LEI, or by name and state only.</p>
+{% endblock %}

@@ -1,0 +1,34 @@
+{% set page_path = "/banks" %}
+{% set page_title = "FDIC-insured banks" %}
+{% set page_description = "Every FDIC-insured bank and savings institution, active and closed: assets, deposits, branches, quarterly financials, holding company and failures, from the FDIC." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>FDIC-insured banks</h1>
+<p>Every bank and savings institution insured by the FDIC since 1934: how big it is, where its branches are, its quarterly financial results, who owns it and, for the ones that failed, what the failure cost the insurance fund.</p>
+{% if totals %}<p>{{ totals.active | num }} active institutions with {{ (totals.assets * 1000) | short_money }} in assets, {{ (totals.deposits * 1000) | short_money }} in deposits and {{ totals.offices | num }} offices; {{ totals.closed | num }} closed institutions; {{ totals.failures | num }} failures and assistance transactions since 1934. Latest Call Reports: {{ totals.repdte }}.</p>{% endif %}
+<p class="muted">{{ fd.SOURCE }}{% if totals and totals.loaded %} Loaded {{ totals.loaded.strftime("%Y-%m-%d") }}.{% endif %}</p>
+<p><a href="/banks/failures">Bank failures and what they cost</a> &middot; <a href="/boards/banks-largest">Bank leaderboards</a></p>
+<form class="filters" action="/banks" method="get" role="search">
+<label>Bank name, city or FDIC certificate number <input name="q" value="{{ q }}" placeholder="bank name or cert number"></label>
+<label>State <input name="state" maxlength="2" value="{{ state }}" placeholder="TX"></label>
+<button type="submit">SEARCH</button>
+</form>
+{% if found is not none %}
+<h2>{{ found | length | num }}{% if found | length >= 100 %}+{% endif %} institution{{ "s" if found | length != 1 }}{% if q %} for &ldquo;{{ q }}&rdquo;{% endif %}{% if state %} in {{ state }}{% endif %}</h2>
+{% set rows = found %}
+{% else %}
+<h2>The largest banks</h2>
+{% set rows = top %}
+{% endif %}
+{% if rows %}
+<div class="scroll"><table class="sortable"><thead><tr><th>Bank</th><th class="n">Assets</th><th class="n">Deposits</th><th class="n">Offices</th><th>Holding company</th><th>City</th><th>State</th><th>Cert</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td><a href="/banks/{{ r.cert }}">{{ r.name }}</a>{% if r.active is defined and not r.active %} <span class="muted">(closed{% if r.inactive_since %} {{ r.inactive_since.year }}{% endif %})</span>{% endif %}</td><td class="n">{{ (r.asset * 1000) | short_money if r.asset is not none else "" }}</td><td class="n">{{ (r.deposits * 1000) | short_money if r.deposits is not none else "" }}</td><td class="n">{{ r.offices | num if r.offices is not none else "" }}</td><td>{{ r.holding_company or "" }}</td><td>{{ r.city or "" }}</td><td>{{ r.state or "" }}</td><td>{{ r.cert }}</td></tr>{% endfor %}</tbody></table></div>
+{% elif found is not none %}<p>No institution matched. The search is by the start of the bank's name (without Inc, Corp and the like), a city, or the FDIC certificate number.</p>{% endif %}
+{% if found is none and recent %}
+<h2>Latest failures</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Bank</th><th class="n">Cost to the fund</th><th class="n">Assets</th><th class="n">Deposits</th><th>Date</th><th>City</th><th>State</th></tr></thead>
+<tbody>{% for f in recent %}<tr><td>{% if f.cert %}<a href="/banks/{{ f.cert }}">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %}</td><td class="n">{{ (f.cost * 1000) | short_money if f.cost is not none else "" }}</td><td class="n">{{ (f.assets * 1000) | short_money if f.assets is not none else "" }}</td><td class="n">{{ (f.deposits * 1000) | short_money if f.deposits is not none else "" }}</td><td>{{ f.faildate or "" }}</td><td>{{ f.city or "" }}</td><td>{{ f.state or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% endblock %}

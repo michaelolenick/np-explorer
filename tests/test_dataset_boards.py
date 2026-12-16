@@ -11,18 +11,19 @@ from app import boards
 
 IPO = {"ipo-most-amended", "ipo-longest-withdrawn", "ipo-serial-registrants", "ipo-federal-awards", "ipo-lobbying",
        "ipo-nonprofit-insiders", "ipo-benefit-plans"}
-F5500 = {"f5500-most-plans", "f5500-nonprofit-plans", "f5500-gone-quiet", "f5500-federal-awards", "f5500-lobbying"}
+F5500 = {"f5500-most-plans", "f5500-nonprofit-plans", "f5500-gone-quiet", "f5500-federal-awards", "f5500-lobbying", "f5500-biggest-plans", "f5500-admin-costs", "f5500-top-providers", "f5500-widest-providers"}
 FUNDS = {"sec-adv-biggest-funds", "sec-adv-fastest-growing", "sec-adv-most-investors", "sec-adv-highest-minimum",
          "sec-adv-top-advisers", "sec-adv-pension-backed"}
 RECALLS = {"recalls-most", "recalls-class1", "recalls-connected", "recalls-repeat-years", "recalls-federal-food",
            "recalls-lobbying"}
-EXPECTED = {"ipos": IPO, "benefit-plans": F5500, "funds": FUNDS, "recalls": RECALLS}
+BANKS = {"banks-largest", "banks-most-offices", "banks-most-profitable", "banks-costliest-failures"}
+EXPECTED = {"ipos": IPO, "benefit-plans": F5500, "funds": FUNDS, "recalls": RECALLS, "banks": BANKS}
 
 
 def _public(group: str) -> bool:
-    from app import corporate, form5500, ipos, recalls
+    from app import corporate, fdic, form5500, ipos, recalls
     return {"ipos": ipos.PUBLIC, "benefit-plans": form5500.PUBLIC, "funds": corporate.PUBLIC,
-            "recalls": recalls.PUBLIC}[group]
+            "recalls": recalls.PUBLIC, "banks": fdic.PUBLIC}[group]
 
 
 def _boards(group: str) -> list:
@@ -30,8 +31,8 @@ def _boards(group: str) -> list:
 
 
 def _modules():
-    from app import form5500_boards, fund_boards, ipo_boards, recall_boards
-    return {"ipos": (ipo_boards.ipo_boards, ipo_boards.ALTERNATIVES),
+    from app import fdic_boards, form5500_boards, fund_boards, ipo_boards, recall_boards
+    return {"banks": (fdic_boards.fdic_boards, fdic_boards.ALTERNATIVES), "ipos": (ipo_boards.ipo_boards, ipo_boards.ALTERNATIVES),
             "benefit-plans": (form5500_boards.form5500_boards, form5500_boards.ALTERNATIVES),
             "funds": (fund_boards.fund_boards, fund_boards.ALTERNATIVES),
             "recalls": (recall_boards.recall_boards, recall_boards.ALTERNATIVES)}
@@ -67,7 +68,7 @@ def test_slugs_name_their_refresh():
     loader.sec_bulk's boards step (every slug starting with sec-) picks them up; recall boards by group."""
     import pathlib
     nightly = (pathlib.Path(__file__).resolve().parent.parent / "scripts" / "nightly.sh").read_text()
-    for slug in IPO | F5500:
+    for slug in IPO | F5500 | BANKS:
         assert slug in nightly, slug
     assert all(s.startswith("sec-adv-") for s in FUNDS)
 

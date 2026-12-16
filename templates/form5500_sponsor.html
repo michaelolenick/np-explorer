@@ -14,12 +14,28 @@
 <dt>Filings</dt><dd>{{ s.filings | num }} filings for {{ s.plans | num }} plan{{ "s" if s.plans != 1 }}, plan years {{ s.first_year }}{% if s.last_year != s.first_year %} to {{ s.last_year }}{% endif %}</dd>
 {% if org %}<dt>Nonprofit</dt><dd><a href="/org/{{ s.ein }}">{{ org.name }}</a> <span class="tag">EXACT</span> <span class="muted">(same EIN)</span></dd>{% endif %}
 {% if biz %}<dt>Business registry</dt><dd><a href="/business/{{ biz.state }}/{{ biz.entity_id }}">registry page for this sponsor</a></dd>{% endif %}
-<dt>Source</dt><dd><a href="https://www.efast.dol.gov/5500Search/" rel="noopener">EFAST2 filing search&nbsp;&#8599;</a> (search by EIN)</dd>
+<dt>Source</dt><dd><a href="https://www.efast.dol.gov/5500Search/" rel="noopener">EFAST2 filing search&nbsp;&#8599;</a> (search by EIN) &middot; <a href="https://www.dol.gov/agencies/ebsa/about-ebsa/our-activities/public-disclosure/foia/form-5500-datasets" rel="noopener">Department of Labor Form 5500 datasets&nbsp;&#8599;</a></dd>
 </dl>
 {% set xo_kind, xo_key = "f5500_sponsor", s.ein %}{% include "_xlinks_out.html" %}
+{% if sfin %}
+<h2>Plans at a glance, plan year {{ sfin.plan_year }}</h2>
+<dl class="facts">
+<dt>Plan assets, end of year</dt><dd>{{ sfin.assets | money }}</dd>
+<dt>Participants</dt><dd>{{ sfin.participants | num }}</dd>
+<dt>Benefits paid</dt><dd>{{ sfin.benefits_paid | money }}</dd>
+<dt>Administrative expenses</dt><dd>{{ sfin.admin_expenses | money }}</dd>
+<dt>Total expenses</dt><dd>{{ sfin.expenses | money }}</dd>
+</dl>
+{% endif %}
+{% if providers %}
+<h2>Service providers and fees</h2>
+<p class="muted">Companies the plans paid $5,000 or more (Schedule C), with the direct compensation reported, all plan years loaded.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Provider</th><th class="n">Direct compensation</th><th>Services</th><th class="n">Filings</th><th>Plan years</th><th>EIN</th></tr></thead>
+<tbody>{% for p in providers %}<tr><td>{% if p.ein %}<a href="/form5500/provider/{{ p.ein }}">{{ p.name }}</a>{% else %}{{ p.name }}{% endif %}{% if p.state %} <span class="muted">{{ p.state }}</span>{% endif %}</td><td class="n">{{ p.comp | money if p.comp is not none else "" }}</td><td>{{ f5.service_labels(p.codes) }}</td><td class="n">{{ p.filings | num }}</td><td>{{ p.y0 }}{% if p.y1 != p.y0 %} to {{ p.y1 }}{% endif %}</td><td>{{ p.ein | ein if p.ein else "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
 <h2>Filings</h2>
-<div class="scroll"><table class="sortable"><thead><tr><th>Plan year</th><th>Form</th><th>Plan</th><th>No.</th><th>Administrator</th><th>Signed for the sponsor</th><th>Signed as administrator</th><th>Preparer</th><th>Received</th></tr></thead>
-<tbody>{% for f in filings %}<tr><td>{{ f.plan_year or "" }}</td><td>{{ f.form }}</td><td>{{ f.plan_name or "" }}</td><td>{{ f.plan_num or "" }}</td><td>{{ f.admin_name if f.admin_name and f.admin_name != f.sponsor_name else "" }}{% if f.admin_state and f.admin_name != f.sponsor_name %} <span class="muted">{{ f.admin_state }}</span>{% endif %}</td><td>{{ f.sponsor_signed_name or "" }}</td><td>{{ f.admin_signed_name or "" }}</td><td>{{ f.preparer_name or "" }}{% if f.preparer_firm %} <span class="muted">{{ f.preparer_firm }}</span>{% endif %}</td><td>{{ f.date_received or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<div class="scroll"><table class="sortable"><thead><tr><th>Plan year</th><th>Plan</th>{% if sfin %}<th class="n">Assets</th><th class="n">Participants</th><th class="n">Admin expenses</th><th class="n">Benefits paid</th>{% endif %}<th>Form</th><th>No.</th><th>Administrator</th><th>Signed for the sponsor</th><th>Signed as administrator</th><th>Preparer</th><th>Received</th></tr></thead>
+<tbody>{% for f in filings %}<tr><td>{{ f.plan_year or "" }}</td><td>{{ f.plan_name or "" }}</td>{% if sfin %}<td class="n">{{ f.assets_eoy | money if f.assets_eoy is not none else "" }}</td><td class="n">{{ f.participants | num if f.participants is not none else "" }}</td><td class="n">{{ f.admin_expenses | money if f.admin_expenses is not none else "" }}</td><td class="n">{{ f.benefits_paid | money if f.benefits_paid is not none else "" }}</td>{% endif %}<td>{{ f.form }}</td><td>{{ f.plan_num or "" }}</td><td>{{ f.admin_name if f.admin_name and f.admin_name != f.sponsor_name else "" }}{% if f.admin_state and f.admin_name != f.sponsor_name %} <span class="muted">{{ f.admin_state }}</span>{% endif %}</td><td>{{ f.sponsor_signed_name or "" }}</td><td>{{ f.admin_signed_name or "" }}</td><td>{{ f.preparer_name or "" }}{% if f.preparer_firm %} <span class="muted">{{ f.preparer_firm }}</span>{% endif %}</td><td>{{ f.date_received or "" }}</td></tr>{% endfor %}</tbody></table></div>
 {% if filings | length >= 300 %}<p class="muted">The latest 300 filings.</p>{% endif %}
 {% if names %}
 <h2>Names on the filings</h2>

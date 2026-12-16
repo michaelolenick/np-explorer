@@ -81,7 +81,7 @@ NAME_COLS = ["kind", "key", "ref", "name", "core", "state", "city", "zip5", "str
 # One record per name and state in these kinds (a second record with the same name is a different, ambiguous match);
 # a company has several registrations, PACs, UEIs and lobbying ids, so those kinds allow up to MULTI per name and state.
 UNIQUE_KINDS = ("org", "formd", "adv", "college", "f5500_sponsor", "recallfirm", "op_payer", "op_recipient", "ipo_company",
-                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif")
+                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif", "f5500_provider", "fdic_bank")
 MULTI_KINDS = ("epa_facility", "biz", "lda_client", "lda_registrant", "fec_committee", "fed", "fara_registrant")
 MULTI = 12
 STATE_RE = re.compile(r"^[A-Z]{2}$")
@@ -365,6 +365,19 @@ def c_ferc_party(conn, cur, n):
     return [_rec("ferc_party", r[0], r[1]) for r in rows], (rows[-1][0] if rows else None)
 
 
+def c_f5500_provider(conn, cur, n):
+    """Service providers named on Form 5500 Schedule C, one per EIN (loader/form5500_detail.py); the EIN joins them to nonprofits."""
+    rows = conn.execute("SELECT ein, name, state FROM form5500_provider_totals WHERE ein > %s ORDER BY ein LIMIT %s", (cur or "", n)).fetchall()
+    return [_rec("f5500_provider", r[0], r[1], r[2], ein=r[0]) for r in rows], (rows[-1][0] if rows else None)
+
+
+def c_fdic_bank(conn, cur, n):
+    """FDIC-insured institutions (loader/fdic.py), keyed by certificate; holding companies link by name and state."""
+    rows = conn.execute("""SELECT cert, name, state, city, zip, address FROM fdic.institutions WHERE cert > %s::int ORDER BY cert LIMIT %s""",
+                        (cur or "0", n)).fetchall()
+    return [_rec("fdic_bank", r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows], (str(rows[-1][0]) if rows else None)
+
+
 def c_gleif(conn, cur, n):
     """Active US legal entities in the GLEIF Golden Copy (loader/gleif.py); region is 'US-DE', the state is the part after the dash."""
     rows = conn.execute("""SELECT lei, name, street, city, region, postal FROM gleif.entities
@@ -400,6 +413,8 @@ COLLECTORS = [
     ("collect:epa_defendant", "epa_defendant", "epa.defendant_totals", c_epa_defendant, True),
     ("collect:ferc_party", "ferc_party", "ferc.parties", c_ferc_party, True),
     ("collect:gleif", "gleif", "gleif.entities", c_gleif, True),
+    ("collect:fdic_bank", "fdic_bank", "fdic.institutions", c_fdic_bank, True),
+    ("collect:f5500_provider", "f5500_provider", "form5500_provider_totals", c_f5500_provider, True),
 ]
 
 

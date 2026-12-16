@@ -11,6 +11,7 @@
 <p>{{ totals.sponsors | num }} sponsors, {{ totals.filings | num }} filings, plan years {{ totals.first }} to {{ totals.last }}.</p>
 {% endif %}
 <p class="muted">{{ f5.SOURCE }}{% if totals and totals.loaded %} Loaded {{ totals.loaded.strftime("%Y-%m-%d") }}.{% endif %}</p>
+<p><a href="/form5500/providers">Service providers and their fees</a> &middot; <a href="/boards/f5500-biggest-plans">Benefit plan leaderboards</a></p>
 <form class="filters" action="/form5500" method="get" role="search">
 <label>Sponsor name or EIN <input name="q" value="{{ q }}" placeholder="company name or 12-3456789"></label>
 <label>State <input name="state" maxlength="2" value="{{ state }}" placeholder="TX"></label>

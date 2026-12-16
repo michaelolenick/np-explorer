@@ -1,0 +1,22 @@
+{% set page_path = "/form5500/providers" %}
+{% set page_title = "Service providers to benefit plans" %}
+{% set page_description = "Recordkeepers, advisers, brokers, auditors and other service providers paid by employee benefit plans, from Form 5500 Schedule C: fees reported, plans and sponsors served." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/form5500">Form 5500 plan sponsors</a></p>
+<h1>Service providers to benefit plans</h1>
+<p>Every pension, 401(k) and welfare plan reports the companies it paid $5,000 or more for services, with the fees: recordkeepers, investment advisers, brokers, auditors, actuaries and others (Schedule C of the Form 5500).</p>
+<p class="muted">{{ f5.SOURCE }}</p>
+<form class="filters" action="/form5500/providers" method="get" role="search">
+<label>Provider name or EIN <input name="q" value="{{ q }}" placeholder="company name or 12-3456789"></label>
+<button type="submit">SEARCH</button>
+</form>
+{% set rows = found if found is not none else top %}
+{% if found is not none %}<h2>{{ found | length | num }}{% if found | length >= 100 %}+{% endif %} provider{{ "s" if found | length != 1 }} for &ldquo;{{ q }}&rdquo;</h2>{% else %}<h2>Paid the most by benefit plans, latest complete plan year</h2>{% endif %}
+{% if rows %}
+<div class="scroll"><table class="sortable"><thead><tr><th>Provider</th><th class="n">Paid, {{ rows[0].latest_year }}</th><th class="n">Paid, all years</th><th class="n">Sponsors</th><th class="n">Filings</th><th>State</th><th>EIN</th></tr></thead>
+<tbody>{% for p in rows %}<tr><td><a href="/form5500/provider/{{ p.ein }}">{{ p.name }}</a></td><td class="n">{{ p.direct_latest | money }}</td><td class="n">{{ p.direct_all | money }}</td><td class="n">{{ p.sponsors | num }}</td><td class="n">{{ p.filings | num }}</td><td>{{ p.state or "" }}</td><td>{{ p.ein | ein }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p>No provider matched. The search is by the start of the name (without Inc, LLC and the like) or the exact EIN.</p>{% endif %}
+{% endblock %}

@@ -204,6 +204,14 @@ WHERE key ~ '^[phn][0-9a-f]{{1,20}}$' AND coalesce(name_norm, '') NOT IN {SUPP_S
 """
 OP_COMPANY_SQL = "SELECT id, id::text AS xkey, make_date(last_year::int, 12, 31) AS moddate, id AS sk FROM op_payers"
 
+F5500_PROVIDER_SQL = """
+SELECT ein, ein AS xkey, make_date(last_year::int, 12, 31) AS moddate, ein AS sk FROM form5500_provider_totals WHERE ein ~ '^[0-9]{9}$'
+"""
+
+FDIC_BANK_SQL = """
+SELECT cert, cert::text AS xkey, coalesce(updated, repdte) AS moddate, cert AS sk FROM fdic.institutions
+"""
+
 F5500_SPONSOR_SQL = """
 SELECT ein, ein AS xkey, make_date(last_year::int, 12, 31) AS moddate, ein AS sk FROM form5500_sponsors WHERE ein ~ '^[0-9]{9}$'
 """
@@ -274,6 +282,10 @@ KINDS = [
          xkind="op_payer", fallback="SELECT make_date(max(last_year)::int, 12, 31) FROM op_payers"),
     Kind("form5500-sponsor", F5500_SPONSOR_SQL, lambda r: f"/form5500/sponsor/{r[0]}", requires=("form5500_sponsors",),
          xkind="f5500_sponsor", fallback="SELECT make_date(max(last_year)::int, 12, 31) FROM form5500_sponsors"),
+    Kind("form5500-provider", F5500_PROVIDER_SQL, lambda r: f"/form5500/provider/{r[0]}", requires=("form5500_provider_totals",),
+         xkind="f5500_provider", fallback="SELECT make_date(max(last_year)::int, 12, 31) FROM form5500_provider_totals"),
+    Kind("banks", FDIC_BANK_SQL, lambda r: f"/banks/{r[0]}", requires=("fdic.institutions",), xkind="fdic_bank",
+         fallback="SELECT max(loaded)::date FROM fdic.loads"),
     Kind("form5500-name", F5500_NAME_SQL, lambda r: "/form5500/name/" + quote(r[0], safe=":"), requires=("form5500_names",),
          xkind="f5500_person", fallback="SELECT max(loaded)::date FROM form5500_files"),
     Kind("categories-formd", CATEGORY_SQL, _cat_path, requires=("formd_taxonomy",),

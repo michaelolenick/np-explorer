@@ -19,6 +19,8 @@ SOURCES = {
     "fara_principal": ("Foreign agents (FARA)", "FARA foreign principal", lambda k: f"/fara/principals?all=1&id={k}"),
     "fara_person": ("Foreign agents (FARA)", "FARA short-form registrant", lambda k: f"/fara/people?all=1&id={k}"),
     "f5500_sponsor": ("Form 5500 (employee benefit plans)", "Plan sponsor", lambda k: f"/form5500/sponsor/{k}"),
+    "f5500_provider": ("Form 5500 (employee benefit plans)", "Plan service provider (fees paid by benefit plans)", lambda k: f"/form5500/provider/{k}"),
+    "fdic_bank": ("FDIC-insured banks", "FDIC-insured bank", lambda k: f"/banks/{k}"),
     "f5500_person": ("Form 5500 (employee benefit plans)", "Signed or prepared Form 5500 filings", lambda k: "/form5500/name/" + quote(k, safe="")),
     "op_recipient": ("Open Payments (drug and device company payments)", "Payment recipient", lambda k: f"/openpayments/recipient/{k}"),
     "op_payer": ("Open Payments (drug and device company payments)", "Paying company", lambda k: f"/openpayments/company/{k}"),

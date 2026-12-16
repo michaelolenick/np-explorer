@@ -16,7 +16,36 @@ from app import db
 router = APIRouter()
 PUBLIC = os.environ.get("FORM5500_PUBLIC", "1") == "1"
 SOURCE = ("Form 5500 and 5500-SF annual returns of employee benefit plans, from the Department of Labor's EFAST2 bulk "
-          "datasets (plan years 2009 on, updated monthly): names, states and the record id only.")
+          "datasets (plan years 2009 on, updated monthly): the plan, its sponsor, size, finances (Schedules H and I) and "
+          "service providers with their fees (Schedule C).")
+EFAST = "https://www.efast.dol.gov/5500Search/"
+DATASETS = "https://www.dol.gov/agencies/ebsa/about-ebsa/our-activities/public-disclosure/foia/form-5500-datasets"
+# Schedule C service codes, from the Department of Labor's instructions for Form 5500 (Schedule C, line 2).
+SERVICE_CODES = {
+    10: "Accounting (including auditing)", 11: "Actuarial", 12: "Claims processing", 13: "Contract administrator",
+    14: "Plan administrator", 15: "Recordkeeping and information management", 16: "Consulting (general)",
+    17: "Consulting (pension)", 18: "Custodial (other than securities)", 19: "Custodial (securities)",
+    20: "Trustee (individual)", 21: "Trustee (bank or trust company)", 22: "Insurance agents and brokers",
+    23: "Insurance services", 24: "Trustee (discretionary)", 25: "Trustee (directed)",
+    26: "Investment advisory (participants)", 27: "Investment advisory (plan)", 28: "Investment management",
+    29: "Legal", 30: "Employee (plan)", 31: "Named fiduciary", 32: "Real estate brokerage", 33: "Securities brokerage",
+    34: "Valuation (appraisals)", 35: "Employee (plan sponsor)", 36: "Copying and duplicating",
+    37: "Participant loan processing", 38: "Participant communication", 40: "Foreign entity", 49: "Other services",
+    50: "Direct payment from the plan", 51: "Investment management fees paid directly by plan",
+    52: "Investment management fees paid indirectly by plan", 53: "Insurance brokerage commissions and fees",
+    54: "Sales loads", 55: "Other commissions", 56: "Non-monetary compensation", 57: "Redemption fees",
+    58: "Product termination fees", 59: "Shareholder servicing fees", 60: "Sub-transfer agency fees",
+    61: "Finders' and placement fees"}
+
+
+def service_labels(codes) -> str:
+    """'15 28' -> 'Recordkeeping and information management; Investment management'."""
+    out = []
+    for c in re.findall(r"\d+", codes or ""):
+        label = SERVICE_CODES.get(int(c))
+        if label and label not in out:
+            out.append(label)
+    return "; ".join(out)
 PEOPLE_KINDS = ("preparer", "admin_signer", "sponsor_signer", "dfe_signer")
 ROLES = {"preparer": "Preparer", "admin_signer": "Signed as plan administrator", "sponsor_signer": "Signed for the plan sponsor",
          "dfe_signer": "Signed for the direct filing entity", "preparer_firm": "Preparer's firm", "trust": "Fiduciary trust",
@@ -81,15 +110,78 @@ def sponsor(ein: str) -> dict | None:
         s = conn.execute("SELECT * FROM form5500_sponsors WHERE ein = %s", (ein,)).fetchone()
         if not s:
             return None
-        filings = conn.execute("""SELECT * FROM form5500_filings WHERE sponsor_ein = %s
-                                  ORDER BY plan_year DESC NULLS LAST, date_received DESC NULLS LAST, plan_num LIMIT 300""", (ein,)).fetchall()
+        detail = conn.execute("SELECT to_regclass('form5500_fin') IS NOT NULL AS t").fetchone()["t"]
+        if detail:
+            filings = conn.execute("""SELECT f.*, x.assets_eoy, x.expenses_total, x.admin_expenses, x.benefits_paid, i.participants
+                                      FROM form5500_filings f LEFT JOIN form5500_fin x USING (ack_id)
+                                      LEFT JOIN form5500_plan_info i USING (ack_id) WHERE f.sponsor_ein = %s
+                                      ORDER BY f.plan_year DESC NULLS LAST, f.date_received DESC NULLS LAST, f.plan_num LIMIT 300""",
+                                   (ein,)).fetchall()
+            providers = conn.execute("""SELECT p.name, p.ein, max(p.state) AS state, string_agg(DISTINCT p.service_codes, ' ') AS codes,
+                                               sum(p.direct_comp) FILTER (WHERE p.kind = 'paid') AS comp,
+                                               count(DISTINCT p.ack_id) AS filings, min(p.year) AS y0, max(p.year) AS y1
+                                        FROM form5500_providers p JOIN form5500_filings f USING (ack_id) WHERE f.sponsor_ein = %s
+                                        GROUP BY p.name, p.ein ORDER BY comp DESC NULLS LAST, filings DESC, p.name LIMIT 100""",
+                                     (ein,)).fetchall()
+            sfin = conn.execute("SELECT * FROM form5500_sponsor_fin WHERE ein = %s", (ein,)).fetchone() \
+                if conn.execute("SELECT to_regclass('form5500_sponsor_fin') IS NOT NULL AS t").fetchone()["t"] else None
+        else:
+            filings = conn.execute("""SELECT * FROM form5500_filings WHERE sponsor_ein = %s
+                                      ORDER BY plan_year DESC NULLS LAST, date_received DESC NULLS LAST, plan_num LIMIT 300""", (ein,)).fetchall()
+            providers, sfin = [], None
         names = conn.execute("""SELECT n.kind, n.name, n.name_norm, n.state, n.ein, count(*) AS n, min(f.plan_year) AS y0, max(f.plan_year) AS y1
                                 FROM form5500_names n JOIN form5500_filings f ON f.ack_id = n.ack_id
                                 WHERE f.sponsor_ein = %s GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2 LIMIT 300""", (ein,)).fetchall()
         biz = conn.execute("SELECT state, entity_id FROM biz_entities WHERE ein = %s AND source = 'form5500' LIMIT 1", (ein,)).fetchone() \
             if conn.execute("SELECT to_regclass('biz_entities') AS t").fetchone()["t"] else None
         org = conn.execute("SELECT name FROM organizations WHERE ein = %s", (ein,)).fetchone()
-    return {"s": s, "filings": filings, "names": names, "biz": biz, "org": org}
+    return {"s": s, "filings": filings, "names": names, "biz": biz, "org": org, "providers": providers, "sfin": sfin}
+
+
+def provider(ein: str) -> dict | None:
+    with db.conn() as conn:
+        if not conn.execute("SELECT to_regclass('form5500_provider_totals') IS NOT NULL AS t").fetchone()["t"]:
+            return None
+        p = conn.execute("SELECT * FROM form5500_provider_totals WHERE ein = %s", (ein,)).fetchone()
+        if not p:
+            return None
+        sponsors = conn.execute("""SELECT f.sponsor_ein AS ein, max(f.sponsor_name) AS name, max(f.sponsor_state) AS state,
+                                          sum(x.direct_comp) FILTER (WHERE x.kind = 'paid') AS comp,
+                                          count(DISTINCT x.ack_id) AS filings, min(x.year) AS y0, max(x.year) AS y1,
+                                          string_agg(DISTINCT x.service_codes, ' ') AS codes
+                                   FROM form5500_providers x JOIN form5500_filings f USING (ack_id)
+                                   WHERE x.ein = %s AND f.sponsor_ein IS NOT NULL
+                                   GROUP BY f.sponsor_ein ORDER BY comp DESC NULLS LAST, filings DESC LIMIT 200""", (ein,)).fetchall()
+        years = conn.execute("""SELECT year, sum(direct_comp) FILTER (WHERE kind = 'paid') AS comp, count(DISTINCT ack_id) AS filings
+                                FROM form5500_providers WHERE ein = %s GROUP BY year ORDER BY year DESC""", (ein,)).fetchall()
+        names = conn.execute("""SELECT name, count(*) AS n FROM form5500_providers WHERE ein = %s GROUP BY name
+                                ORDER BY n DESC LIMIT 10""", (ein,)).fetchall()
+        codes = conn.execute("SELECT string_agg(DISTINCT service_codes, ' ') AS c FROM form5500_providers WHERE ein = %s", (ein,)).fetchone()["c"]
+        org = conn.execute("SELECT name FROM organizations WHERE ein = %s", (ein,)).fetchone()
+        spons = conn.execute("SELECT name FROM form5500_sponsors WHERE ein = %s", (ein,)).fetchone()
+    return {"p": p, "sponsors": sponsors, "years": years, "names": names, "codes": codes, "org": org, "as_sponsor": spons}
+
+
+def provider_search(q: str, limit: int = 100) -> list[dict]:
+    from loader.recalls import core
+    digits = re.sub(r"\D", "", q)
+    with db.conn() as conn:
+        if not conn.execute("SELECT to_regclass('form5500_provider_totals') IS NOT NULL AS t").fetchone()["t"]:
+            return []
+        if len(digits) == 9:
+            return conn.execute("SELECT * FROM form5500_provider_totals WHERE ein = %s", (digits,)).fetchall()
+        c = core(q)
+        if len(c) < 3:
+            return []
+        return conn.execute("""SELECT * FROM form5500_provider_totals WHERE name_core LIKE %s
+                               ORDER BY direct_latest DESC, direct_all DESC LIMIT %s""", (c + "%", limit)).fetchall()
+
+
+def top_providers(limit: int = 50) -> list[dict]:
+    with db.conn() as conn:
+        if not conn.execute("SELECT to_regclass('form5500_provider_totals') IS NOT NULL AS t").fetchone()["t"]:
+            return []
+        return conn.execute("SELECT * FROM form5500_provider_totals ORDER BY direct_latest DESC, direct_all DESC LIMIT %s", (limit,)).fetchall()
 
 
 def person(state: str, name_norm: str) -> dict | None:
@@ -134,6 +226,24 @@ def sponsor_page(request: Request, ein: str):
     if not data:
         raise HTTPException(404)
     return _render(request, "form5500_sponsor.html", **data)
+
+
+@router.get("/form5500/providers", response_class=HTMLResponse)
+def providers_page(request: Request, q: str = Query("", max_length=120)):
+    _gate()
+    found = provider_search(q.strip()) if q.strip() else None
+    return _render(request, "form5500_providers.html", q=q, found=found, top=top_providers() if found is None else [])
+
+
+@router.get("/form5500/provider/{ein}", response_class=HTMLResponse)
+def provider_page(request: Request, ein: str):
+    _gate()
+    if not re.fullmatch(r"\d{9}", ein):
+        raise HTTPException(404)
+    data = provider(ein)
+    if not data:
+        raise HTTPException(404)
+    return _render(request, "form5500_provider.html", **data)
 
 
 @router.get("/form5500/name/{key:path}", response_class=HTMLResponse)

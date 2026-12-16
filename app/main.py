@@ -1709,6 +1709,8 @@ from app import gleif as gleif_mod  # noqa: E402  (GLEIF legal entity identifier
 app.include_router(gleif_mod.router)                      # /gleif, /gleif/search, /gleif/lei/<lei>
 from app import energy as energy_mod  # noqa: E402  (FERC and state utility commission dockets: app/energy.py)
 app.include_router(energy_mod.router)                     # /energy, /energy/docket/<n>, /energy/party/<n>, /energy/puc
+from app import fdic as fdic_mod  # noqa: E402  (FDIC-insured banks: app/fdic.py)
+app.include_router(fdic_mod.router)                       # /banks, /banks/<cert>, /banks/failures
 from app import epa as epa_mod  # noqa: E402  (EPA environmental enforcement, ECHO: app/epa.py)
 app.include_router(epa_mod.router)                        # /epa, /epa/search, /epa/facility/<id>, /epa/case/<id>, /epa/company/<name>
 from app import press as press_mod  # noqa: E402  (press-release repository: app/press.py, loader/press.py)
@@ -1729,6 +1731,7 @@ templates.env.globals.update(f5=f5_mod, op=op_mod, pay=pay_mod, xl=xl_mod, ex21=
 from app import wikipedia as wp_mod  # noqa: E402  (owner, 2026-11-14: "About (Wikipedia)" blocks, loader/wikipedia.py)
 templates.env.globals["wp"] = wp_mod
 templates.env.globals["pay_public"] = pay_mod.PUBLIC and f5_mod.PUBLIC
+templates.env.globals["fdic_public"] = fdic_mod.PUBLIC
 templates.env.globals["openpayments_public"] = op_mod.PUBLIC
 from app import categories as cats_mod  # noqa: E402  (owner, 2026-11-05: NTEE codes and FURP topics)
 app.include_router(cats_mod.router)                       # /categories, the tree, the lists and the describe-it lookup

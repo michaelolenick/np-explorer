@@ -55,7 +55,7 @@ src "major companies" .venv/bin/python -m loader.major_companies refresh --budge
 [ "$(date -u +%u)" = 7 ] && { src "ipo terms boards" .venv/bin/python scripts/load.py boards --only ipo-biggest,ipo-priced-below-range,ipo-priced-above-range,ipo-busiest-underwriters; }
 # IPO and benefit plan leaderboards (app/ipo_boards.py, app/form5500_boards.py): weekly, after the S-1 and SEC refreshes
 # above. The private fund boards (sec-adv-*, app/fund_boards.py) are refreshed by loader.sec_bulk's boards step.
-[ "$(date -u +%u)" = 7 ] && { src "ipo/5500 boards" .venv/bin/python scripts/load.py boards --only ipo-most-amended,ipo-longest-withdrawn,ipo-serial-registrants,ipo-federal-awards,ipo-lobbying,ipo-nonprofit-insiders,ipo-benefit-plans,f5500-most-plans,f5500-nonprofit-plans,f5500-gone-quiet,f5500-federal-awards,f5500-lobbying; }
+[ "$(date -u +%u)" = 7 ] && { src "ipo/5500 boards" .venv/bin/python scripts/load.py boards --only ipo-most-amended,ipo-longest-withdrawn,ipo-serial-registrants,ipo-federal-awards,ipo-lobbying,ipo-nonprofit-insiders,ipo-benefit-plans,f5500-most-plans,f5500-nonprofit-plans,f5500-gone-quiet,f5500-federal-awards,f5500-lobbying,f5500-biggest-plans,f5500-admin-costs,f5500-top-providers,f5500-widest-providers,banks-largest,banks-most-offices,banks-most-profitable,banks-costliest-failures; }
 # Monthly, from the 5th: the SEC's monthly adviser reports (posted on the 1st or 2nd), any not loaded yet, then
 # relinks. Retried every night until a run succeeds for the month (done-marker per month).
 adv_done=/data/raw/.adv-monthly-$(date -u +%Y-%m)
@@ -86,6 +86,13 @@ src "fara" .venv/bin/python -m loader.fara
 # Form 5500 (loader/form5500.py): DOL republishes the yearly files around the 1st of each month; on the 3rd, download
 # any changed file, reload, rebuild the sponsor table and the registry supplement.
 [ "$(date -u +%d)" = 03 ] && { src "form5500" .venv/bin/python -m loader.form5500 download load summarize supplement; }
+# Form 5500 detail (loader/form5500_detail.py, owner 2026-12-16): plan financials, Schedule C service providers and fees, plan
+# size, from the same DOL files; the same day, after the names load.
+[ "$(date -u +%d)" = 03 ] && { src "form5500 detail" .venv/bin/python -m loader.form5500_detail download load summarize; }
+# FDIC BankFind (loader/fdic.py, owner 2026-12-16): the public API; institutions, branches and failures reload on Sundays, the quarterly
+# financials and the Summary of Deposits on the 12th and 27th (the Call Report data appears about six weeks after quarter end).
+[ "$(date -u +%u)" = 7 ] && { src "fdic" .venv/bin/python -m loader.fdic load institutions locations failures summarize; }
+{ [ "$(date -u +%d)" = 12 ] || [ "$(date -u +%d)" = 27 ]; } && { src "fdic financials" .venv/bin/python -m loader.fdic load financials sod; }
 # State and city payroll (loader/gov_payroll.py): on the 6th, refetch every source and rebuild the payroll tables.
 [ "$(date -u +%d)" = 06 ] && { src "gov payroll all" .venv/bin/python -m loader.gov_payroll all && src "gov payroll finish" .venv/bin/python -m loader.gov_payroll finish; }
 # UK companies (loader/uk_companies.py, owner 2026-11-14): Companies House's monthly Free Company Data snapshot and PSC snapshot. One

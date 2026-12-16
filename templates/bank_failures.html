@@ -1,0 +1,17 @@
+{% set page_path = "/banks/failures" %}
+{% set page_title = "Bank failures" ~ (" in " ~ year if year else "") %}
+{% set page_description = "Every FDIC-insured bank failure and assistance transaction since 1934, with assets, deposits and the cost to the Deposit Insurance Fund." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/banks">FDIC-insured banks</a></p>
+<h1>Bank failures{% if year %} in {{ year }}{% endif %}</h1>
+<p>{{ total | num }} failure{{ "s" if total != 1 }} and assistance transactions{% if year %} in {{ year }}{% else %} since 1934{% endif %}, the costliest to the Deposit Insurance Fund first.</p>
+<p class="muted">By year: {% for y in years %}<a href="/banks/failures?year={{ y.y }}">{{ y.y }}</a> ({{ y.n }}){% if not loop.last %} &middot; {% endif %}{% endfor %}{% if year %} &middot; <a href="/banks/failures">all years</a>{% endif %}</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Bank</th><th class="n">Cost to the fund</th><th class="n">Assets</th><th class="n">Deposits</th><th>Date</th><th>City</th><th>State</th><th>Acquired by</th></tr></thead>
+<tbody>{% for f in rows %}<tr><td>{% if f.cert and f.inst_name %}<a href="/banks/{{ f.cert }}">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %}</td><td class="n">{{ (f.cost * 1000) | short_money if f.cost is not none else "" }}</td><td class="n">{{ (f.assets * 1000) | short_money if f.assets is not none else "" }}</td><td class="n">{{ (f.deposits * 1000) | short_money if f.deposits is not none else "" }}</td><td>{{ f.faildate or "" }}</td><td>{{ f.city or "" }}</td><td>{{ f.state or "" }}</td><td>{{ f.acquirer or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% if total > page * 100 %}<p><a href="/banks/failures?{% if year %}year={{ year }}&amp;{% endif %}page={{ page + 1 }}">Next page</a></p>{% endif %}
+{% if page > 1 %}<p><a href="/banks/failures?{% if year %}year={{ year }}&amp;{% endif %}page={{ page - 1 }}">Previous page</a></p>{% endif %}
+<p class="muted">{{ fd.SOURCE }} Cost is the FDIC's estimate of the loss to the Deposit Insurance Fund, in thousands of dollars as reported.</p>
+{% endblock %}

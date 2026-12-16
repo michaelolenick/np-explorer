@@ -1,0 +1,30 @@
+{% set page_path = "/form5500/provider/" ~ p.ein %}
+{% set comment_key = ("form5500provider", p.ein) %}
+{% set page_title = p.name ~ ": service provider to benefit plans" %}
+{% set page_description = p.name ~ " (EIN " ~ p.ein ~ ") as a service provider on Form 5500 Schedule C: the plans and sponsors it served and the fees reported." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/form5500">Form 5500 plan sponsors</a> &middot; <a href="/form5500/providers">Service providers</a></p>
+<h1>{{ p.name }}</h1>
+<dl class="facts">
+<dt>Paid by plans, {{ p.latest_year }}</dt><dd>{{ p.direct_latest | money }} <span class="muted">direct compensation across {{ p.filings_latest | num }} plan filing{{ "s" if p.filings_latest != 1 }}</span></dd>
+<dt>Paid by plans, all years</dt><dd>{{ p.direct_all | money }} <span class="muted">across {{ p.filings | num }} filings for {{ p.sponsors | num }} sponsor{{ "s" if p.sponsors != 1 }}, plan years {{ p.first_year }} to {{ p.last_year }}</span></dd>
+{% if codes and f5.service_labels(codes) %}<dt>Services</dt><dd>{{ f5.service_labels(codes) }}</dd>{% endif %}
+<dt>EIN</dt><dd>{{ p.ein | ein }}{% if p.state %} <span class="muted">{{ p.state }}</span>{% endif %}</dd>
+{% if org %}<dt>Nonprofit</dt><dd><a href="/org/{{ p.ein }}">{{ org.name }}</a> <span class="tag">EXACT</span> <span class="muted">(same EIN)</span></dd>{% endif %}
+{% if as_sponsor %}<dt>Plan sponsor</dt><dd><a href="/form5500/sponsor/{{ p.ein }}">{{ as_sponsor.name }}</a> <span class="tag">EXACT</span> <span class="muted">(same EIN, also sponsors plans)</span></dd>{% endif %}
+{% if names | length > 1 %}<dt>Also spelled</dt><dd>{% for n in names %}{{ n.name }}{% if not loop.last %}; {% endif %}{% endfor %}</dd>{% endif %}
+<dt>Source</dt><dd><a href="https://www.efast.dol.gov/5500Search/" rel="noopener">EFAST2 filing search&nbsp;&#8599;</a> &middot; <a href="https://www.dol.gov/agencies/ebsa/about-ebsa/our-activities/public-disclosure/foia/form-5500-datasets" rel="noopener">Department of Labor Form 5500 datasets&nbsp;&#8599;</a></dd>
+</dl>
+{% set xo_kind, xo_key = "f5500_provider", p.ein %}{% include "_xlinks_out.html" %}
+<h2>Paid by year</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Plan year</th><th class="n">Direct compensation</th><th class="n">Filings</th></tr></thead>
+<tbody>{% for y in years %}<tr><td>{{ y.year }}</td><td class="n">{{ y.comp | money if y.comp is not none else "" }}</td><td class="n">{{ y.filings | num }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>Plan sponsors it served</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Sponsor</th><th class="n">Direct compensation</th><th>Services</th><th class="n">Filings</th><th>Plan years</th><th>State</th><th>EIN</th></tr></thead>
+<tbody>{% for s in sponsors %}<tr><td><a href="/form5500/sponsor/{{ s.ein }}">{{ s.name }}</a></td><td class="n">{{ s.comp | money if s.comp is not none else "" }}</td><td>{{ f5.service_labels(s.codes) }}</td><td class="n">{{ s.filings | num }}</td><td>{{ s.y0 }}{% if s.y1 != s.y0 %} to {{ s.y1 }}{% endif %}</td><td>{{ s.state or "" }}</td><td>{{ s.ein | ein }}</td></tr>{% endfor %}</tbody></table></div>
+{% if sponsors | length >= 200 %}<p class="muted">The 200 sponsors it was paid most by.</p>{% endif %}
+<p class="muted">{{ f5.SOURCE }} Only providers paid $5,000 or more are listed on Schedule C; compensation is what the plan reported paying directly. Links to other records on this site are by EIN, or by name and state only.</p>
+{% endblock %}

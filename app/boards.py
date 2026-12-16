@@ -1500,6 +1500,14 @@ BOARDS += ipo_boards()
 BY_SLUG.update({b.slug: b for b in BOARDS})
 # === END ipos block ===
 
+# === BEGIN banks block (FDIC boards: app/fdic_boards.py; owner, 2026-12-16) ===
+from app.fdic_boards import GROUP as _FD_GROUP, GROUP_NAME as _FD_GROUP_NAME, fdic_boards  # noqa: E402
+
+GROUPS[_FD_GROUP_NAME] = _FD_GROUP
+BOARDS += fdic_boards()
+BY_SLUG.update({b.slug: b for b in BOARDS})
+# === END banks block ===
+
 # === BEGIN benefit-plans block (Form 5500 boards: app/form5500_boards.py; owner, 2026-11-13) ===
 from app.form5500_boards import GROUP as _F5_GROUP, GROUP_NAME as _F5_GROUP_NAME, form5500_boards  # noqa: E402
 
