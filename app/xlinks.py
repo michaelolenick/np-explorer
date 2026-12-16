@@ -24,7 +24,7 @@ SOURCES = {
     "cms_nh": ("Nursing homes (CMS Care Compare)", "Nursing home", lambda k: f"/care/nursing-homes/{k}"),
     "cms_hospital": ("Hospitals (CMS Care Compare)", "Hospital", lambda k: f"/care/hospitals/{k}"),
     "cms_company": ("Nursing homes and hospitals (CMS Care Compare)", "Owner or manager of nursing homes and hospitals", lambda k: "/care/company/" + quote(k, safe="")),
-    "cms_owner": ("Nursing homes and hospitals (CMS Care Compare)", "Named as an owner, officer or manager", lambda k: "/care/owner/" + k.split(":", 1)[0] + "/" + quote(k.split(":", 1)[1], safe="")),
+    "cms_owner": ("Nursing homes and hospitals (CMS Care Compare)", "Named as an owner, officer or manager", lambda k: "/care/owner/" + k.partition(":")[0] + "/" + quote(k.partition(":")[2], safe="")),
     "f5500_person": ("Form 5500 (employee benefit plans)", "Signed or prepared Form 5500 filings", lambda k: "/form5500/name/" + quote(k, safe="")),
     "op_recipient": ("Open Payments (drug and device company payments)", "Payment recipient", lambda k: f"/openpayments/recipient/{k}"),
     "op_payer": ("Open Payments (drug and device company payments)", "Paying company", lambda k: f"/openpayments/company/{k}"),
