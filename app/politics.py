@@ -220,6 +220,7 @@ RESEARCH_GROUP = [
         ("/nearby", "Nearby + Similar", "organizations near a place or a lot like one you name (beta)"),
         ("/energy", "Utility and energy dockets", "federal energy dockets and filings (FERC eLibrary) and state public utility commission dockets, with the companies and parties behind them cross-referenced to lobbying, campaign finance and business records"),
         ("/epa", "Environmental enforcement", "EPA violations, inspections, enforcement cases and penalties for 3.2 million regulated facilities, tied to the companies and parents behind them"),
+        ("/care", "Nursing homes and hospitals", "every Medicare-certified nursing home and hospital: star ratings, inspection citations, fines, staffing, and the owners and managers behind them, from CMS Care Compare"),
         ("/banks", "FDIC-insured banks", "every insured bank, active and closed: assets, deposits, branches, quarterly financials, holding companies and failures"),
         ("/gleif", "Legal entities and corporate parents", "legal entity identifiers (LEI) for 3.5 million companies and who owns whom, from the GLEIF Golden Copy"),
         ("/maib", "UK marine accidents", "every accident and incident reported to the UK Marine Accident Investigation Branch since 2020: vessels, deaths, injuries, ports and investigation reports, cross-referenced"),

@@ -220,6 +220,9 @@
 {%- endif %}
 {%- if openpayments_public is defined and openpayments_public %}
 <span class="nav-drop-head">Health care</span>
+{%- if cms_public is defined and cms_public %}
+<a href="/care">Nursing homes and hospitals</a>
+{%- endif %}
 <a href="/openpayments">Drug and device payments to doctors</a>
 {%- endif %}
 <span class="nav-drop-head">By email</span>

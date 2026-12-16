@@ -53,6 +53,9 @@ src "form adv" .venv/bin/python -m loader.adv
 # ahead of time for the strategic profile (app/s1profile.py), so their pages load instantly. Bounded to three hours.
 src "major companies" .venv/bin/python -m loader.major_companies refresh --budget 10800
 [ "$(date -u +%u)" = 7 ] && { src "ipo terms boards" .venv/bin/python scripts/load.py boards --only ipo-biggest,ipo-priced-below-range,ipo-priced-above-range,ipo-busiest-underwriters; }
+# CMS Care Compare (loader/cms.py, owner 2026-12-16): CMS republishes monthly; on the 10th and 24th download (skips files whose catalog date is unchanged),
+# reload and rebuild the care boards.
+{ [ "$(date -u +%d)" = 10 ] || [ "$(date -u +%d)" = 24 ]; } && { src "cms care compare" .venv/bin/python -m loader.cms download load summarize && src "care boards" .venv/bin/python scripts/load.py boards --only care-nh-largest-fines,care-nh-most-citations,care-companies-most-homes,care-hospitals-readmissions; }
 # IPO and benefit plan leaderboards (app/ipo_boards.py, app/form5500_boards.py): weekly, after the S-1 and SEC refreshes
 # above. The private fund boards (sec-adv-*, app/fund_boards.py) are refreshed by loader.sec_bulk's boards step.
 [ "$(date -u +%u)" = 7 ] && { src "ipo/5500 boards" .venv/bin/python scripts/load.py boards --only ipo-most-amended,ipo-longest-withdrawn,ipo-serial-registrants,ipo-federal-awards,ipo-lobbying,ipo-nonprofit-insiders,ipo-benefit-plans,f5500-most-plans,f5500-nonprofit-plans,f5500-gone-quiet,f5500-federal-awards,f5500-lobbying,f5500-biggest-plans,f5500-admin-costs,f5500-top-providers,f5500-widest-providers,banks-largest,banks-most-offices,banks-most-profitable,banks-costliest-failures; }

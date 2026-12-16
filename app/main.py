@@ -1711,6 +1711,8 @@ from app import energy as energy_mod  # noqa: E402  (FERC and state utility comm
 app.include_router(energy_mod.router)                     # /energy, /energy/docket/<n>, /energy/party/<n>, /energy/puc
 from app import fdic as fdic_mod  # noqa: E402  (FDIC-insured banks: app/fdic.py)
 app.include_router(fdic_mod.router)                       # /banks, /banks/<cert>, /banks/failures
+from app import cms as cms_mod  # noqa: E402  (CMS Care Compare: app/cms.py)
+app.include_router(cms_mod.router)                        # /care, /care/nursing-homes/<ccn>, /care/hospitals/<ccn>, /care/company/<key>
 from app import epa as epa_mod  # noqa: E402  (EPA environmental enforcement, ECHO: app/epa.py)
 app.include_router(epa_mod.router)                        # /epa, /epa/search, /epa/facility/<id>, /epa/case/<id>, /epa/company/<name>
 from app import press as press_mod  # noqa: E402  (press-release repository: app/press.py, loader/press.py)
@@ -1732,6 +1734,7 @@ from app import wikipedia as wp_mod  # noqa: E402  (owner, 2026-11-14: "About (W
 templates.env.globals["wp"] = wp_mod
 templates.env.globals["pay_public"] = pay_mod.PUBLIC and f5_mod.PUBLIC
 templates.env.globals["fdic_public"] = fdic_mod.PUBLIC
+templates.env.globals["cms_public"] = cms_mod.PUBLIC
 templates.env.globals["openpayments_public"] = op_mod.PUBLIC
 from app import categories as cats_mod  # noqa: E402  (owner, 2026-11-05: NTEE codes and FURP topics)
 app.include_router(cats_mod.router)                       # /categories, the tree, the lists and the describe-it lookup

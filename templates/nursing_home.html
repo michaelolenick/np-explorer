@@ -1,0 +1,44 @@
+{% set page_path = "/care/nursing-homes/" ~ p.ccn %}
+{% set comment_key = ("nursing_home", p.ccn) %}
+{% set page_title = p.name ~ ": nursing home ratings, fines and owners" %}
+{% set page_description = p.name ~ (", " ~ p.city ~ ", " ~ p.state if p.city and p.state else "") ~ ": star ratings, inspection citations, fines, staffing and owners, from CMS Care Compare." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/care">Nursing homes and hospitals</a></p>
+<h1>{{ p.name }}</h1>
+<dl class="facts">
+{% if p.overall_rating %}<dt>Overall rating</dt><dd>{{ p.overall_rating }} of 5 stars <span class="muted">health inspections {{ p.health_rating or "n/a" }}, staffing {{ p.staffing_rating or "n/a" }}, quality measures {{ p.qm_rating or "n/a" }}</span></dd>{% endif %}
+{% if p.fines_total %}<dt>Fines</dt><dd>{{ p.fines_total | money }} <span class="muted">{{ p.fines }} fine{{ "s" if p.fines != 1 }}{% if p.payment_denials %}, {{ p.payment_denials }} payment denial{{ "s" if p.payment_denials != 1 }}{% endif %}</span></dd>{% endif %}
+{% if p.special_focus %}<dt>Special focus</dt><dd>{{ p.special_focus }}</dd>{% endif %}
+{% if p.abuse_icon %}<dt>Abuse</dt><dd>Cited for abuse</dd>{% endif %}
+<dt>Where</dt><dd>{{ p.address or "" }}, {{ p.city or "" }}, {{ p.state or "" }} {{ p.zip or "" }}{% if p.county %} <span class="muted">{{ p.county }} County</span>{% endif %}</dd>
+{% if p.beds %}<dt>Certified beds</dt><dd>{{ p.beds | num }}{% if p.avg_residents %} <span class="muted">{{ "%.0f" | format(p.avg_residents) }} residents a day</span>{% endif %}</dd>{% endif %}
+{% if p.ownership_type %}<dt>Ownership</dt><dd>{{ p.ownership_type }}{% if p.legal_name %} <span class="muted">legal name {{ p.legal_name }}</span>{% endif %}</dd>{% endif %}
+{% if p.chain_name %}<dt>Chain</dt><dd>{{ p.chain_name }} <span class="muted">{{ p.chain_facilities }} facilities</span></dd>{% endif %}
+{% if p.total_nurse_hours %}<dt>Nurse staffing</dt><dd>{{ "%.2f" | format(p.total_nurse_hours) }} hours per resident per day{% if p.rn_hours %} <span class="muted">{{ "%.2f" | format(p.rn_hours) }} by registered nurses</span>{% endif %}{% if p.nurse_turnover %} <span class="muted">nursing staff turnover {{ "%.0f" | format(p.nurse_turnover) }}%</span>{% endif %}</dd>{% endif %}
+{% if p.first_approved %}<dt>Medicare since</dt><dd>{{ p.first_approved.year }}</dd>{% endif %}
+<dt>CMS certification number</dt><dd>{{ p.ccn }}</dd>
+<dt>Source</dt><dd><a href="{{ cm.nh_url(p.ccn) }}" rel="noopener">Medicare Care Compare&nbsp;&#8599;</a></dd>
+</dl>
+{% set xo_kind, xo_key = "cms_nh", p.ccn %}{% include "_xlinks_out.html" %}
+{% if owners %}
+<h2>Owners and managers</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Name</th><th>Role</th><th class="n">Share</th><th>Since</th><th>Type</th></tr></thead><tbody>{% for o in owners %}<tr><td>{% if o.owner_kind == "org" and o.name_norm %}<a href="/care/company/{{ o.name_norm | urlencode }}">{{ o.name }}</a>{% elif o.owner_kind == "person" and o.name_norm and p.state %}<a href="/care/owner/{{ p.state }}/{{ o.name_norm | urlencode }}">{{ o.name }}</a>{% else %}{{ o.name }}{% endif %}</td><td>{{ o.role or "" }}</td><td class="n">{{ o.pct_text or "" }}</td><td>{{ o.since or "" }}</td><td>{{ o.owner_type or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% if penalties %}
+<h2>Fines and payment denials</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th class="n">Fine</th><th>Date</th><th>Type</th><th>Payment denial from</th><th class="n">Days</th></tr></thead><tbody>{% for f in penalties %}<tr><td class="n">{{ f.amount | money if f.amount else "" }}</td><td>{{ f.penalty_date or "" }}</td><td>{{ f.penalty_type or "" }}</td><td>{{ f.denial_start or "" }}</td><td class="n">{{ f.denial_days or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% if defs %}
+<h2>Inspection citations ({{ n_defs | num }})</h2>
+<p class="muted">Scope and severity: A to C isolated and no harm, D to F pattern or widespread with potential for harm, G to I actual harm, J to L immediate jeopardy. Newest {{ defs | length }} shown.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Survey date</th><th>Scope and severity</th><th>Citation</th><th>Category</th><th>Status</th></tr></thead><tbody>{% for d in defs %}<tr><td>{{ d.survey_date or "" }}</td><td>{{ d.scope_severity or "" }}</td><td>F{{ d.tag }} {{ d.description or "" }}</td><td>{{ d.category or "" }}</td><td>{{ d.corrected or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% if chain %}
+<h2>Other facilities of {{ p.chain_name }}</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Nursing home</th><th class="n">Fines</th><th class="n">Stars</th><th>City</th><th>State</th></tr></thead><tbody>{% for c in chain %}<tr><td><a href="/care/nursing-homes/{{ c.ccn }}">{{ c.name }}</a></td><td class="n">{{ c.fines_total | money if c.fines_total else "" }}</td><td class="n">{{ c.overall_rating or "" }}</td><td>{{ c.city or "" }}</td><td>{{ c.state or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">{{ cm.SOURCE }} Links to other records on this site are by exact name and state, address, or EIN only.</p>
+{% endblock %}

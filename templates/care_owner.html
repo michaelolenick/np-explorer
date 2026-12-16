@@ -1,0 +1,14 @@
+{% set page_path = "/care/owner/" ~ state ~ "/" ~ norm %}
+{% set page_title = name ~ ": nursing home and hospital owner or manager" %}
+{% set page_description = name ~ " is listed as an owner, officer, director or manager of " ~ (rows | length) ~ " Medicare-certified facilities in " ~ state ~ ", from CMS." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/care">Nursing homes and hospitals</a></p>
+<h1>{{ name }}</h1>
+<p class="muted">As named in CMS ownership records, {{ state }}. Same name and state only; this is not a confirmed single individual.</p>
+{% set xo_kind, xo_key = "cms_owner", state ~ ":" ~ norm %}{% include "_xlinks_out.html" %}
+<div class="scroll"><table class="sortable"><thead><tr><th>Facility</th><th>Role</th><th class="n">Share</th><th>Since</th><th>City</th></tr></thead><tbody>{% for r in rows %}<tr><td><a href="/care/{{ 'nursing-homes' if r.facility_kind == 'nh' else 'hospitals' }}/{{ r.ccn }}">{{ r.facility_name }}</a></td><td>{{ r.role or "" }}</td><td class="n">{{ r.pct_text or "" }}</td><td>{{ r.since or "" }}</td><td>{{ r.city or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">{{ cm.SOURCE }}</p>
+{% endblock %}

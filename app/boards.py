@@ -1508,6 +1508,14 @@ BOARDS += fdic_boards()
 BY_SLUG.update({b.slug: b for b in BOARDS})
 # === END banks block ===
 
+# === BEGIN care block (CMS Care Compare boards: app/cms_boards.py; owner, 2026-12-16) ===
+from app.cms_boards import GROUP as _CM_GROUP, GROUP_NAME as _CM_GROUP_NAME, cms_boards  # noqa: E402
+
+GROUPS[_CM_GROUP_NAME] = _CM_GROUP
+BOARDS += cms_boards()
+BY_SLUG.update({b.slug: b for b in BOARDS})
+# === END care block ===
+
 # === BEGIN benefit-plans block (Form 5500 boards: app/form5500_boards.py; owner, 2026-11-13) ===
 from app.form5500_boards import GROUP as _F5_GROUP, GROUP_NAME as _F5_GROUP_NAME, form5500_boards  # noqa: E402
 

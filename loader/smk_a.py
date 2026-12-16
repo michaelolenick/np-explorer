@@ -212,6 +212,18 @@ FDIC_BANK_SQL = """
 SELECT cert, cert::text AS xkey, coalesce(updated, repdte) AS moddate, cert AS sk FROM fdic.institutions
 """
 
+CMS_NH_SQL = """
+SELECT ccn, ccn AS xkey, processed AS moddate, ccn AS sk FROM cms.nh_providers
+"""
+
+CMS_HOSPITAL_SQL = """
+SELECT ccn, ccn AS xkey, NULL::date AS moddate, ccn AS sk FROM cms.hospitals
+"""
+
+CMS_COMPANY_SQL = """
+SELECT key, key AS xkey, NULL::date AS moddate, key AS sk FROM cms.companies WHERE nursing_homes + hospitals >= 2
+"""
+
 F5500_SPONSOR_SQL = """
 SELECT ein, ein AS xkey, make_date(last_year::int, 12, 31) AS moddate, ein AS sk FROM form5500_sponsors WHERE ein ~ '^[0-9]{9}$'
 """
@@ -286,12 +298,18 @@ KINDS = [
          xkind="f5500_provider", fallback="SELECT make_date(max(last_year)::int, 12, 31) FROM form5500_provider_totals"),
     Kind("banks", FDIC_BANK_SQL, lambda r: f"/banks/{r[0]}", requires=("fdic.institutions",), xkind="fdic_bank",
          fallback="SELECT max(loaded)::date FROM fdic.loads"),
+    Kind("care-nursing-homes", CMS_NH_SQL, lambda r: f"/care/nursing-homes/{r[0]}", requires=("cms.nh_providers",), xkind="cms_nh",
+         fallback="SELECT max(loaded)::date FROM cms.loads"),
+    Kind("care-hospitals", CMS_HOSPITAL_SQL, lambda r: f"/care/hospitals/{r[0]}", requires=("cms.hospitals",), xkind="cms_hospital",
+         fallback="SELECT max(loaded)::date FROM cms.loads"),
+    Kind("care-companies", CMS_COMPANY_SQL, lambda r: "/care/company/" + quote(r[0], safe=""), requires=("cms.companies",), xkind="cms_company",
+         fallback="SELECT max(loaded)::date FROM cms.loads"),
     Kind("form5500-name", F5500_NAME_SQL, lambda r: "/form5500/name/" + quote(r[0], safe=":"), requires=("form5500_names",),
          xkind="f5500_person", fallback="SELECT max(loaded)::date FROM form5500_files"),
     Kind("categories-formd", CATEGORY_SQL, _cat_path, requires=("formd_taxonomy",),
          fallback="SELECT max(filing_date) FROM sec_formd"),
 ]
 
-STATIC = ["/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
+STATIC = ["/care", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
           "/ipos/by/year", "/ipos/by/state", "/ipos/by/industry", "/ipos/by/incorporation",
           "/federal-spending"]

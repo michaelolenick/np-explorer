@@ -1,0 +1,18 @@
+{% set page_path = "/care/company/" ~ c.key %}
+{% set page_title = c.name ~ ": nursing homes and hospitals owned or managed" %}
+{% set page_description = c.name ~ " owns or manages " ~ c.nursing_homes ~ " nursing homes and " ~ c.hospitals ~ " hospitals in " ~ c.states ~ " states: ratings, fines and facilities, from CMS." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/care">Nursing homes and hospitals</a></p>
+<h1>{{ c.name }}</h1>
+<dl class="facts"><dt>Nursing homes</dt><dd>{{ c.nursing_homes | num }} <span class="muted">{{ c.beds | num }} certified beds</span></dd>
+{% if c.fines_total %}<dt>Fines</dt><dd>{{ c.fines_total | money }}</dd>{% endif %}
+{% if c.hospitals %}<dt>Hospitals</dt><dd>{{ c.hospitals | num }}</dd>{% endif %}
+<dt>States</dt><dd>{{ c.states }}</dd></dl>
+{% set xo_kind, xo_key = "cms_company", c.key %}{% include "_xlinks_out.html" %}
+{% if nh %}<h2>Nursing homes</h2><div class="scroll"><table class="sortable"><thead><tr><th>Nursing home</th><th class="n">Fines</th><th class="n">Stars</th><th class="n">Beds</th><th>City</th><th>State</th><th>Role</th><th class="n">Share</th></tr></thead><tbody>{% for n in nh %}<tr><td><a href="/care/nursing-homes/{{ n.ccn }}">{{ n.name }}</a></td><td class="n">{{ n.fines_total | money if n.fines_total else "" }}</td><td class="n">{{ n.overall_rating or "" }}</td><td class="n">{{ n.beds or "" }}</td><td>{{ n.city or "" }}</td><td>{{ n.state or "" }}</td><td>{{ n.role or "" }}</td><td class="n">{{ n.pct_text or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if hosp %}<h2>Hospitals</h2><div class="scroll"><table class="sortable"><thead><tr><th>Hospital</th><th class="n">Stars</th><th>City</th><th>State</th><th>Type</th><th>Role</th><th class="n">Share</th></tr></thead><tbody>{% for h in hosp %}<tr><td><a href="/care/hospitals/{{ h.ccn }}">{{ h.name }}</a></td><td class="n">{{ h.overall_rating or "" }}</td><td>{{ h.city or "" }}</td><td>{{ h.state or "" }}</td><td>{{ h.hospital_type or "" }}</td><td>{{ h.role or "" }}</td><td class="n">{{ h.pct_text or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<p class="muted">{{ cm.SOURCE }} Companies are grouped by exact normalized name.</p>
+{% endblock %}

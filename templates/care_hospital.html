@@ -1,0 +1,33 @@
+{% set page_path = "/care/hospitals/" ~ h.ccn %}
+{% set comment_key = ("hospital", h.ccn) %}
+{% set page_title = h.name ~ ": hospital ratings and owners" %}
+{% set page_description = h.name ~ (", " ~ h.city ~ ", " ~ h.state if h.city and h.state else "") ~ ": star rating, readmission penalties, patient safety, ownership and officers, from CMS Care Compare." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/care">Nursing homes and hospitals</a></p>
+<h1>{{ h.name }}</h1>
+<dl class="facts">
+{% if h.overall_rating %}<dt>Overall rating</dt><dd>{{ h.overall_rating }} of 5 stars</dd>{% endif %}
+{% if h.hvbp_score is not none %}<dt>Value-based purchasing score</dt><dd>{{ "%.1f" | format(h.hvbp_score) }} <span class="muted">fiscal {{ h.hvbp_year }}</span></dd>{% endif %}
+{% if h.hac_penalty is not none %}<dt>Hospital-acquired condition penalty</dt><dd>{{ "Payment reduced" if h.hac_penalty else "No payment reduction" }}{% if h.hac_score is not none %} <span class="muted">score {{ "%.2f" | format(h.hac_score) }}</span>{% endif %}</dd>{% endif %}
+{% if h.readm_penalized is not none %}<dt>Readmission measures above expected</dt><dd>{{ h.readm_penalized }} <span class="muted">excess readmission ratio above 1</span></dd>{% endif %}
+<dt>Where</dt><dd>{{ h.address or "" }}, {{ h.city or "" }}, {{ h.state or "" }} {{ h.zip or "" }}{% if h.county %} <span class="muted">{{ h.county }} County</span>{% endif %}</dd>
+<dt>Type</dt><dd>{{ h.hospital_type or "" }}{% if h.ownership %}, {{ h.ownership }}{% endif %}{% if h.emergency %} <span class="muted">emergency services</span>{% endif %}</dd>
+{% if h.legal_name %}<dt>Legal entity</dt><dd>{{ h.legal_name }}{% if h.structure %} <span class="muted">{{ h.structure }}{% if h.incorporated_state %}, incorporated in {{ h.incorporated_state }}{% endif %}</span>{% endif %}</dd>{% endif %}
+{% if h.npi %}<dt>NPI</dt><dd>{{ h.npi }}</dd>{% endif %}
+<dt>CMS certification number</dt><dd>{{ h.ccn }}</dd>
+<dt>Source</dt><dd><a href="{{ cm.hosp_url(h.ccn) }}" rel="noopener">Medicare Care Compare&nbsp;&#8599;</a></dd>
+</dl>
+{% set xo_kind, xo_key = "cms_hospital", h.ccn %}{% include "_xlinks_out.html" %}
+{% if owners %}
+<h2>Owners, officers and directors</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Name</th><th>Role</th><th class="n">Share</th><th>Since</th><th>Kind</th></tr></thead><tbody>{% for o in owners %}<tr><td>{% if o.owner_kind == "org" and o.name_norm %}<a href="/care/company/{{ o.name_norm | urlencode }}">{{ o.name }}</a>{% elif o.owner_kind == "person" and o.name_norm and h.state %}<a href="/care/owner/{{ h.state }}/{{ o.name_norm | urlencode }}">{{ o.name }}</a>{% else %}{{ o.name }}{% endif %}</td><td>{{ o.role or "" }}</td><td class="n">{{ o.pct_text or "" }}</td><td>{{ o.since or "" }}</td><td>{{ o.flags or o.owner_type or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% if readm %}
+<h2>Readmissions Reduction Program</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Measure</th><th class="n">Excess readmission ratio</th><th class="n">Discharges</th><th class="n">Predicted rate</th><th class="n">Expected rate</th></tr></thead><tbody>{% for r in readm %}<tr><td>{{ r.measure }}</td><td class="n">{{ "%.4f" | format(r.excess_ratio) if r.excess_ratio is not none else "" }}</td><td class="n">{{ r.discharges or "" }}</td><td class="n">{{ r.predicted if r.predicted is not none else "" }}</td><td class="n">{{ r.expected if r.expected is not none else "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">{{ cm.SOURCE }} Links to other records on this site are by exact name and state, address, or EIN only.</p>
+{% endblock %}

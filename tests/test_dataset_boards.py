@@ -16,14 +16,15 @@ FUNDS = {"sec-adv-biggest-funds", "sec-adv-fastest-growing", "sec-adv-most-inves
          "sec-adv-top-advisers", "sec-adv-pension-backed"}
 RECALLS = {"recalls-most", "recalls-class1", "recalls-connected", "recalls-repeat-years", "recalls-federal-food",
            "recalls-lobbying"}
+CARE = {"care-nh-largest-fines", "care-nh-most-citations", "care-companies-most-homes", "care-hospitals-readmissions"}
 BANKS = {"banks-largest", "banks-most-offices", "banks-most-profitable", "banks-costliest-failures"}
-EXPECTED = {"ipos": IPO, "benefit-plans": F5500, "funds": FUNDS, "recalls": RECALLS, "banks": BANKS}
+EXPECTED = {"ipos": IPO, "benefit-plans": F5500, "funds": FUNDS, "recalls": RECALLS, "banks": BANKS, "care": CARE}
 
 
 def _public(group: str) -> bool:
-    from app import corporate, fdic, form5500, ipos, recalls
+    from app import cms, corporate, fdic, form5500, ipos, recalls
     return {"ipos": ipos.PUBLIC, "benefit-plans": form5500.PUBLIC, "funds": corporate.PUBLIC,
-            "recalls": recalls.PUBLIC, "banks": fdic.PUBLIC}[group]
+            "recalls": recalls.PUBLIC, "banks": fdic.PUBLIC, "care": cms.PUBLIC}[group]
 
 
 def _boards(group: str) -> list:
@@ -31,8 +32,8 @@ def _boards(group: str) -> list:
 
 
 def _modules():
-    from app import fdic_boards, form5500_boards, fund_boards, ipo_boards, recall_boards
-    return {"banks": (fdic_boards.fdic_boards, fdic_boards.ALTERNATIVES), "ipos": (ipo_boards.ipo_boards, ipo_boards.ALTERNATIVES),
+    from app import cms_boards, fdic_boards, form5500_boards, fund_boards, ipo_boards, recall_boards
+    return {"care": (cms_boards.cms_boards, cms_boards.ALTERNATIVES), "banks": (fdic_boards.fdic_boards, fdic_boards.ALTERNATIVES), "ipos": (ipo_boards.ipo_boards, ipo_boards.ALTERNATIVES),
             "benefit-plans": (form5500_boards.form5500_boards, form5500_boards.ALTERNATIVES),
             "funds": (fund_boards.fund_boards, fund_boards.ALTERNATIVES),
             "recalls": (recall_boards.recall_boards, recall_boards.ALTERNATIVES)}
@@ -68,7 +69,7 @@ def test_slugs_name_their_refresh():
     loader.sec_bulk's boards step (every slug starting with sec-) picks them up; recall boards by group."""
     import pathlib
     nightly = (pathlib.Path(__file__).resolve().parent.parent / "scripts" / "nightly.sh").read_text()
-    for slug in IPO | F5500 | BANKS:
+    for slug in IPO | F5500 | BANKS | CARE:
         assert slug in nightly, slug
     assert all(s.startswith("sec-adv-") for s in FUNDS)
 

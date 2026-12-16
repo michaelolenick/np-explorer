@@ -81,7 +81,7 @@ NAME_COLS = ["kind", "key", "ref", "name", "core", "state", "city", "zip5", "str
 # One record per name and state in these kinds (a second record with the same name is a different, ambiguous match);
 # a company has several registrations, PACs, UEIs and lobbying ids, so those kinds allow up to MULTI per name and state.
 UNIQUE_KINDS = ("org", "formd", "adv", "college", "f5500_sponsor", "recallfirm", "op_payer", "op_recipient", "ipo_company",
-                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif", "f5500_provider", "fdic_bank")
+                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif", "f5500_provider", "fdic_bank", "cms_nh", "cms_hospital", "cms_company")
 MULTI_KINDS = ("epa_facility", "biz", "lda_client", "lda_registrant", "fec_committee", "fed", "fara_registrant")
 MULTI = 12
 STATE_RE = re.compile(r"^[A-Z]{2}$")
@@ -365,6 +365,27 @@ def c_ferc_party(conn, cur, n):
     return [_rec("ferc_party", r[0], r[1]) for r in rows], (rows[-1][0] if rows else None)
 
 
+def c_cms_nh(conn, cur, n):
+    """Medicare-certified nursing homes (loader/cms.py), keyed by CCN; the address joins them to other records."""
+    rows = conn.execute("SELECT ccn, name, state, city, zip, address FROM cms.nh_providers WHERE ccn > %s ORDER BY ccn LIMIT %s", (cur or "", n)).fetchall()
+    return [_rec("cms_nh", r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows], (rows[-1][0] if rows else None)
+
+
+def c_cms_hospital(conn, cur, n):
+    """Medicare-certified hospitals (loader/cms.py), keyed by CCN; the legal entity name links too."""
+    rows = conn.execute("SELECT ccn, coalesce(legal_name, name), state, city, zip, address FROM cms.hospitals WHERE ccn > %s ORDER BY ccn LIMIT %s",
+                        (cur or "", n)).fetchall()
+    return [_rec("cms_hospital", r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows], (rows[-1][0] if rows else None)
+
+
+def c_cms_company(conn, cur, n):
+    """Organizations named as owners or managers of nursing homes and hospitals (cms.companies), with their most common state."""
+    rows = conn.execute("""SELECT c.key, c.name, (SELECT o.state FROM cms.owners o WHERE o.owner_kind = 'org' AND o.name_norm = c.key AND o.state IS NOT NULL
+                                  GROUP BY o.state ORDER BY count(*) DESC LIMIT 1) FROM cms.companies c WHERE c.key > %s ORDER BY c.key LIMIT %s""",
+                        (cur or "", n)).fetchall()
+    return [_rec("cms_company", r[0], r[1], r[2]) for r in rows], (rows[-1][0] if rows else None)
+
+
 def c_f5500_provider(conn, cur, n):
     """Service providers named on Form 5500 Schedule C, one per EIN (loader/form5500_detail.py); the EIN joins them to nonprofits."""
     rows = conn.execute("SELECT ein, name, state FROM form5500_provider_totals WHERE ein > %s ORDER BY ein LIMIT %s", (cur or "", n)).fetchall()
@@ -414,6 +435,9 @@ COLLECTORS = [
     ("collect:ferc_party", "ferc_party", "ferc.parties", c_ferc_party, True),
     ("collect:gleif", "gleif", "gleif.entities", c_gleif, True),
     ("collect:fdic_bank", "fdic_bank", "fdic.institutions", c_fdic_bank, True),
+    ("collect:cms_nh", "cms_nh", "cms.nh_providers", c_cms_nh, True),
+    ("collect:cms_hospital", "cms_hospital", "cms.hospitals", c_cms_hospital, True),
+    ("collect:cms_company", "cms_company", "cms.companies", c_cms_company, True),
     ("collect:f5500_provider", "f5500_provider", "form5500_provider_totals", c_f5500_provider, True),
 ]
 
@@ -759,6 +783,11 @@ l_adv_person = _person_linker("adv_person", PERSON_HOW, """
 l_formd_person = _person_linker("formd_party", PERSON_HOW, """
     SELECT id::text AS key, name, name_norm, state, lpad(id::text, 12, '0') AS ck FROM sec_formd_parties
     WHERE kind = 'person' AND lpad(id::text, 12, '0') > %(cur)s AND state ~ '^[A-Z]{2}$' AND name_norm IS NOT NULL ORDER BY id LIMIT %(n)s""")
+l_cms_owner_person = _person_linker("cms_owner", PERSON_HOW + " (an individual named in CMS nursing home or hospital ownership records)", """
+    SELECT key, name, name_norm, state, key AS ck FROM (
+        SELECT DISTINCT ON (o.state, o.name_norm) o.state || ':' || o.name_norm AS key, o.name, o.name_norm, o.state FROM cms.owners o
+        WHERE o.owner_kind = 'person' AND o.state ~ '^[A-Z]{2}$' AND o.name_norm IS NOT NULL AND o.state || ':' || o.name_norm > %(cur)s
+        ORDER BY o.state, o.name_norm) a ORDER BY key LIMIT %(n)s""")
 l_fec_donor_person = _person_linker("fec_donor", PERSON_HOW + " (one FEC donor ZIP with that name in the state)", """
     SELECT zip5 || ':' || name_norm AS key, name, name_norm, state, name_norm AS ck FROM (
         SELECT name_norm, state, min(zip5) AS zip5, min(name) AS name FROM fec_donor_totals
@@ -1087,6 +1116,7 @@ LINKERS = [
     Linker("person_inventor", l_inventor_person, "pat_inventor", "person", "full name with a middle part, one person page, a state the inventor filed from", by="key"),
     Linker("person_adv", l_adv_person, "adv_person", "person", "full name with a middle part, one person page, in that person's states", by="key"),
     Linker("person_formd", l_formd_person, "formd_party", "person", "full name with a middle part, one person page, in that person's states", by="key"),
+    Linker("person_cms_owner", l_cms_owner_person, "cms_owner", "person", "full name with a middle part, one person page, in the facility's state", by="key"),
     Linker("person_fec_donor", l_fec_donor_person, "fec_donor", "person", "full name with a middle part, one donor ZIP in the state, one person page there", by="key"),
     Linker("import_sec_people", l_import_sec_people, "sec_insider", "person", "the SEC loader's person matches (sec_person_links)", by="import"),
     Linker("import_formd_people", l_import_formd_people, "formd_party", "person", "the Form D loader's person matches", by="import"),

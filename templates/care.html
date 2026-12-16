@@ -1,0 +1,23 @@
+{% set page_path = "/care" %}
+{% set page_title = "Nursing homes and hospitals: ratings, fines and owners" %}
+{% set page_description = "Every Medicare-certified nursing home and hospital: star ratings, inspection citations, fines, staffing, and who owns and manages them, from CMS Care Compare." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Nursing homes and hospitals</h1>
+<p>{{ totals.nursing_homes | num }} nursing homes and {{ totals.hospitals | num }} hospitals from the Centers for Medicare &amp; Medicaid Services: star ratings, {{ totals.citations | num }} inspection citations, {{ totals.fines | money }} in fines, staffing, and {{ totals.owners | num }} owner and manager records. Owners link to the nonprofits, companies and people elsewhere on FURP.</p>
+<form method="get" action="/care"><input type="search" name="q" value="{{ q }}" placeholder="Facility, company or city, or a CMS certification number" maxlength="120"> <input name="state" value="{{ state }}" maxlength="2" size="2" placeholder="ST"> <button>Search</button></form>
+{% if found is not none %}
+{% if found.companies %}<h2>Owning companies</h2><div class="scroll"><table class="sortable"><thead><tr><th>Company</th><th class="n">Nursing homes</th><th class="n">Hospitals</th><th class="n">Beds</th><th class="n">Fines</th></tr></thead><tbody>{% for c in found.companies %}<tr><td><a href="/care/company/{{ c.key | urlencode }}">{{ c.name }}</a></td><td class="n">{{ c.nursing_homes | num }}</td><td class="n">{{ c.hospitals | num }}</td><td class="n">{{ c.beds | num }}</td><td class="n">{{ c.fines_total | money }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if found.nh %}<h2>Nursing homes</h2><div class="scroll"><table class="sortable"><thead><tr><th>Nursing home</th><th>City</th><th>State</th><th class="n">Stars</th><th class="n">Fines</th><th class="n">Beds</th></tr></thead><tbody>{% for n in found.nh %}<tr><td><a href="/care/nursing-homes/{{ n.ccn }}">{{ n.name }}</a></td><td>{{ n.city or "" }}</td><td>{{ n.state or "" }}</td><td class="n">{{ n.overall_rating or "" }}</td><td class="n">{{ n.fines_total | money if n.fines_total else "" }}</td><td class="n">{{ n.beds or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if found.hosp %}<h2>Hospitals</h2><div class="scroll"><table class="sortable"><thead><tr><th>Hospital</th><th>City</th><th>State</th><th>Type</th><th class="n">Stars</th></tr></thead><tbody>{% for h in found.hosp %}<tr><td><a href="/care/hospitals/{{ h.ccn }}">{{ h.name }}</a></td><td>{{ h.city or "" }}</td><td>{{ h.state or "" }}</td><td>{{ h.hospital_type or "" }}</td><td class="n">{{ h.overall_rating or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if not (found.nh or found.hosp or found.companies) %}<p class="muted">Nothing found.</p>{% endif %}
+{% else %}
+<h2>Largest nursing home fines</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Nursing home</th><th class="n">Fines</th><th class="n">Number of fines</th><th class="n">Stars</th><th>City</th><th>State</th></tr></thead><tbody>{% for n in fined %}<tr><td><a href="/care/nursing-homes/{{ n.ccn }}">{{ n.name }}</a></td><td class="n">{{ n.fines_total | money }}</td><td class="n">{{ n.fines }}</td><td class="n">{{ n.overall_rating or "" }}</td><td>{{ n.city or "" }}</td><td>{{ n.state or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>Largest nursing home chains and owners</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Company</th><th class="n">Nursing homes</th><th class="n">Beds</th><th class="n">Fines</th><th class="n">Hospitals</th></tr></thead><tbody>{% for c in chains %}<tr><td><a href="/care/company/{{ c.key | urlencode }}">{{ c.name }}</a></td><td class="n">{{ c.nursing_homes | num }}</td><td class="n">{{ c.beds | num }}</td><td class="n">{{ c.fines_total | money }}</td><td class="n">{{ c.hospitals | num }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">{{ cm.SOURCE }} Data as of {{ totals.processed }}.</p>
+{% endblock %}
