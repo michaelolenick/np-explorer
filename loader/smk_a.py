@@ -227,7 +227,7 @@ SELECT key, key AS xkey, NULL::date AS moddate, key AS sk FROM cms.companies WHE
 # S-1 strategic profiles (app/s1profile.py, indexed since 2026-12-17): only companies whose profile has already been built and stored,
 # so a crawler never triggers a read of a filing from EDGAR.
 S1_PROFILE_SQL = """
-SELECT cik, cik AS xkey, max(filed) AS moddate, cik AS sk FROM s1_profile WHERE NOT (data ? 'error') GROUP BY cik
+SELECT cik, cik AS xkey, max(filed) AS moddate, cik AS sk FROM s1_profile WHERE NOT (data ? 'error') AND NOT coalesce((data->>'partial')::boolean, false) GROUP BY cik
 """
 
 F5500_SPONSOR_SQL = """
