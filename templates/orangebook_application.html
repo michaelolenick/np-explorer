@@ -1,0 +1,26 @@
+{% set page_path = "/orangebook/application/" ~ a.key %}
+{% set page_title = (a.trade_name or a.key) ~ " (" ~ a.key ~ "): Orange Book patents and exclusivity" %}
+{% set page_description = (a.trade_name or "") ~ " (" ~ (a.ingredient or "") ~ "), " ~ (a.applicant_full or "") ~ ": " ~ a.patents ~ " listed patents" ~ (", last expiring " ~ a.last_patent_expiry if a.last_patent_expiry else "") ~ ", exclusivity and products, from the FDA Orange Book." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/orangebook">Drug patents and exclusivity</a></p>
+<h1>{{ a.trade_name or a.key }}</h1>
+<dl class="facts">
+{% if a.ingredient %}<dt>Ingredient</dt><dd>{{ a.ingredient }}</dd>{% endif %}
+<dt>Application holder</dt><dd>{% if a.applicant_norm %}<a href="/orangebook/company/{{ a.applicant_norm | urlencode }}">{{ a.applicant_full }}</a>{% else %}{{ a.applicant_full or "" }}{% endif %}</dd>
+<dt>Application</dt><dd>{{ "New drug application (NDA)" if a.appl_type == "N" else "Abbreviated application (ANDA)" if a.appl_type == "A" else a.appl_type }} {{ a.appl_no }}{% if a.rld %} <span class="muted">reference listed drug</span>{% endif %}</dd>
+<dt>Listed patents</dt><dd>{{ a.patents | num }}{% if a.last_patent_expiry %} <span class="muted">the last expires {{ a.last_patent_expiry }}</span>{% endif %}</dd>
+{% if a.last_exclusivity %}<dt>Exclusivity until</dt><dd>{{ a.last_exclusivity }}</dd>{% endif %}
+{% if a.first_approval %}<dt>First approved</dt><dd>{{ a.first_approval }}</dd>{% endif %}
+<dt>Source</dt><dd><a href="{{ ob.ob_url(a.appl_type, a.appl_no) }}" rel="noopener">FDA Orange Book&nbsp;&#8599;</a></dd>
+</dl>
+{% if pats %}<h2>Patents</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Expires</th><th>Patent</th><th>Product</th><th>Substance</th><th>Product</th><th>Use code</th><th>Status</th></tr></thead><tbody>{% for p in pats %}<tr><td>{{ p.expires or "" }}</td><td><a href="/orangebook/patent/{{ p.patent_no }}">US {{ p.patent_no }}</a>{% if p.patent_no in site %} <a href="/patent/{{ p.patent_no }}">(patent page)</a>{% endif %}</td><td>{{ p.product_no }}</td><td>{{ "Yes" if p.substance else "" }}</td><td>{{ "Yes" if p.product else "" }}</td><td>{{ p.use_code or "" }}</td><td>{{ "Delisted" if p.delisted else "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if exc %}<h2>Exclusivity</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Expires</th><th>Code</th><th>Meaning</th><th>Product</th></tr></thead><tbody>{% for e in exc %}<tr><td>{{ e.expires or "" }}</td><td>{{ e.code }}</td><td>{{ ob.exclusivity_label(e.code) or "" }}</td><td>{{ e.product_no }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<h2>Products</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>No.</th><th>Strength</th><th>Dosage form</th><th>Route</th><th>TE code</th><th>Approved</th><th>Type</th></tr></thead><tbody>{% for p in prods %}<tr><td>{{ p.product_no }}</td><td>{{ p.strength or "" }}</td><td>{{ p.dosage_form or "" }}</td><td>{{ p.route or "" }}</td><td>{{ p.te_code or "" }}</td><td>{{ p.approval_date or ("Before 1982" if p.pre_1982 else "") }}</td><td>{{ p.ptype or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">{{ ob.SOURCE }}</p>
+{% endblock %}

@@ -246,6 +246,18 @@ FDA_CODE_SQL = """
 SELECT code, code AS xkey, NULL::date AS moddate, code AS sk FROM fdadevice.product_codes WHERE clearances + recalls > 0
 """
 
+OB_APP_SQL = """
+SELECT key, key AS xkey, coalesce(last_exclusivity, first_approval) AS moddate, key AS sk FROM orangebook.applications
+"""
+
+OB_PATENT_SQL = """
+SELECT patent_no, NULL::text AS xkey, max(submitted) AS moddate, patent_no AS sk FROM orangebook.patents GROUP BY patent_no
+"""
+
+OB_COMPANY_SQL = """
+SELECT key, key AS xkey, last_patent_expiry AS moddate, key AS sk FROM orangebook.applicants
+"""
+
 F5500_SPONSOR_SQL = """
 SELECT ein, ein AS xkey, make_date(last_year::int, 12, 31) AS moddate, ein AS sk FROM form5500_sponsors WHERE ein ~ '^[0-9]{9}$'
 """
@@ -336,12 +348,18 @@ KINDS = [
          fallback="SELECT max(loaded)::date FROM fdadevice.loads"),
     Kind("devices-codes", FDA_CODE_SQL, lambda r: f"/devices/code/{r[0]}", requires=("fdadevice.product_codes",),
          fallback="SELECT max(loaded)::date FROM fdadevice.loads"),
+    Kind("orangebook-applications", OB_APP_SQL, lambda r: f"/orangebook/application/{r[0]}", requires=("orangebook.applications",),
+         fallback="SELECT max(loaded)::date FROM orangebook.loads"),
+    Kind("orangebook-patents", OB_PATENT_SQL, lambda r: f"/orangebook/patent/{r[0]}", requires=("orangebook.patents",),
+         fallback="SELECT max(loaded)::date FROM orangebook.loads"),
+    Kind("orangebook-companies", OB_COMPANY_SQL, lambda r: "/orangebook/company/" + quote(r[0], safe=""), requires=("orangebook.applicants",), xkind="ob_applicant",
+         fallback="SELECT max(loaded)::date FROM orangebook.loads"),
     Kind("form5500-name", F5500_NAME_SQL, lambda r: "/form5500/name/" + quote(r[0], safe=":"), requires=("form5500_names",),
          xkind="f5500_person", fallback="SELECT max(loaded)::date FROM form5500_files"),
     Kind("categories-formd", CATEGORY_SQL, _cat_path, requires=("formd_taxonomy",),
          fallback="SELECT max(filing_date) FROM sec_formd"),
 ]
 
-STATIC = ["/care", "/devices", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
+STATIC = ["/care", "/devices", "/orangebook", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
           "/ipos/by/year", "/ipos/by/state", "/ipos/by/industry", "/ipos/by/incorporation",
           "/federal-spending"]

@@ -1524,6 +1524,14 @@ BOARDS += fdadevice_boards()
 BY_SLUG.update({b.slug: b for b in BOARDS})
 # === END devices block ===
 
+# === BEGIN orangebook block (FDA Orange Book boards: app/orangebook_boards.py; owner, 2026-12-17) ===
+from app.orangebook_boards import GROUP as _OB_GROUP, GROUP_NAME as _OB_GROUP_NAME, orangebook_boards  # noqa: E402
+
+GROUPS[_OB_GROUP_NAME] = _OB_GROUP
+BOARDS += orangebook_boards()
+BY_SLUG.update({b.slug: b for b in BOARDS})
+# === END orangebook block ===
+
 # === BEGIN benefit-plans block (Form 5500 boards: app/form5500_boards.py; owner, 2026-11-13) ===
 from app.form5500_boards import GROUP as _F5_GROUP, GROUP_NAME as _F5_GROUP_NAME, form5500_boards  # noqa: E402
 

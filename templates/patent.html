@@ -51,5 +51,7 @@
 </table></div>
 <p class="muted">Documents recorded with the USPTO Assignment Recordation Branch that list this patent. A security interest is a lender&rsquo;s claim on the patent as collateral; a release ends it.</p>
 {% else %}<p class="muted">No recorded assignments or security interests on file for this patent.</p>{% endif %}
+{% set obl = ob_for_patent(p.patent_id) if ob_for_patent is defined else [] %}{% if obl %}<h2 id="orange-book">Listed in the FDA Orange Book</h2>
+<ul>{% for o in obl %}<li><a href="/orangebook/application/{{ o.key }}">{{ o.trade_name or o.key }}</a> <span class="muted">{{ o.ingredient or "" }}, {{ o.applicant_full or "" }}{% if o.expires %}, patent listed to expire {{ o.expires }}{% endif %}</span> <span class="tag">EXACT</span> <span class="muted">(same patent number)</span></li>{% endfor %}</ul>{% endif %}
 <p class="muted">{{ pat.SOURCE }} Links to other records are by name (and state): EXACT means the identical full name and state; FUZZY means a looser name match, with the confidence shown.</p>
 {% endblock %}

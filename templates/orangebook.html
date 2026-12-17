@@ -1,0 +1,24 @@
+{% set page_path = "/orangebook" %}
+{% set page_title = "FDA Orange Book: drug patents and exclusivity" %}
+{% set page_description = "Every drug product in the FDA Orange Book with its listed patents and exclusivity: when the protection ends, who holds it, and the thickets of patents around a drug." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Drug patents and exclusivity (FDA Orange Book)</h1>
+<p>{{ totals.applications | num }} drug applications with {{ totals.products | num }} products, {{ totals.patents | num }} listed patents and {{ totals.exclusivities | num }} exclusivity periods from {{ totals.applicants | num }} application holders: what protects each approved drug from generic competition, and until when. Patents link to the patent pages here, and companies to the other records about them.</p>
+<form method="get" action="/orangebook"><input type="search" name="q" value="{{ q }}" placeholder="Drug, ingredient, company, patent number or application number" maxlength="120"> <button>Search</button></form>
+{% if found is not none %}
+{% if found.companies %}<h2>Companies</h2><div class="scroll"><table class="sortable"><thead><tr><th>Company</th><th class="n">Applications</th><th class="n">Products</th><th class="n">Patents</th></tr></thead><tbody>{% for c in found.companies %}<tr><td><a href="/orangebook/company/{{ c.key | urlencode }}">{{ c.name }}</a></td><td class="n">{{ c.applications | num }}</td><td class="n">{{ c.products | num }}</td><td class="n">{{ c.patents | num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if found.patents %}<h2>Patents</h2><ul>{% for p in found.patents %}<li><a href="/orangebook/patent/{{ p.patent_no }}">US {{ p.patent_no }}</a> <span class="muted">expires {{ p.expires or "" }}</span></li>{% endfor %}</ul>{% endif %}
+{% if found.apps %}<h2>Drugs</h2><div class="scroll"><table class="sortable"><thead><tr><th>Drug</th><th>Ingredient</th><th>Company</th><th class="n">Patents</th><th class="n">Products</th></tr></thead><tbody>{% for a in found.apps %}<tr><td><a href="/orangebook/application/{{ a.key }}">{{ a.trade_name or a.key }}</a></td><td>{{ a.ingredient or "" }}</td><td>{{ a.applicant_full or "" }}</td><td class="n">{{ a.patents | num }}</td><td class="n">{{ a.products | num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if not (found.apps or found.companies or found.patents) %}<p class="muted">Nothing found.</p>{% endif %}
+{% else %}
+<h2>Last patent expiring in the next 12 months</h2>
+<p class="muted">Marketed drugs whose last listed patent expires soonest; exclusivity may run longer.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Last patent expires</th><th>Drug</th><th>Ingredient</th><th>Company</th><th class="n">Patents</th></tr></thead><tbody>{% for a in soon %}<tr><td>{{ a.last_patent_expiry }}</td><td><a href="/orangebook/application/{{ a.key }}">{{ a.trade_name or a.key }}</a></td><td>{{ a.ingredient or "" }}</td><td><a href="/orangebook/company/{{ a.applicant_norm | urlencode }}">{{ a.applicant_full }}</a></td><td class="n">{{ a.patents | num }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>Drugs with the most listed patents</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Drug</th><th class="n">Patents</th><th>Ingredient</th><th>Company</th><th>Last patent expires</th></tr></thead><tbody>{% for a in thick %}<tr><td><a href="/orangebook/application/{{ a.key }}">{{ a.trade_name or a.key }}</a></td><td class="n">{{ a.patents | num }}</td><td>{{ a.ingredient or "" }}</td><td><a href="/orangebook/company/{{ a.applicant_norm | urlencode }}">{{ a.applicant_full }}</a></td><td>{{ a.last_patent_expiry or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">{{ ob.SOURCE }} File dated {{ totals.source_date }}.</p>
+{% endblock %}

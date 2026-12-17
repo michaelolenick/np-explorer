@@ -222,6 +222,7 @@ RESEARCH_GROUP = [
         ("/epa", "Environmental enforcement", "EPA violations, inspections, enforcement cases and penalties for 3.2 million regulated facilities, tied to the companies and parents behind them"),
         ("/care", "Nursing homes and hospitals", "every Medicare-certified nursing home and hospital: star ratings, inspection citations, fines, staffing, and the owners and managers behind them, from CMS Care Compare"),
         ("/devices", "Medical device clearances and recalls", "every FDA 510(k) clearance and medical device recall: the firms behind them, Class I recalls, reasons and root causes, cross-referenced to companies, lobbying and nonprofits"),
+        ("/orangebook", "Drug patents and exclusivity", "every drug product in the FDA Orange Book with the patents and exclusivity listed for it, when protection ends and who holds it, cross-referenced to patents and companies"),
         ("/banks", "FDIC-insured banks", "every insured bank, active and closed: assets, deposits, branches, quarterly financials, holding companies and failures"),
         ("/gleif", "Legal entities and corporate parents", "legal entity identifiers (LEI) for 3.5 million companies and who owns whom, from the GLEIF Golden Copy"),
         ("/maib", "UK marine accidents", "every accident and incident reported to the UK Marine Accident Investigation Branch since 2020: vessels, deaths, injuries, ports and investigation reports, cross-referenced"),

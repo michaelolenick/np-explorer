@@ -1,0 +1,16 @@
+{% set page_path = "/orangebook/company/" ~ c.key %}
+{% set page_title = c.name ~ ": drug patents and exclusivity (Orange Book)" %}
+{% set page_description = c.name ~ " holds " ~ c.applications ~ " drug applications with " ~ c.patents ~ " listed patents in the FDA Orange Book." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/orangebook">Drug patents and exclusivity</a></p>
+<h1>{{ c.name }}</h1>
+<dl class="facts"><dt>Applications</dt><dd>{{ c.applications | num }} <span class="muted">{{ c.products | num }} products, {{ c.active_products | num }} not discontinued</span></dd>
+<dt>Listed patents</dt><dd>{{ c.patents | num }}{% if c.last_patent_expiry %} <span class="muted">the last expires {{ c.last_patent_expiry }}</span>{% endif %}</dd></dl>
+{% set xo_kind, xo_key = "ob_applicant", c.key %}{% include "_xlinks_out.html" %}
+<div class="scroll"><table class="sortable"><thead><tr><th>Drug</th><th class="n">Patents</th><th>Ingredient</th><th>Last patent expires</th><th class="n">Products</th><th>First approved</th></tr></thead><tbody>{% for a in apps %}<tr><td><a href="/orangebook/application/{{ a.key }}">{{ a.trade_name or a.key }}</a></td><td class="n">{{ a.patents | num }}</td><td>{{ a.ingredient or "" }}</td><td>{{ a.last_patent_expiry or "" }}</td><td class="n">{{ a.products | num }}</td><td>{{ a.first_approval or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% if c.applications > 400 %}<p class="muted">The 400 applications with the most patents of {{ c.applications | num }}.</p>{% endif %}
+<p class="muted">{{ ob.SOURCE }} Companies are grouped by exact normalized name.</p>
+{% endblock %}

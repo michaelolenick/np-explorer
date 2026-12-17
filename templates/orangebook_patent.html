@@ -1,0 +1,15 @@
+{% set page_path = "/orangebook/patent/" ~ pat %}
+{% set page_title = "US patent " ~ pat ~ ": Orange Book listing" %}
+{% set page_description = "US patent " ~ pat ~ " is listed in the FDA Orange Book for " ~ (rows | length) ~ " drug product" ~ ("s" if rows | length != 1 else "") ~ ", expiring " ~ (rows[0].expires or "on a date not given") ~ "." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/orangebook">Drug patents and exclusivity</a></p>
+<h1>US patent {{ pat }}</h1>
+<dl class="facts"><dt>Expires</dt><dd>{{ rows[0].expires or "Not given" }}</dd>
+<dt>Patent records</dt><dd>{% if on_site %}<a href="/patent/{{ pat }}">Patent page on this site</a> &middot; {% endif %}<a href="{{ ob.uspto_url(pat) }}" rel="noopener">USPTO&nbsp;&#8599;</a></dd></dl>
+<h2>Drugs this patent is listed for</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Drug</th><th>Ingredient</th><th>Company</th><th>Product</th><th>Expires</th><th>Use code</th><th>Status</th><th>FDA</th></tr></thead><tbody>{% for r in rows %}<tr><td><a href="/orangebook/application/{{ r.app_key }}">{{ r.trade_name or r.app_key }}</a></td><td>{{ r.ingredient or "" }}</td><td>{% if r.applicant_norm %}<a href="/orangebook/company/{{ r.applicant_norm | urlencode }}">{{ r.applicant_full }}</a>{% else %}{{ r.applicant_full or "" }}{% endif %}</td><td>{{ r.product_no }}</td><td>{{ r.expires or "" }}</td><td>{{ r.use_code or "" }}</td><td>{{ "Delisted" if r.delisted else "" }}</td><td><a href="{{ ob.patent_info_url(r.appl_type, r.appl_no, r.product_no) }}" rel="noopener">Orange Book&nbsp;&#8599;</a></td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">{{ ob.SOURCE }} The link to the patent page is by exact patent number.</p>
+{% endblock %}
