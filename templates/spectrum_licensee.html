@@ -1,0 +1,20 @@
+{% set page_path = "/spectrum/licensee/" ~ e.ekey %}
+{% set comment_key = ("fcclicensee", e.ekey) %}
+{% set page_title = e.name ~ ": FCC radio licenses" %}
+{% set page_description = e.name ~ (", " ~ e.state if e.state else "") ~ " holds " ~ e.active ~ " active FCC radio licenses (" ~ e.licenses ~ " in all)." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/spectrum">Radio licenses held by companies and agencies</a></p>
+<h1>{{ e.name }}</h1>
+<dl class="facts"><dt>Licenses</dt><dd>{{ e.active | num }} active <span class="muted">{{ e.licenses | num }} in all{% if e.first_grant %}, first granted {{ e.first_grant }}{% endif %}{% if e.grants_2y %}, {{ e.grants_2y | num }} granted in the last two years{% endif %}</span></dd>
+<dt>Active by service</dt><dd>{% for k, label in [("comm","Commercial land mobile"),("priv","Private land mobile"),("micro","Fixed microwave"),("cell","Cellular"),("paging","Paging"),("bcast","Broadcast auxiliary"),("market","Market-based and auction"),("other","Other")] %}{% if e[k] %}{{ label }} {{ e[k] | num }}{% if not loop.last %}; {% endif %}{% endif %}{% endfor %}</dd>
+{% if e.frn and e.frn.strip("0") %}<dt>FCC Registration Number</dt><dd>{{ e.frn }}</dd>{% endif %}
+{% if states %}<dt>Active licenses by state</dt><dd>{% for s in states %}{{ s.state }} {{ s.n | num }}{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+</dl>
+{% set xo_kind, xo_key = "fcc_licensee", e.ekey %}{% include "_xlinks_out.html" %}
+<h2>Licenses</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Call sign</th><th>Service</th><th>Status</th><th>Granted</th><th>Expires</th><th>Where</th></tr></thead><tbody>{% for l in lic %}<tr><td><a href="/spectrum/license/{{ l.usi }}">{{ l.call_sign or l.usi }}</a></td><td>{{ fc.group_label(l.grp) }}</td><td>{{ fc.status_label(l.status) }}</td><td>{{ l.grant_date or "" }}</td><td>{{ l.expired or "" }}</td><td>{{ l.city or "" }}{% if l.city and l.state %}, {% endif %}{{ l.state or "" }}</td></tr>{% endfor %}</tbody></table></div>{% if e.licenses > 200 %}<p class="muted">The 200 most recent active licenses of {{ e.licenses | num }}.</p>{% endif %}
+<p class="muted">{{ fc.SOURCE }} Licensees are grouped by FCC Registration Number, or by exact normalized name where there is none.</p>
+{% endblock %}

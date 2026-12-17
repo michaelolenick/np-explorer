@@ -1723,6 +1723,8 @@ from app import nhtsa as nhtsa_mod  # noqa: E402  (NHTSA vehicle safety: app/nht
 app.include_router(nhtsa_mod.router)                      # /nhtsa, /nhtsa/recall/<n>, /nhtsa/investigation/<n>, /nhtsa/manufacturer/<key>, /nhtsa/model/<make>/<model>
 from app import ucmr as ucmr_mod  # noqa: E402  (EPA UCMR drinking water testing: app/ucmr.py)
 app.include_router(ucmr_mod.router)                       # /water, /water/system/<pwsid>
+from app import spectrum as spectrum_mod  # noqa: E402  (FCC radio licenses: app/spectrum.py)
+app.include_router(spectrum_mod.router)                   # /spectrum, /spectrum/license/<usi>, /spectrum/licensee/<key>
 from app import epa as epa_mod  # noqa: E402  (EPA environmental enforcement, ECHO: app/epa.py)
 app.include_router(epa_mod.router)                        # /epa, /epa/search, /epa/facility/<id>, /epa/case/<id>, /epa/company/<name>
 from app import press as press_mod  # noqa: E402  (press-release repository: app/press.py, loader/press.py)
@@ -1749,6 +1751,7 @@ templates.env.globals["fdadevice_public"] = fdv_mod.PUBLIC
 templates.env.globals["orangebook_public"] = ob_mod.PUBLIC
 templates.env.globals["trials_public"] = ctr_mod.PUBLIC
 templates.env.globals["ucmr_public"] = ucmr_mod.PUBLIC
+templates.env.globals["fcc_public"] = spectrum_mod.PUBLIC
 templates.env.globals["nhtsa_public"] = nhtsa_mod.PUBLIC
 templates.env.globals["ob_for_patent"] = ob_mod.for_patent
 templates.env.globals["openpayments_public"] = op_mod.PUBLIC

@@ -22,14 +22,15 @@ ORANGEBOOK = {"orangebook-most-patents", "orangebook-longest-protection", "orang
 TRIALS = {"trials-sponsors-most-studies", "trials-sponsors-missing-results", "trials-sponsors-most-terminated", "trials-largest"}
 NHTSA = {"nhtsa-manufacturers-most-recalls", "nhtsa-recalls-most-vehicles", "nhtsa-models-most-complaints", "nhtsa-models-most-deaths"}
 UCMR = {"water-highest-pfoa", "water-highest-pfos", "water-most-pfas-compounds", "water-highest-total-pfas"}
+SPECTRUM = {"spectrum-most-licenses", "spectrum-most-land-mobile", "spectrum-most-microwave", "spectrum-newest-grants"}
 BANKS = {"banks-largest", "banks-most-offices", "banks-most-profitable", "banks-costliest-failures"}
-EXPECTED = {"ipos": IPO, "benefit-plans": F5500, "funds": FUNDS, "recalls": RECALLS, "banks": BANKS, "care": CARE, "devices": DEVICES, "orangebook": ORANGEBOOK, "trials": TRIALS, "nhtsa": NHTSA, "water": UCMR}
+EXPECTED = {"ipos": IPO, "benefit-plans": F5500, "funds": FUNDS, "recalls": RECALLS, "banks": BANKS, "care": CARE, "devices": DEVICES, "orangebook": ORANGEBOOK, "trials": TRIALS, "nhtsa": NHTSA, "water": UCMR, "spectrum": SPECTRUM}
 
 
 def _public(group: str) -> bool:
-    from app import cms, ucmr, nhtsa, clinicaltrials, fdadevice, orangebook, corporate, fdic, form5500, ipos, recalls
+    from app import cms, spectrum, ucmr, nhtsa, clinicaltrials, fdadevice, orangebook, corporate, fdic, form5500, ipos, recalls
     return {"ipos": ipos.PUBLIC, "benefit-plans": form5500.PUBLIC, "funds": corporate.PUBLIC,
-            "recalls": recalls.PUBLIC, "banks": fdic.PUBLIC, "care": cms.PUBLIC, "devices": fdadevice.PUBLIC, "orangebook": orangebook.PUBLIC, "trials": clinicaltrials.PUBLIC, "nhtsa": nhtsa.PUBLIC, "water": ucmr.PUBLIC}[group]
+            "recalls": recalls.PUBLIC, "banks": fdic.PUBLIC, "care": cms.PUBLIC, "devices": fdadevice.PUBLIC, "orangebook": orangebook.PUBLIC, "trials": clinicaltrials.PUBLIC, "nhtsa": nhtsa.PUBLIC, "water": ucmr.PUBLIC, "spectrum": spectrum.PUBLIC}[group]
 
 
 def _boards(group: str) -> list:
@@ -37,8 +38,8 @@ def _boards(group: str) -> list:
 
 
 def _modules():
-    from app import cms_boards, ucmr_boards, nhtsa_boards, clinicaltrials_boards, orangebook_boards, fdadevice_boards, fdic_boards, form5500_boards, fund_boards, ipo_boards, recall_boards
-    return {"water": (ucmr_boards.ucmr_boards, ucmr_boards.ALTERNATIVES), "nhtsa": (nhtsa_boards.nhtsa_boards, nhtsa_boards.ALTERNATIVES), "trials": (clinicaltrials_boards.clinicaltrials_boards, clinicaltrials_boards.ALTERNATIVES), "orangebook": (orangebook_boards.orangebook_boards, orangebook_boards.ALTERNATIVES), "devices": (fdadevice_boards.fdadevice_boards, fdadevice_boards.ALTERNATIVES), "care": (cms_boards.cms_boards, cms_boards.ALTERNATIVES), "banks": (fdic_boards.fdic_boards, fdic_boards.ALTERNATIVES), "ipos": (ipo_boards.ipo_boards, ipo_boards.ALTERNATIVES),
+    from app import cms_boards, spectrum_boards, ucmr_boards, nhtsa_boards, clinicaltrials_boards, orangebook_boards, fdadevice_boards, fdic_boards, form5500_boards, fund_boards, ipo_boards, recall_boards
+    return {"spectrum": (spectrum_boards.spectrum_boards, spectrum_boards.ALTERNATIVES), "water": (ucmr_boards.ucmr_boards, ucmr_boards.ALTERNATIVES), "nhtsa": (nhtsa_boards.nhtsa_boards, nhtsa_boards.ALTERNATIVES), "trials": (clinicaltrials_boards.clinicaltrials_boards, clinicaltrials_boards.ALTERNATIVES), "orangebook": (orangebook_boards.orangebook_boards, orangebook_boards.ALTERNATIVES), "devices": (fdadevice_boards.fdadevice_boards, fdadevice_boards.ALTERNATIVES), "care": (cms_boards.cms_boards, cms_boards.ALTERNATIVES), "banks": (fdic_boards.fdic_boards, fdic_boards.ALTERNATIVES), "ipos": (ipo_boards.ipo_boards, ipo_boards.ALTERNATIVES),
             "benefit-plans": (form5500_boards.form5500_boards, form5500_boards.ALTERNATIVES),
             "funds": (fund_boards.fund_boards, fund_boards.ALTERNATIVES),
             "recalls": (recall_boards.recall_boards, recall_boards.ALTERNATIVES)}
@@ -74,7 +75,7 @@ def test_slugs_name_their_refresh():
     loader.sec_bulk's boards step (every slug starting with sec-) picks them up; recall boards by group."""
     import pathlib
     nightly = (pathlib.Path(__file__).resolve().parent.parent / "scripts" / "nightly.sh").read_text()
-    for slug in IPO | F5500 | BANKS | CARE | DEVICES | ORANGEBOOK | TRIALS | NHTSA | UCMR:
+    for slug in IPO | F5500 | BANKS | CARE | DEVICES | ORANGEBOOK | TRIALS | NHTSA | UCMR | SPECTRUM:
         assert slug in nightly, slug
     assert all(s.startswith("sec-adv-") for s in FUNDS)
 

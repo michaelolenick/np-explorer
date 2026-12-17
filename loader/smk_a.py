@@ -290,6 +290,14 @@ UCMR_SQL = """
 SELECT pwsid, pwsid AS xkey, last_sample AS moddate, pwsid AS sk FROM ucmr.systems
 """
 
+FCC_SQL = """
+SELECT ekey, ekey AS xkey, last_grant AS moddate, ekey AS sk FROM fcc.licensees WHERE active > 0 OR licenses >= 3
+"""
+
+FCC_LICENSE_SQL = """
+SELECT usi::text, NULL::text AS xkey, coalesce(grant_date, expired) AS moddate, usi::text AS sk FROM fcc.licenses WHERE status = 'A'
+"""
+
 F5500_SPONSOR_SQL = """
 SELECT ein, ein AS xkey, make_date(last_year::int, 12, 31) AS moddate, ein AS sk FROM form5500_sponsors WHERE ein ~ '^[0-9]{9}$'
 """
@@ -402,12 +410,16 @@ KINDS = [
          fallback="SELECT max(loaded)::date FROM nhtsa.loads"),
     Kind("water-systems", UCMR_SQL, lambda r: f"/water/system/{r[0]}", requires=("ucmr.systems",), xkind="ucmr_system",
          fallback="SELECT max(loaded)::date FROM ucmr.loads"),
+    Kind("spectrum-licensees", FCC_SQL, lambda r: "/spectrum/licensee/" + quote(r[0], safe=""), requires=("fcc.licensees",), xkind="fcc_licensee",
+         fallback="SELECT max(loaded)::date FROM fcc.loads"),
+    Kind("spectrum-licenses", FCC_LICENSE_SQL, lambda r: f"/spectrum/license/{r[0]}", requires=("fcc.licenses",),
+         fallback="SELECT max(loaded)::date FROM fcc.loads"),
     Kind("form5500-name", F5500_NAME_SQL, lambda r: "/form5500/name/" + quote(r[0], safe=":"), requires=("form5500_names",),
          xkind="f5500_person", fallback="SELECT max(loaded)::date FROM form5500_files"),
     Kind("categories-formd", CATEGORY_SQL, _cat_path, requires=("formd_taxonomy",),
          fallback="SELECT max(filing_date) FROM sec_formd"),
 ]
 
-STATIC = ["/care", "/devices", "/orangebook", "/trials", "/nhtsa", "/water", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
+STATIC = ["/care", "/devices", "/orangebook", "/trials", "/nhtsa", "/water", "/spectrum", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
           "/ipos/by/year", "/ipos/by/state", "/ipos/by/industry", "/ipos/by/incorporation",
           "/federal-spending"]

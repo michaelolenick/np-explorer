@@ -225,6 +225,7 @@ RESEARCH_GROUP = [
         ("/orangebook", "Drug patents and exclusivity", "every drug product in the FDA Orange Book with the patents and exclusivity listed for it, when protection ends and who holds it, cross-referenced to patents and companies"),
         ("/trials", "Clinical trials", "every study registered at ClinicalTrials.gov: sponsors, phases, enrollment, locations and conditions, and which sponsors have not posted results, cross-referenced to companies and nonprofits"),
         ("/water", "Drinking water testing", "what public water systems found when EPA had them test for PFAS, lithium and other unregulated contaminants, by system, state and ZIP code, cross-referenced to the organizations behind them"),
+        ("/spectrum", "Radio licenses", "who holds FCC radio licenses: commercial and private land mobile, cellular, microwave, paging and broadcast auxiliary licenses by organization and state, cross-referenced to companies and lobbying"),
         ("/nhtsa", "Vehicle recalls and complaints", "every NHTSA safety recall, defect investigation and owner complaint: the manufacturers and models behind them, vehicles affected, injuries and deaths reported, cross-referenced to companies and lobbying"),
         ("/banks", "FDIC-insured banks", "every insured bank, active and closed: assets, deposits, branches, quarterly financials, holding companies and failures"),
         ("/gleif", "Legal entities and corporate parents", "legal entity identifiers (LEI) for 3.5 million companies and who owns whom, from the GLEIF Golden Copy"),

@@ -1,0 +1,20 @@
+{% set page_title = "Radio licenses held by companies and agencies (FCC)" %}
+{% set page_path = "/spectrum" %}
+{% set page_description = "Who holds the FCC radio licenses: commercial and private land mobile, cellular, microwave, paging and broadcast auxiliary licenses by organization and state." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Radio licenses held by companies and agencies</h1>
+<p>{{ totals.licenses | num }} FCC licenses held by {{ totals.licensees | num }} organizations, {{ totals.active | num }} of them active: land mobile radio, cellular, fixed microwave, paging, broadcast auxiliary and auction licenses. Licensees link to the companies, lobbying clients and other records elsewhere on FURP.</p>
+<form method="get" action="/spectrum"><input type="search" name="q" value="{{ q }}" placeholder="Organization name or call sign" maxlength="120"> <input name="state" value="{{ state }}" maxlength="2" size="2" placeholder="ST"> <button>Search</button></form>
+{% if found is not none %}
+{% if found.licenses %}<h2>Licenses</h2><div class="scroll"><table class="sortable"><thead><tr><th>Call sign</th><th>Licensee</th><th>Service</th><th>Status</th><th>Granted</th><th>Expires</th></tr></thead><tbody>{% for l in found.licenses %}<tr><td><a href="/spectrum/license/{{ l.usi }}">{{ l.call_sign }}</a></td><td><a href="/spectrum/licensee/{{ l.ekey | urlencode }}">{{ l.licensee }}</a></td><td>{{ fc.group_label(l.grp) }} {{ l.service or "" }}</td><td>{{ fc.status_label(l.status) }}</td><td>{{ l.grant_date or "" }}</td><td>{{ l.expired or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if found.licensees %}<h2>Licensees</h2><div class="scroll"><table class="sortable"><thead><tr><th>Licensee</th><th class="n">Active licenses</th><th class="n">All licenses</th><th>City</th><th>State</th></tr></thead><tbody>{% for e in found.licensees %}<tr><td><a href="/spectrum/licensee/{{ e.ekey | urlencode }}">{{ e.name }}</a></td><td class="n">{{ e.active | num }}</td><td class="n">{{ e.licenses | num }}</td><td>{{ e.city or "" }}</td><td>{{ e.state or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if not (found.licenses or found.licensees) %}<p class="muted">Nothing found.</p>{% endif %}
+{% else %}
+<h2>Organizations with the most active licenses</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Licensee</th><th class="n">Active licenses</th><th class="n">All licenses</th><th class="n">Granted in last 2 years</th><th>State</th></tr></thead><tbody>{% for e in top %}<tr><td><a href="/spectrum/licensee/{{ e.ekey | urlencode }}">{{ e.name }}</a></td><td class="n">{{ e.active | num }}</td><td class="n">{{ e.licenses | num }}</td><td class="n">{{ e.grants_2y | num }}</td><td>{{ e.state or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">{{ fc.SOURCE }}</p>
+{% endblock %}

@@ -22,6 +22,7 @@ SOURCES = {
     "f5500_provider": ("Form 5500 (employee benefit plans)", "Plan service provider (fees paid by benefit plans)", lambda k: f"/form5500/provider/{k}"),
     "fdic_bank": ("FDIC-insured banks", "FDIC-insured bank", lambda k: f"/banks/{k}"),
     "nhtsa_mfr": ("Vehicle safety (NHTSA)", "Vehicle, equipment or tire maker with recalls and complaints", lambda k: "/nhtsa/manufacturer/" + quote(k, safe="")),
+    "fcc_licensee": ("Radio licenses (FCC)", "Organization holding FCC radio licenses", lambda k: "/spectrum/licensee/" + quote(k, safe="")),
     "ucmr_system": ("Drinking water testing (EPA UCMR)", "Public water system tested for PFAS and other contaminants", lambda k: "/water/system/" + quote(k, safe="")),
     "ct_sponsor": ("Clinical trials (ClinicalTrials.gov)", "Sponsor of clinical trials", lambda k: "/trials/sponsor/" + quote(k, safe="")),
     "ob_applicant": ("Drug patents (FDA Orange Book)", "Holder of drug applications and patents", lambda k: "/orangebook/company/" + quote(k, safe="")),

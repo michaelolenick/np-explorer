@@ -1,0 +1,19 @@
+{% set page_path = "/spectrum/license/" ~ l.usi %}
+{% set page_title = "FCC license " ~ l.call_sign ~ ": " ~ l.licensee %}
+{% set page_description = l.licensee ~ ": FCC " ~ fc.group_label(l.grp) | lower ~ " license " ~ l.call_sign ~ ", " ~ fc.status_label(l.status) | lower ~ (", granted " ~ l.grant_date if l.grant_date else "") ~ "." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/spectrum">Radio licenses held by companies and agencies</a></p>
+<h1>{{ l.call_sign }}: {{ l.licensee }}</h1>
+<dl class="facts">
+<dt>Licensee</dt><dd><a href="/spectrum/licensee/{{ l.ekey | urlencode }}">{{ l.licensee }}</a>{% if e %} <span class="muted">{{ e.active | num }} active licenses</span>{% endif %}</dd>
+<dt>Service</dt><dd>{{ fc.group_label(l.grp) }}{% if l.service %} <span class="muted">radio service code {{ l.service }}</span>{% endif %}</dd>
+<dt>Status</dt><dd>{{ fc.status_label(l.status) }}</dd>
+{% if l.grant_date %}<dt>Granted</dt><dd>{{ l.grant_date }}</dd>{% endif %}{% if l.expired %}<dt>Expires</dt><dd>{{ l.expired }}</dd>{% endif %}{% if l.canceled %}<dt>Canceled</dt><dd>{{ l.canceled }}</dd>{% endif %}
+{% if l.city or l.state %}<dt>Where</dt><dd>{{ l.city or "" }}{% if l.city and l.state %}, {% endif %}{{ l.state or "" }} {{ l.zip or "" }}</dd>{% endif %}
+<dt>Source</dt><dd><a href="{{ fc.license_url(l.usi) }}" rel="noopener">FCC license record&nbsp;&#8599;</a></dd>
+</dl>
+<p class="muted">{{ fc.SOURCE }}</p>
+{% endblock %}

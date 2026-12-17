@@ -66,7 +66,7 @@ server {
 
     # 2026-12-16 (owner): the dataset pages (care, banks, Form 5500, their boards) are cached 24 hours; scripts/warm_pages.py refreshes the index
     # pages and every page they link to each morning (the X-Np-Warm header bypasses the cache and stores the fresh copy). Logged-in visitors skip the cache.
-    location ~ ^/(care|banks|form5500|devices|orangebook|trials|nhtsa|water)(/|$)|^/energy/party/|^/boards/(care|banks|f5500|devices|orangebook|trials|nhtsa|water)-[a-z0-9-]+$ {
+    location ~ ^/(care|banks|form5500|devices|orangebook|trials|nhtsa|water|spectrum)(/|$)|^/energy/party/|^/boards/(care|banks|f5500|devices|orangebook|trials|nhtsa|water|spectrum)-[a-z0-9-]+$ {
         limit_req zone=np_ceiling2 burst=600 nodelay;
         limit_req zone=np_fakebot burst=20 nodelay;
         if ($np_selfref_nojs) { return 403; }          # np_selfref_nojs (np-limits.conf)

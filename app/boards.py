@@ -1548,6 +1548,14 @@ BOARDS += ucmr_boards()
 BY_SLUG.update({b.slug: b for b in BOARDS})
 # === END ucmr block ===
 
+# === BEGIN spectrum block (FCC radio license boards: app/spectrum_boards.py; owner, 2026-12-17) ===
+from app.spectrum_boards import GROUP as _SP_GROUP, GROUP_NAME as _SP_GROUP_NAME, spectrum_boards  # noqa: E402
+
+GROUPS[_SP_GROUP_NAME] = _SP_GROUP
+BOARDS += spectrum_boards()
+BY_SLUG.update({b.slug: b for b in BOARDS})
+# === END spectrum block ===
+
 # === BEGIN nhtsa block (NHTSA vehicle safety boards: app/nhtsa_boards.py; owner, 2026-12-17) ===
 from app.nhtsa_boards import GROUP as _NH_GROUP, GROUP_NAME as _NH_GROUP_NAME, nhtsa_boards  # noqa: E402
 
