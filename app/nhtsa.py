@@ -172,7 +172,7 @@ def manufacturer_page(request: Request, key: str):
 @router.get("/nhtsa/model/{make}/{mdl:path}", response_class=HTMLResponse)
 def model_page(request: Request, make: str, mdl: str):
     _gate()
-    d = model(make.upper(), mdl.upper())
+    d = model(make, mdl) or model(make.upper(), mdl.upper())
     if not d:
         raise HTTPException(404)
     return _render(request, "nhtsa_model.html", **d)
