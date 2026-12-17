@@ -7,6 +7,7 @@ import socket
 import ssl
 import sys
 import time
+import urllib.parse
 import urllib.request
 from html import unescape
 
@@ -23,7 +24,7 @@ CTX.verify_mode = ssl.CERT_NONE
 
 
 def fetch(path: str) -> str | None:
-    req = urllib.request.Request("https://furp.org" + path, headers={"X-Np-Warm": "1", "User-Agent": "furp-cache-warmer"})
+    req = urllib.request.Request("https://furp.org" + urllib.parse.quote(path, safe="/%:=&?"), headers={"X-Np-Warm": "1", "User-Agent": "furp-cache-warmer"})
     try:
         with urllib.request.urlopen(req, timeout=60, context=CTX) as r:
             return r.read().decode("utf-8", "replace")
