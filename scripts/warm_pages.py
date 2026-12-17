@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Warm the nginx page cache for the dataset pages (owner, 2026-12-16): fetch each index page and every page it links to, through the
+local nginx with the X-Np-Warm header (bypass the cache, store the fresh copy). Run on PRODUCTION each morning (deploy/cron/np-warm).
+Usage: python3 scripts/warm_pages.py [--rate 12]"""
+import re
+import ssl
+import sys
+import time
+import urllib.request
+from html import unescape
+
+HUBS = ["/care", "/banks", "/banks/failures", "/form5500", "/form5500/providers",
+        "/boards/care-nh-largest-fines", "/boards/care-nh-most-citations", "/boards/care-companies-most-homes", "/boards/care-hospitals-readmissions",
+        "/boards/banks-largest", "/boards/banks-most-offices", "/boards/banks-most-profitable", "/boards/banks-costliest-failures",
+        "/boards/f5500-biggest-plans", "/boards/f5500-admin-costs", "/boards/f5500-top-providers", "/boards/f5500-widest-providers"]
+LINK = re.compile(r'href="(/(?:care|banks|form5500)/[^"#?]+)"')
+CTX = ssl.create_default_context()
+CTX.check_hostname = False
+CTX.verify_mode = ssl.CERT_NONE
+
+
+def fetch(path: str) -> str | None:
+    req = urllib.request.Request("https://127.0.0.1" + path, headers={"Host": "furp.org", "X-Np-Warm": "1", "User-Agent": "furp-cache-warmer"})
+    try:
+        with urllib.request.urlopen(req, timeout=60, context=CTX) as r:
+            return r.read().decode("utf-8", "replace")
+    except Exception as e:  # noqa: BLE001
+        print(f"warm: {path}: {e}", flush=True)
+        return None
+
+
+def main() -> None:
+    rate = float(sys.argv[sys.argv.index("--rate") + 1]) if "--rate" in sys.argv else 12.0
+    gap = 1.0 / rate
+    seen, n = set(), 0
+    for hub in HUBS:
+        body = fetch(hub)
+        seen.add(hub)
+        n += 1
+        if not body:
+            continue
+        for href in sorted({unescape(m) for m in LINK.findall(body)}):
+            if href in seen:
+                continue
+            seen.add(href)
+            fetch(href)
+            n += 1
+            time.sleep(gap)
+    print(f"warm: {n} pages", flush=True)
+
+
+if __name__ == "__main__":
+    main()

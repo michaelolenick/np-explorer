@@ -1,0 +1,5 @@
+# /etc/cron.d/np-warm: warm the nginx cache for the dataset index pages and every page they link to (scripts/warm_pages.py), production only.
+# 05:30 server time (America/Chicago), after the nightly load and before the morning's readers.
+SHELL=/bin/sh
+PATH=/usr/bin:/bin
+30 5 * * * michael cd /home/michael/np-explorer && python3 scripts/warm_pages.py >> /var/log/np-explorer/warm.log 2>&1
