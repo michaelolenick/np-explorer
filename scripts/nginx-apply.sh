@@ -15,6 +15,7 @@ furp.org:/etc/nginx/sites-available/furp.org"
 [ -f /etc/nginx/np-cloudflare.conf ] || sudo cp deploy/nginx/np-cloudflare.conf /etc/nginx/np-cloudflare.conf   # live copy is written weekly by scripts/cf_refresh.py
 [ -f /etc/nginx/np-dc-ranges.conf ] || echo "# written by scripts/update_dc_ranges.py" | sudo tee /etc/nginx/np-dc-ranges.conf >/dev/null
 sudo mkdir -p /var/cache/nginx/furp /var/cache/nginx/furp-sitemaps && sudo chown www-data:www-data /var/cache/nginx/furp /var/cache/nginx/furp-sitemaps
+scripts/waitroom_nginx.sh        # waiting room: gate snippet (with its secret), locations, http maps (2026-12-17)
 BACKUP="/root/nginx-bak-$(date +%Y%m%d%H%M%S)"
 sudo mkdir -p "$BACKUP"
 echo "$FILES" | while IFS=: read -r src dest; do

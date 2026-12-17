@@ -38,6 +38,7 @@ server {
     send_timeout 30s;
     include /etc/nginx/np-cloudflare.conf;      # inert until Cloudflare proxies this site
     limit_conn np_conn 300;     # 2026-12-05: was 20 per IP; now far above any office network
+    include /etc/nginx/snippets/np-waitroom-gate.conf;      # waiting room (2026-12-17): holds new visitors only while the daemon says the servers are busy
 
     access_log /var/log/nginx/access.log;
     access_log /var/log/nginx/np-limited.log np_limited if=$np_limited;
@@ -167,6 +168,7 @@ server {
     }
 
     location = /404.html { internal; }
+    include /etc/nginx/snippets/np-waitroom-locations.conf;
     location = /500.html { internal; }
     location = /429.html {
         internal;

@@ -1,0 +1,32 @@
+{#- The waiting room page (2026-12-17): static, rendered by scripts/render_static.py into public/waitroom.html; nginx serves it with status 503 to a new
+    visitor while the room is open (deploy/nginx/np-waitroom-gate.conf). static/waitroom.js polls /_wr/status. Same menu and width as every page (base.html). -#}
+{% set include_analytics = false %}
+{% set page_title = "All tables are taken" %}
+{% set scripts = ["/static/waitroom.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<div class="waitroom">
+<h1>All tables are taken</h1>
+<p class="wr-lead">Our servers are busy serving other people's public records right now. Grab a seat; your table will be ready in a few minutes.</p>
+<p id="wr-status" class="wr-status" aria-live="polite">The host is checking the reservation book&hellip;</p>
+<noscript><meta http-equiv="refresh" content="2;url=/_wr/q?u=<!--# echo encoding="url" var="request_uri" -->">
+<p class="wr-status">JavaScript is off, so we are seating you with the paper pager. <a href="/_wr/q?u=<!--# echo encoding="url" var="request_uri" -->">Take a number</a> (this page will do it for you in a moment).</p></noscript>
+<p id="wr-quip" class="wr-quip">Party of one? Right this way, eventually.</p>
+<h2>Today's specials, while you wait</h2>
+<ul class="wr-menu">
+<li>Form 990, lightly redacted</li>
+<li>A flight of FEC filings, paired with a crisp Schedule B</li>
+<li>UCC-1 liens, sliced thin</li>
+<li>The house LLC: a Delaware shell with a side of registered agent</li>
+<li>Dessert: one SEC S-1 risk factor, extra sugar-free</li>
+</ul>
+<h2>House rules</h2>
+<ul class="wr-menu">
+<li>Seating is first come, first served. The order you arrived is the order you are seated.</li>
+<li>Leave this tab open. It asks the host every 10 seconds on its own and takes you straight to the page you wanted when your table is ready.</li>
+<li>Refreshing does not speed things up (the host just gets nervous), and it will not lose your place.</li>
+<li>Please do not tip the servers. They are busy.</li>
+</ul>
+<p class="muted">Busy spells are rare. If you are a researcher or reporter on deadline, write to <a href="mailto:{{ info_email }}">{{ info_email }}</a> and we will find you a seat.</p>
+</div>
+{% endblock %}

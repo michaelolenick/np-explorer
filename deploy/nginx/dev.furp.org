@@ -17,6 +17,7 @@ server {
     root /home/michael/np-explorer/public;
     charset utf-8;
     client_max_body_size 64k;
+    include /etc/nginx/snippets/np-waitroom-gate.conf;      # waiting room (2026-12-17): holds new visitors only while the daemon says the servers are busy
 
     # No add_header inside locations below: that would drop these headers.
     add_header X-Robots-Tag "noindex, nofollow" always;
@@ -51,6 +52,7 @@ server {
         return 200 "User-agent: *\nDisallow: /\n";
     }
 
+    include /etc/nginx/snippets/np-waitroom-locations.conf;
     location = /500.html { internal; }
 
     listen [::]:443 ssl ipv6only=on; # managed by Certbot

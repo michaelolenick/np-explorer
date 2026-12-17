@@ -1,0 +1,5 @@
+# /etc/cron.d/np-waitroom: fail-safe for the waiting room (scripts/waitroom_watchdog.sh), checked every 30 seconds.
+SHELL=/bin/sh
+PATH=/usr/bin:/bin
+* * * * * root /home/michael/np-explorer/scripts/waitroom_watchdog.sh
+* * * * * root sleep 30; /home/michael/np-explorer/scripts/waitroom_watchdog.sh

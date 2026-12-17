@@ -1999,3 +1999,11 @@ details.admin-add > form { margin-top: 8px; max-width: 420px; }
 .site-nav .nav-drop-menu details.nav-sub > summary::after { content: " \25BE"; }
 .site-nav .nav-drop-menu details.nav-sub[open] > summary::after { content: " \25B4"; }
 .site-nav .nav-drop-menu details.nav-sub > summary:hover { background: #f2f2f2; }
+
+/* Waiting room (2026-12-17): templates/waitroom.html, static/waitroom.js */
+.waitroom .wr-lead { font-size: 1.1em; }
+.waitroom .wr-status { border: 2px solid #000; padding: 0.8em 1em; margin: 1em 0; font-weight: bold; }
+.waitroom .wr-quip { font-style: italic; margin: 0.5em 0 1.5em; }
+.waitroom ul.wr-menu { list-style: none; padding-left: 0; }
+.waitroom ul.wr-menu li { padding: 0.15em 0; }
+.waitroom ul.wr-menu li::before { content: "\2022\00a0\00a0"; }

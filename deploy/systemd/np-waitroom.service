@@ -1,0 +1,26 @@
+[Unit]
+Description=FURP waiting room (queue and load monitor, scripts/waitroom.py)
+After=network-online.target np-explorer.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=michael
+Group=michael
+WorkingDirectory=/home/michael/np-explorer
+EnvironmentFile=/home/michael/np-explorer/.env
+EnvironmentFile=-/etc/np-waitroom.env
+Environment=LC_ALL=C.UTF-8
+RuntimeDirectory=np-waitroom
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+StateDirectory=np-waitroom
+ExecStartPre=-/bin/rm -f /run/np-waitroom/on
+ExecStart=/home/michael/np-explorer/.venv/bin/python -m scripts.waitroom serve
+ExecStopPost=-/bin/rm -f /run/np-waitroom/on
+Restart=always
+RestartSec=2
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target
