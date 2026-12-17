@@ -65,5 +65,6 @@ def test_routes_are_live():
     from app.main import app
     c = TestClient(app)
     r = c.get("/s1")
-    assert r.status_code == 200 and "noindex" in r.text and "S-1 strategic profile" in r.text
+    assert r.status_code == 200 and "noindex" not in r.text and "S-1 strategic profile" in r.text
+    assert "noindex" in c.get("/s1?q=a").text
     assert c.get("/api/s1/search?q=a").status_code == 200

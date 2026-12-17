@@ -224,6 +224,12 @@ CMS_COMPANY_SQL = """
 SELECT key, key AS xkey, NULL::date AS moddate, key AS sk FROM cms.companies WHERE nursing_homes + hospitals >= 2
 """
 
+# S-1 strategic profiles (app/s1profile.py, indexed since 2026-12-17): only companies whose profile has already been built and stored,
+# so a crawler never triggers a read of a filing from EDGAR.
+S1_PROFILE_SQL = """
+SELECT cik, cik AS xkey, max(filed) AS moddate, cik AS sk FROM s1_profile WHERE NOT (data ? 'error') GROUP BY cik
+"""
+
 F5500_SPONSOR_SQL = """
 SELECT ein, ein AS xkey, make_date(last_year::int, 12, 31) AS moddate, ein AS sk FROM form5500_sponsors WHERE ein ~ '^[0-9]{9}$'
 """
@@ -304,6 +310,8 @@ KINDS = [
          fallback="SELECT max(loaded)::date FROM cms.loads"),
     Kind("care-companies", CMS_COMPANY_SQL, lambda r: "/care/company/" + quote(r[0], safe=""), requires=("cms.companies",), xkind="cms_company",
          fallback="SELECT max(loaded)::date FROM cms.loads"),
+    Kind("s1-profiles", S1_PROFILE_SQL, lambda r: f"/s1/{r[0]}", requires=("s1_profile",),
+         fallback="SELECT max(built)::date FROM s1_profile"),
     Kind("form5500-name", F5500_NAME_SQL, lambda r: "/form5500/name/" + quote(r[0], safe=":"), requires=("form5500_names",),
          xkind="f5500_person", fallback="SELECT max(loaded)::date FROM form5500_files"),
     Kind("categories-formd", CATEGORY_SQL, _cat_path, requires=("formd_taxonomy",),

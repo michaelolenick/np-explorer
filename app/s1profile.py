@@ -12,7 +12,7 @@ company that table lacks, the submissions API. A filing is read on first view an
 Extraction is rule based (headings and bold lead-ins). The only model calls are one short plain-language summary per
 quadrant and the list of competitor names in the Competition text; both are optional and the page works without them.
 
-Live for everyone (owner, 2026-11-24: FURP features are never dev-only). Pages are noindex.
+Live for everyone (owner, 2026-11-24: FURP features are never dev-only). Profile pages are indexed (owner, 2026-12-17) and in the sitemaps (kind s1-profiles); a query-string variant, a search, or a page with no stored profile is noindex.
 """
 
 from __future__ import annotations
@@ -794,7 +794,7 @@ def diff(old: dict, new: dict) -> dict:
 
 def _page(request: Request, name: str, **ctx):
     from app.main import render
-    ctx.setdefault("robots", "noindex, nofollow")
+    ctx.setdefault("robots", "noindex, follow" if (request.query_params or ctx.get("state") not in (None, "ready")) else None)
     from app.company_route import money
     ctx.setdefault("money", money)
     return render(request, name, **ctx)
