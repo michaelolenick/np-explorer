@@ -1540,6 +1540,14 @@ BOARDS += clinicaltrials_boards()
 BY_SLUG.update({b.slug: b for b in BOARDS})
 # === END trials block ===
 
+# === BEGIN nhtsa block (NHTSA vehicle safety boards: app/nhtsa_boards.py; owner, 2026-12-17) ===
+from app.nhtsa_boards import GROUP as _NH_GROUP, GROUP_NAME as _NH_GROUP_NAME, nhtsa_boards  # noqa: E402
+
+GROUPS[_NH_GROUP_NAME] = _NH_GROUP
+BOARDS += nhtsa_boards()
+BY_SLUG.update({b.slug: b for b in BOARDS})
+# === END nhtsa block ===
+
 # === BEGIN benefit-plans block (Form 5500 boards: app/form5500_boards.py; owner, 2026-11-13) ===
 from app.form5500_boards import GROUP as _F5_GROUP, GROUP_NAME as _F5_GROUP_NAME, form5500_boards  # noqa: E402
 

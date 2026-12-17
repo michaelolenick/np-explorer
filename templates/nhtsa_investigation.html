@@ -1,0 +1,21 @@
+{% set page_path = "/nhtsa/investigation/" ~ i.action %}
+{% set page_title = "NHTSA investigation " ~ i.action ~ ": " ~ (i.subject or "") %}
+{% set page_description = (i.mfr_name or "") ~ ": NHTSA " ~ (i.kind or "investigation") | lower ~ " " ~ i.action ~ ", " ~ ((i.subject or "")[:120]) ~ (", opened " ~ i.opened if i.opened else "") ~ "." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/nhtsa">Vehicle recalls, investigations and complaints</a></p>
+<h1>{{ i.subject or i.action }}</h1>
+<dl class="facts">
+<dt>Investigation</dt><dd>{{ i.action }}{% if i.kind %} <span class="muted">{{ i.kind }}</span>{% endif %}</dd>
+<dt>Manufacturer</dt><dd>{% if mfr %}<a href="/nhtsa/manufacturer/{{ mfr.key | urlencode }}">{{ i.mfr_name }}</a>{% else %}{{ i.mfr_name or "" }}{% endif %}</dd>
+<dt>Opened</dt><dd>{{ i.opened or "" }}{% if i.closed %} <span class="muted">closed {{ i.closed }}</span>{% else %} <span class="muted">open or no close date</span>{% endif %}</dd>
+{% if i.makes %}<dt>Makes</dt><dd>{{ i.makes | join(", ") }}{% if i.models %} <span class="muted">{{ i.models[:12] | join(", ") }}</span>{% endif %}{% if i.year_min %} <span class="muted">{{ i.year_min }} to {{ i.year_max }}</span>{% endif %}</dd>{% endif %}
+{% if i.components %}<dt>Components</dt><dd>{{ i.components | join("; ") }}</dd>{% endif %}
+{% if camp %}<dt>Resulting recall</dt><dd><a href="/nhtsa/recall/{{ camp.campno }}">{{ camp.campno }}</a>{% if camp.units %} <span class="muted">{{ camp.units | num }} affected</span>{% endif %}</dd>{% elif i.campno %}<dt>Resulting recall</dt><dd>{{ i.campno }}</dd>{% endif %}
+{% if i.summary %}<dt>Summary</dt><dd>{{ i.summary }}</dd>{% endif %}
+<dt>Source</dt><dd><a href="{{ nh.DATASETS }}" rel="noopener">NHTSA datasets (investigations file)&nbsp;&#8599;</a></dd>
+</dl>
+<p class="muted">{{ nh.SOURCE }}</p>
+{% endblock %}

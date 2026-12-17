@@ -11,11 +11,11 @@ import urllib.parse
 import urllib.request
 from html import unescape
 
-HUBS = ["/care", "/devices", "/orangebook", "/trials", "/banks", "/banks/failures", "/form5500", "/form5500/providers",
+HUBS = ["/care", "/devices", "/orangebook", "/trials", "/nhtsa", "/banks", "/banks/failures", "/form5500", "/form5500/providers",
         "/boards/care-nh-largest-fines", "/boards/care-nh-most-citations", "/boards/care-companies-most-homes", "/boards/care-hospitals-readmissions",
-        "/boards/devices-most-clearances", "/boards/devices-most-class1-recalls", "/boards/devices-most-recalled-types", "/boards/devices-longest-reviews", "/boards/orangebook-most-patents", "/boards/orangebook-longest-protection", "/boards/orangebook-companies-most-patents", "/boards/orangebook-companies-most-products", "/boards/trials-sponsors-most-studies", "/boards/trials-sponsors-missing-results", "/boards/trials-sponsors-most-terminated", "/boards/trials-largest", "/boards/banks-largest", "/boards/banks-most-offices", "/boards/banks-most-profitable", "/boards/banks-costliest-failures",
+        "/boards/devices-most-clearances", "/boards/devices-most-class1-recalls", "/boards/devices-most-recalled-types", "/boards/devices-longest-reviews", "/boards/orangebook-most-patents", "/boards/orangebook-longest-protection", "/boards/orangebook-companies-most-patents", "/boards/orangebook-companies-most-products", "/boards/trials-sponsors-most-studies", "/boards/trials-sponsors-missing-results", "/boards/trials-sponsors-most-terminated", "/boards/trials-largest", "/boards/nhtsa-manufacturers-most-recalls", "/boards/nhtsa-recalls-most-vehicles", "/boards/nhtsa-models-most-complaints", "/boards/nhtsa-models-most-deaths", "/boards/banks-largest", "/boards/banks-most-offices", "/boards/banks-most-profitable", "/boards/banks-costliest-failures",
         "/boards/f5500-biggest-plans", "/boards/f5500-admin-costs", "/boards/f5500-top-providers", "/boards/f5500-widest-providers"]
-LINK = re.compile(r'href="(/(?:care|banks|form5500|devices|orangebook|trials)/[^"#?]+)"')
+LINK = re.compile(r'href="(/(?:care|banks|form5500|devices|orangebook|trials|nhtsa)/[^"#?]+)"')
 _gai = socket.getaddrinfo
 socket.getaddrinfo = lambda h, *a, **k: _gai("127.0.0.1" if h == "furp.org" else h, *a, **k)   # furp.org -> this server's nginx (right SNI, no Cloudflare)
 CTX = ssl.create_default_context()

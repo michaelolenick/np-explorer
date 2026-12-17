@@ -1,0 +1,30 @@
+{% set page_path = "/nhtsa/recall/" ~ c.campno %}
+{% set comment_key = ("nhtsarecall", c.campno) %}
+{% set page_title = "Recall " ~ c.campno ~ ": " ~ (c.mfr_name or "") %}
+{% set page_description = (c.mfr_name or "") ~ " recall " ~ c.campno ~ (" of " ~ c.units ~ " vehicles or parts" if c.units else "") ~ ": " ~ ((c.defect or "")[:140]) %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/nhtsa">Vehicle recalls, investigations and complaints</a></p>
+<h1>Recall {{ c.campno }}</h1>
+<dl class="facts">
+<dt>Manufacturer</dt><dd>{% if mfr %}<a href="/nhtsa/manufacturer/{{ mfr.key | urlencode }}">{{ c.mfr_name }}</a>{% else %}{{ c.mfr_name or "" }}{% endif %}</dd>
+{% if c.units %}<dt>Vehicles or parts affected</dt><dd>{{ c.units | num }}</dd>{% endif %}
+{% if c.makes %}<dt>Makes</dt><dd>{{ c.makes | join(", ") }}{% if c.year_min %} <span class="muted">model years {{ c.year_min }} to {{ c.year_max }}</span>{% endif %}</dd>{% endif %}
+{% if c.components %}<dt>Components</dt><dd>{{ c.components | join("; ") }}</dd>{% endif %}
+{% if c.received %}<dt>Report received</dt><dd>{{ c.received }}{% if c.notified %} <span class="muted">owners notified {{ c.notified }}</span>{% endif %}</dd>{% endif %}
+{% if c.influenced_by %}<dt>Initiated by</dt><dd>{{ c.influenced_by }}</dd>{% endif %}
+{% if c.do_not_drive %}<dt>Consumer advisory</dt><dd>Do not drive</dd>{% endif %}{% if c.park_outside %}<dt>Consumer advisory</dt><dd>Park outside</dd>{% endif %}
+{% if c.defect %}<dt>Defect</dt><dd>{{ c.defect }}</dd>{% endif %}
+{% if c.consequence %}<dt>Consequence</dt><dd>{{ c.consequence }}</dd>{% endif %}
+{% if c.corrective %}<dt>Remedy</dt><dd>{{ c.corrective }}</dd>{% endif %}
+{% if c.notes %}<dt>Notes</dt><dd>{{ c.notes }}</dd>{% endif %}
+<dt>Source</dt><dd><a href="{{ nh.recall_url(c.campno) }}" rel="noopener">NHTSA recall page&nbsp;&#8599;</a></dd>
+</dl>
+{% if mfr %}{% set xo_kind, xo_key = "nhtsa_mfr", mfr.key %}{% include "_xlinks_out.html" %}{% endif %}
+{% if inv %}<p class="muted">Investigations that led to this recall: {% for i in inv %}<a href="/nhtsa/investigation/{{ i.action }}">{{ i.action }}</a>{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+{% if veh %}<h2>Vehicles ({{ c.n_vehicles | num }})</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Make</th><th>Model</th><th>Year</th><th>Component</th></tr></thead><tbody>{% for v in veh %}<tr><td>{{ v.make or "" }}</td><td>{% if v.make and v.model %}<a href="/nhtsa/model/{{ v.make | urlencode }}/{{ v.model | urlencode }}">{{ v.model }}</a>{% else %}{{ v.model or "" }}{% endif %}</td><td>{{ v.year or "" }}</td><td>{{ v.component or "" }}</td></tr>{% endfor %}</tbody></table></div>{% if c.n_vehicles > 300 %}<p class="muted">The first 300 of {{ c.n_vehicles | num }}.</p>{% endif %}{% endif %}
+<p class="muted">{{ nh.SOURCE }}</p>
+{% endblock %}

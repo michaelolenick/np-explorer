@@ -270,6 +270,22 @@ CT_CONDITION_SQL = """
 SELECT ckey, NULL::text AS xkey, NULL::date AS moddate, ckey AS sk FROM ct.conditions WHERE studies >= 5
 """
 
+NHTSA_RECALL_SQL = """
+SELECT campno, campno AS xkey, received AS moddate, campno AS sk FROM nhtsa.campaigns
+"""
+
+NHTSA_INV_SQL = """
+SELECT action, action AS xkey, coalesce(closed, opened) AS moddate, action AS sk FROM nhtsa.investigations
+"""
+
+NHTSA_MFR_SQL = """
+SELECT key, key AS xkey, last_recall AS moddate, key AS sk FROM nhtsa.manufacturers
+"""
+
+NHTSA_MODEL_SQL = """
+SELECT make, model, NULL::text AS xkey, NULL::date AS moddate, make || '/' || model AS sk FROM nhtsa.models WHERE complaints + recalls >= 3
+"""
+
 F5500_SPONSOR_SQL = """
 SELECT ein, ein AS xkey, make_date(last_year::int, 12, 31) AS moddate, ein AS sk FROM form5500_sponsors WHERE ein ~ '^[0-9]{9}$'
 """
@@ -372,12 +388,20 @@ KINDS = [
          fallback="SELECT max(loaded)::date FROM ct.loads"),
     Kind("trials-conditions", CT_CONDITION_SQL, lambda r: "/trials/condition/" + quote(r[0], safe=""), requires=("ct.conditions",),
          fallback="SELECT max(loaded)::date FROM ct.loads"),
+    Kind("nhtsa-recalls", NHTSA_RECALL_SQL, lambda r: f"/nhtsa/recall/{r[0]}", requires=("nhtsa.campaigns",),
+         fallback="SELECT max(loaded)::date FROM nhtsa.loads"),
+    Kind("nhtsa-investigations", NHTSA_INV_SQL, lambda r: f"/nhtsa/investigation/{r[0]}", requires=("nhtsa.investigations",),
+         fallback="SELECT max(loaded)::date FROM nhtsa.loads"),
+    Kind("nhtsa-manufacturers", NHTSA_MFR_SQL, lambda r: "/nhtsa/manufacturer/" + quote(r[0], safe=""), requires=("nhtsa.manufacturers",), xkind="nhtsa_mfr",
+         fallback="SELECT max(loaded)::date FROM nhtsa.loads"),
+    Kind("nhtsa-models", NHTSA_MODEL_SQL, lambda r: "/nhtsa/model/" + quote(r[0], safe="") + "/" + quote(r[1], safe=""), requires=("nhtsa.models",),
+         fallback="SELECT max(loaded)::date FROM nhtsa.loads"),
     Kind("form5500-name", F5500_NAME_SQL, lambda r: "/form5500/name/" + quote(r[0], safe=":"), requires=("form5500_names",),
          xkind="f5500_person", fallback="SELECT max(loaded)::date FROM form5500_files"),
     Kind("categories-formd", CATEGORY_SQL, _cat_path, requires=("formd_taxonomy",),
          fallback="SELECT max(filing_date) FROM sec_formd"),
 ]
 
-STATIC = ["/care", "/devices", "/orangebook", "/trials", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
+STATIC = ["/care", "/devices", "/orangebook", "/trials", "/nhtsa", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
           "/ipos/by/year", "/ipos/by/state", "/ipos/by/industry", "/ipos/by/incorporation",
           "/federal-spending"]

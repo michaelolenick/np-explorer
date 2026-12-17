@@ -224,6 +224,7 @@ RESEARCH_GROUP = [
         ("/devices", "Medical device clearances and recalls", "every FDA 510(k) clearance and medical device recall: the firms behind them, Class I recalls, reasons and root causes, cross-referenced to companies, lobbying and nonprofits"),
         ("/orangebook", "Drug patents and exclusivity", "every drug product in the FDA Orange Book with the patents and exclusivity listed for it, when protection ends and who holds it, cross-referenced to patents and companies"),
         ("/trials", "Clinical trials", "every study registered at ClinicalTrials.gov: sponsors, phases, enrollment, locations and conditions, and which sponsors have not posted results, cross-referenced to companies and nonprofits"),
+        ("/nhtsa", "Vehicle recalls and complaints", "every NHTSA safety recall, defect investigation and owner complaint: the manufacturers and models behind them, vehicles affected, injuries and deaths reported, cross-referenced to companies and lobbying"),
         ("/banks", "FDIC-insured banks", "every insured bank, active and closed: assets, deposits, branches, quarterly financials, holding companies and failures"),
         ("/gleif", "Legal entities and corporate parents", "legal entity identifiers (LEI) for 3.5 million companies and who owns whom, from the GLEIF Golden Copy"),
         ("/maib", "UK marine accidents", "every accident and incident reported to the UK Marine Accident Investigation Branch since 2020: vessels, deaths, injuries, ports and investigation reports, cross-referenced"),
