@@ -449,6 +449,8 @@ def email_body(room: Room, m: dict) -> str:
 def maybe_email(room: Room, m: dict, st: dict) -> None:
     """Email the owner when the room opens, at most once a day. The box is overloaded at that moment, so the send gets a long timeout and
     is retried; the day is counted only once Postmark has accepted it."""
+    if SITE_HOST not in ("furp.org", "www.furp.org") and not os.environ.get("NP_WR_EMAIL_TO"):
+        return                                              # owner, 2026-12-17: the waiting-room email comes from production only
     today = datetime.now().astimezone().strftime("%Y-%m-%d")
     if st.get("last_email_day") == today or st.get("emailing") == today:
         return
