@@ -21,6 +21,7 @@ SOURCES = {
     "f5500_sponsor": ("Form 5500 (employee benefit plans)", "Plan sponsor", lambda k: f"/form5500/sponsor/{k}"),
     "f5500_provider": ("Form 5500 (employee benefit plans)", "Plan service provider (fees paid by benefit plans)", lambda k: f"/form5500/provider/{k}"),
     "fdic_bank": ("FDIC-insured banks", "FDIC-insured bank", lambda k: f"/banks/{k}"),
+    "ct_sponsor": ("Clinical trials (ClinicalTrials.gov)", "Sponsor of clinical trials", lambda k: "/trials/sponsor/" + quote(k, safe="")),
     "ob_applicant": ("Drug patents (FDA Orange Book)", "Holder of drug applications and patents", lambda k: "/orangebook/company/" + quote(k, safe="")),
     "fda_firm": ("Medical devices (FDA)", "Medical device maker or recalling firm", lambda k: "/devices/company/" + quote(k, safe="")),
     "cms_nh": ("Nursing homes (CMS Care Compare)", "Nursing home", lambda k: f"/care/nursing-homes/{k}"),

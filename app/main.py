@@ -1717,6 +1717,8 @@ from app import fdadevice as fdv_mod  # noqa: E402  (FDA medical devices: app/fd
 app.include_router(fdv_mod.router)                        # /devices, /devices/clearance/<k>, /devices/recall/<n>, /devices/company/<key>, /devices/code/<c>
 from app import orangebook as ob_mod  # noqa: E402  (FDA Orange Book: app/orangebook.py)
 app.include_router(ob_mod.router)                         # /orangebook, /orangebook/application/<key>, /orangebook/patent/<n>, /orangebook/company/<key>
+from app import clinicaltrials as ctr_mod  # noqa: E402  (ClinicalTrials.gov: app/clinicaltrials.py)
+app.include_router(ctr_mod.router)                        # /trials, /trials/study/<nct>, /trials/sponsor/<key>, /trials/condition/<key>
 from app import epa as epa_mod  # noqa: E402  (EPA environmental enforcement, ECHO: app/epa.py)
 app.include_router(epa_mod.router)                        # /epa, /epa/search, /epa/facility/<id>, /epa/case/<id>, /epa/company/<name>
 from app import press as press_mod  # noqa: E402  (press-release repository: app/press.py, loader/press.py)
@@ -1741,6 +1743,7 @@ templates.env.globals["fdic_public"] = fdic_mod.PUBLIC
 templates.env.globals["cms_public"] = cms_mod.PUBLIC
 templates.env.globals["fdadevice_public"] = fdv_mod.PUBLIC
 templates.env.globals["orangebook_public"] = ob_mod.PUBLIC
+templates.env.globals["trials_public"] = ctr_mod.PUBLIC
 templates.env.globals["ob_for_patent"] = ob_mod.for_patent
 templates.env.globals["openpayments_public"] = op_mod.PUBLIC
 from app import categories as cats_mod  # noqa: E402  (owner, 2026-11-05: NTEE codes and FURP topics)

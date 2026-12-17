@@ -1,0 +1,30 @@
+{% set page_path = "/trials/study/" ~ s.nct_id %}
+{% set comment_key = ("trial", s.nct_id) %}
+{% set page_title = (s.title or s.nct_id) ~ " (" ~ s.nct_id ~ ")" %}
+{% set page_description = (s.sponsor or "") ~ ": " ~ (s.title or "") ~ ", " ~ ct.status_label(s.status) ~ (", " ~ ct.phase_label(s.phase) if s.phase else "") ~ ". Sponsor, enrollment, dates, locations and results, from ClinicalTrials.gov." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/trials">Clinical trials</a></p>
+<h1>{{ s.title or s.nct_id }}</h1>
+<dl class="facts">
+<dt>Status</dt><dd>{{ ct.status_label(s.status) }}{% if s.why_stopped %} <span class="muted">{{ s.why_stopped }}</span>{% endif %}{% if s.results_overdue %} <span class="tag">NO RESULTS POSTED</span>{% endif %}</dd>
+<dt>Lead sponsor</dt><dd>{% if sp %}<a href="/trials/sponsor/{{ sp.key | urlencode }}">{{ s.sponsor }}</a>{% else %}{{ s.sponsor or "" }}{% endif %}{% if s.sponsor_class %} <span class="muted">{{ s.sponsor_class }}</span>{% endif %}</dd>
+{% if s.collaborators %}<dt>Collaborators</dt><dd>{{ s.collaborators | join("; ") }}</dd>{% endif %}
+{% if s.study_type %}<dt>Type</dt><dd>{{ s.study_type | capitalize }}{% if s.phase %}, {{ ct.phase_label(s.phase) }}{% endif %}</dd>{% endif %}
+{% if s.enrollment is not none %}<dt>Enrollment</dt><dd>{{ s.enrollment | num }} <span class="muted">{{ (s.enrollment_type or "") | lower }}</span></dd>{% endif %}
+{% if s.conditions %}<dt>Conditions</dt><dd>{% for c in conds %}<a href="/trials/condition/{{ c.ckey | urlencode }}">{{ c.name }}</a>{% if not loop.last %}, {% endif %}{% else %}{{ s.conditions | join(", ") }}{% endfor %}</dd>{% endif %}
+{% if s.interventions %}<dt>Interventions</dt><dd>{{ s.interventions | join("; ") }}{% if s.intervention_types %} <span class="muted">{{ s.intervention_types | join(", ") | lower }}</span>{% endif %}</dd>{% endif %}
+<dt>Dates</dt><dd>{% if s.start_date %}started {{ s.start_date }}; {% endif %}{% if s.primary_completion %}primary completion {{ s.primary_completion }}; {% endif %}{% if s.completion %}completion {{ s.completion }}; {% endif %}first posted {{ s.first_posted or "" }}{% if s.results_posted %}; results posted {{ s.results_posted }}{% endif %}; last updated {{ s.last_update or "" }}</dd>
+{% if s.fda_drug or s.fda_device %}<dt>FDA-regulated</dt><dd>{{ "drug" if s.fda_drug }}{{ ", " if s.fda_drug and s.fda_device }}{{ "device" if s.fda_device }}</dd>{% endif %}
+{% if s.pi_name %}<dt>Responsible party</dt><dd>{{ s.pi_name }}{% if s.pi_affiliation %} <span class="muted">{{ s.pi_affiliation }}</span>{% endif %}</dd>{% endif %}
+<dt>NCT number</dt><dd>{{ s.nct_id }}</dd>
+<dt>Source</dt><dd><a href="{{ ct.study_url(s.nct_id) }}" rel="noopener">ClinicalTrials.gov&nbsp;&#8599;</a></dd>
+</dl>
+{% if s.official_title and s.official_title != s.title %}<p class="muted">{{ s.official_title }}</p>{% endif %}
+{% if sp %}{% set xo_kind, xo_key = "ct_sponsor", sp.key %}{% include "_xlinks_out.html" %}{% endif %}
+{% if locs %}<h2>Locations ({{ s.n_locations | num }})</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Facility</th><th>City</th><th>State</th><th>Country</th></tr></thead><tbody>{% for l in locs %}<tr><td>{{ l.facility or "" }}</td><td>{{ l.city or "" }}</td><td>{{ l.state or "" }}</td><td>{{ l.country or "" }}</td></tr>{% endfor %}</tbody></table></div>{% if s.n_locations > 200 %}<p class="muted">The first 200 of {{ s.n_locations | num }}.</p>{% endif %}{% endif %}
+<p class="muted">{{ ct.SOURCE }}</p>
+{% endblock %}

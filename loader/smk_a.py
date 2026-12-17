@@ -258,6 +258,18 @@ OB_COMPANY_SQL = """
 SELECT key, key AS xkey, last_patent_expiry AS moddate, key AS sk FROM orangebook.applicants
 """
 
+CT_STUDY_SQL = """
+SELECT nct_id, nct_id AS xkey, last_update AS moddate, nct_id AS sk FROM ct.studies
+"""
+
+CT_SPONSOR_SQL = """
+SELECT key, key AS xkey, last_update AS moddate, key AS sk FROM ct.sponsors
+"""
+
+CT_CONDITION_SQL = """
+SELECT ckey, NULL::text AS xkey, NULL::date AS moddate, ckey AS sk FROM ct.conditions WHERE studies >= 5
+"""
+
 F5500_SPONSOR_SQL = """
 SELECT ein, ein AS xkey, make_date(last_year::int, 12, 31) AS moddate, ein AS sk FROM form5500_sponsors WHERE ein ~ '^[0-9]{9}$'
 """
@@ -354,12 +366,18 @@ KINDS = [
          fallback="SELECT max(loaded)::date FROM orangebook.loads"),
     Kind("orangebook-companies", OB_COMPANY_SQL, lambda r: "/orangebook/company/" + quote(r[0], safe=""), requires=("orangebook.applicants",), xkind="ob_applicant",
          fallback="SELECT max(loaded)::date FROM orangebook.loads"),
+    Kind("trials-studies", CT_STUDY_SQL, lambda r: f"/trials/study/{r[0]}", requires=("ct.studies",),
+         fallback="SELECT max(loaded)::date FROM ct.loads"),
+    Kind("trials-sponsors", CT_SPONSOR_SQL, lambda r: "/trials/sponsor/" + quote(r[0], safe=""), requires=("ct.sponsors",), xkind="ct_sponsor",
+         fallback="SELECT max(loaded)::date FROM ct.loads"),
+    Kind("trials-conditions", CT_CONDITION_SQL, lambda r: "/trials/condition/" + quote(r[0], safe=""), requires=("ct.conditions",),
+         fallback="SELECT max(loaded)::date FROM ct.loads"),
     Kind("form5500-name", F5500_NAME_SQL, lambda r: "/form5500/name/" + quote(r[0], safe=":"), requires=("form5500_names",),
          xkind="f5500_person", fallback="SELECT max(loaded)::date FROM form5500_files"),
     Kind("categories-formd", CATEGORY_SQL, _cat_path, requires=("formd_taxonomy",),
          fallback="SELECT max(filing_date) FROM sec_formd"),
 ]
 
-STATIC = ["/care", "/devices", "/orangebook", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
+STATIC = ["/care", "/devices", "/orangebook", "/trials", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
           "/ipos/by/year", "/ipos/by/state", "/ipos/by/industry", "/ipos/by/incorporation",
           "/federal-spending"]

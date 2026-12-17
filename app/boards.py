@@ -1532,6 +1532,14 @@ BOARDS += orangebook_boards()
 BY_SLUG.update({b.slug: b for b in BOARDS})
 # === END orangebook block ===
 
+# === BEGIN trials block (ClinicalTrials.gov boards: app/clinicaltrials_boards.py; owner, 2026-12-17) ===
+from app.clinicaltrials_boards import GROUP as _CT_GROUP, GROUP_NAME as _CT_GROUP_NAME, clinicaltrials_boards  # noqa: E402
+
+GROUPS[_CT_GROUP_NAME] = _CT_GROUP
+BOARDS += clinicaltrials_boards()
+BY_SLUG.update({b.slug: b for b in BOARDS})
+# === END trials block ===
+
 # === BEGIN benefit-plans block (Form 5500 boards: app/form5500_boards.py; owner, 2026-11-13) ===
 from app.form5500_boards import GROUP as _F5_GROUP, GROUP_NAME as _F5_GROUP_NAME, form5500_boards  # noqa: E402
 

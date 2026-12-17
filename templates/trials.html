@@ -1,0 +1,24 @@
+{% set page_path = "/trials" %}
+{% set page_title = "Clinical trials (ClinicalTrials.gov)" %}
+{% set page_description = "Every registered clinical study: the sponsors behind them, phases, enrollment, locations and conditions, and which sponsors have not posted results, from ClinicalTrials.gov." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Clinical trials</h1>
+<p>{{ totals.studies | num }} studies from {{ totals.sponsors | num }} lead sponsors registered at ClinicalTrials.gov, {{ totals.terminated | num }} of them terminated. Sponsors link to the nonprofits, companies, universities and other records elsewhere on FURP.</p>
+<form method="get" action="/trials"><input type="search" name="q" value="{{ q }}" placeholder="Sponsor, condition, study title or NCT number" maxlength="120"> <button>Search</button></form>
+{% if found is not none %}
+{% if found.sponsors %}<h2>Sponsors</h2><div class="scroll"><table class="sortable"><thead><tr><th>Sponsor</th><th>Class</th><th class="n">Studies</th><th class="n">Results overdue</th></tr></thead><tbody>{% for c in found.sponsors %}<tr><td><a href="/trials/sponsor/{{ c.key | urlencode }}">{{ c.name }}</a></td><td>{{ c.class or "" }}</td><td class="n">{{ c.studies | num }}</td><td class="n">{{ c.results_overdue | num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if found.conditions %}<h2>Conditions</h2><ul>{% for c in found.conditions %}<li><a href="/trials/condition/{{ c.ckey | urlencode }}">{{ c.name }}</a> <span class="muted">{{ c.studies | num }} studies</span></li>{% endfor %}</ul>{% endif %}
+{% if found.studies %}<h2>Studies</h2><div class="scroll"><table class="sortable"><thead><tr><th>Study</th><th>Sponsor</th><th>Status</th><th>Phase</th><th>Started</th><th>NCT</th></tr></thead><tbody>{% for s in found.studies %}<tr><td>{{ s.title }}</td><td>{{ s.sponsor or "" }}</td><td>{{ ct.status_label(s.status) }}</td><td>{{ ct.phase_label(s.phase) }}</td><td>{{ s.start_date or "" }}</td><td><a href="/trials/study/{{ s.nct_id }}">{{ s.nct_id }}</a></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if not (found.studies or found.sponsors or found.conditions) %}<p class="muted">Nothing found.</p>{% endif %}
+{% else %}
+<h2>Sponsors with the most completed FDA-regulated trials and no results posted</h2>
+<p class="muted">Interventional studies marked as FDA-regulated that completed more than a year ago with no results posted. Some are exempt from the results requirement; ClinicalTrials.gov does not say which.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Sponsor</th><th class="n">No results posted</th><th class="n">All studies</th><th>Class</th></tr></thead><tbody>{% for c in overdue %}<tr><td><a href="/trials/sponsor/{{ c.key | urlencode }}">{{ c.name }}</a></td><td class="n">{{ c.results_overdue | num }}</td><td class="n">{{ c.studies | num }}</td><td>{{ c.class or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>Sponsors with the most studies</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Sponsor</th><th class="n">Studies</th><th class="n">Phase 3</th><th class="n">With results</th><th>Class</th></tr></thead><tbody>{% for c in biggest %}<tr><td><a href="/trials/sponsor/{{ c.key | urlencode }}">{{ c.name }}</a></td><td class="n">{{ c.studies | num }}</td><td class="n">{{ c.phase3 | num }}</td><td class="n">{{ c.with_results | num }}</td><td>{{ c.class or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">{{ ct.SOURCE }} Data as of {{ totals.last_update }}.</p>
+{% endblock %}

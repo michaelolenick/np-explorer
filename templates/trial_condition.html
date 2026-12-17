@@ -1,0 +1,15 @@
+{% set page_path = "/trials/condition/" ~ c.ckey %}
+{% set page_title = "Clinical trials for " ~ c.name %}
+{% set page_description = c.studies ~ " registered clinical studies for " ~ c.name ~ ": the sponsors, phases and status, from ClinicalTrials.gov." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/trials">Clinical trials</a></p>
+<h1>{{ c.name }}</h1>
+<p>{{ c.studies | num }} registered studies list this condition (exact condition text).</p>
+{% if sponsors %}<p class="muted">Sponsors with the most studies: {% for s in sponsors %}<a href="/trials/sponsor/{{ s.key | urlencode }}">{{ s.name }}</a> ({{ s.n }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+<div class="scroll"><table class="sortable"><thead><tr><th>Study</th><th>Sponsor</th><th>Status</th><th>Phase</th><th>Started</th><th>NCT</th></tr></thead><tbody>{% for r in rows %}<tr><td>{{ r.title }}</td><td>{% if r.sponsor_norm %}<a href="/trials/sponsor/{{ r.sponsor_norm | urlencode }}">{{ r.sponsor }}</a>{% else %}{{ r.sponsor or "" }}{% endif %}</td><td>{{ ct.status_label(r.status) }}</td><td>{{ ct.phase_label(r.phase) }}</td><td>{{ r.start_date or "" }}</td><td><a href="/trials/study/{{ r.nct_id }}">{{ r.nct_id }}</a></td></tr>{% endfor %}</tbody></table></div>
+{% if c.studies > 200 %}<p class="muted">The 200 most recently updated of {{ c.studies | num }}.</p>{% endif %}
+<p class="muted">{{ ct.SOURCE }}</p>
+{% endblock %}

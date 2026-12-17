@@ -1,0 +1,20 @@
+{% set page_path = "/trials/sponsor/" ~ c.key %}
+{% set page_title = c.name ~ ": clinical trials" %}
+{% set page_description = c.name ~ " is the lead sponsor of " ~ c.studies ~ " clinical studies, " ~ c.results_overdue ~ " of them FDA-regulated and completed over a year ago with no results posted, from ClinicalTrials.gov." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/trials">Clinical trials</a></p>
+<h1>{{ c.name }}</h1>
+<dl class="facts"><dt>Studies</dt><dd>{{ c.studies | num }} <span class="muted">{{ c.phase3 | num }} phase 3, {{ c.with_results | num }} with results posted</span></dd>
+<dt>No results posted</dt><dd>{{ c.results_overdue | num }} <span class="muted">FDA-regulated interventional studies completed over a year ago</span></dd>
+<dt>Terminated, withdrawn or suspended</dt><dd>{{ c.terminated | num }}</dd>
+{% if c.total_enrollment %}<dt>Total enrollment</dt><dd>{{ c.total_enrollment | num }}</dd>{% endif %}
+{% if c["class"] %}<dt>Sponsor class</dt><dd>{{ c["class"] }}</dd>{% endif %}</dl>
+{% if statuses %}<p class="muted">By status: {% for s in statuses %}{{ ct.status_label(s.status) }} {{ s.n | num }}{% if not loop.last %}; {% endif %}{% endfor %}.</p>{% endif %}
+{% set xo_kind, xo_key = "ct_sponsor", c.key %}{% include "_xlinks_out.html" %}
+<div class="scroll"><table class="sortable"><thead><tr><th>Study</th><th>Status</th><th>Phase</th><th>Started</th><th class="n">Enrollment</th><th>Results</th><th>NCT</th></tr></thead><tbody>{% for r in rows %}<tr><td>{{ r.title }}</td><td>{{ ct.status_label(r.status) }}</td><td>{{ ct.phase_label(r.phase) }}</td><td>{{ r.start_date or "" }}</td><td class="n">{{ r.enrollment | num if r.enrollment is not none else "" }}</td><td>{{ "Posted" if r.has_results else ("Not posted" if r.results_overdue else "") }}</td><td><a href="/trials/study/{{ r.nct_id }}">{{ r.nct_id }}</a></td></tr>{% endfor %}</tbody></table></div>
+{% if c.studies > 300 %}<p class="muted">The 300 studies with results overdue first, then the most recently updated, of {{ c.studies | num }}.</p>{% endif %}
+<p class="muted">{{ ct.SOURCE }} Sponsors are grouped by exact normalized name.</p>
+{% endblock %}
