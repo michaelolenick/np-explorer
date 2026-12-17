@@ -1,0 +1,18 @@
+{% set page_title = "Drinking water testing: PFAS and other contaminants (EPA UCMR)" %}
+{% set page_path = "/water" %}
+{% set page_description = "What public water systems found when they tested drinking water for PFAS, lithium and other unregulated contaminants: highest results by system, state and ZIP code." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Drinking water testing: PFAS and other contaminants</h1>
+<p>{{ totals.systems | num }} public water systems tested their drinking water under EPA's Unregulated Contaminant Monitoring Rule (rounds 3, 4 and 5, 2013 to 2025). {{ totals.pfas_systems | num }} had at least one PFAS compound detected, and {{ totals.over4 | num }} had a PFOA or PFOS result of 4 parts per trillion or more. Water systems link to the organizations that run them elsewhere on FURP.</p>
+<form method="get" action="/water"><input type="search" name="q" value="{{ q }}" placeholder="Water system name, ZIP code or PWSID" maxlength="120"> <input name="state" value="{{ state }}" maxlength="2" size="2" placeholder="ST"> <button>Search</button></form>
+{% if found is not none %}
+{% if found %}<div class="scroll"><table class="sortable"><thead><tr><th>Water system</th><th>State</th><th class="n">Highest PFOA (ng/L)</th><th class="n">Highest PFOS (ng/L)</th><th class="n">PFAS compounds detected</th></tr></thead><tbody>{% for s in found %}<tr><td><a href="/water/system/{{ s.pwsid }}">{{ s.name }}</a></td><td>{{ s.state or "" }}</td><td class="n">{{ "%.1f" | format(uc.ng(s.pfoa_max)) if s.pfoa_max is not none else "" }}</td><td class="n">{{ "%.1f" | format(uc.ng(s.pfos_max)) if s.pfos_max is not none else "" }}</td><td class="n">{{ s.pfas_detected | num }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">Nothing found.</p>{% endif %}
+{% else %}
+<h2>Highest PFOA or PFOS result</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Water system</th><th class="n">Highest PFOA (ng/L)</th><th class="n">Highest PFOS (ng/L)</th><th class="n">PFAS compounds detected</th><th>State</th></tr></thead><tbody>{% for s in top %}<tr><td><a href="/water/system/{{ s.pwsid }}">{{ s.name }}</a></td><td class="n">{{ "%.1f" | format(uc.ng(s.pfoa_max)) if s.pfoa_max is not none else "" }}</td><td class="n">{{ "%.1f" | format(uc.ng(s.pfos_max)) if s.pfos_max is not none else "" }}</td><td class="n">{{ s.pfas_detected | num }}</td><td>{{ s.state or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">{{ uc.SOURCE }}</p>
+{% endblock %}

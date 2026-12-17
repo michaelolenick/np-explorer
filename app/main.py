@@ -1721,6 +1721,8 @@ from app import clinicaltrials as ctr_mod  # noqa: E402  (ClinicalTrials.gov: ap
 app.include_router(ctr_mod.router)                        # /trials, /trials/study/<nct>, /trials/sponsor/<key>, /trials/condition/<key>
 from app import nhtsa as nhtsa_mod  # noqa: E402  (NHTSA vehicle safety: app/nhtsa.py)
 app.include_router(nhtsa_mod.router)                      # /nhtsa, /nhtsa/recall/<n>, /nhtsa/investigation/<n>, /nhtsa/manufacturer/<key>, /nhtsa/model/<make>/<model>
+from app import ucmr as ucmr_mod  # noqa: E402  (EPA UCMR drinking water testing: app/ucmr.py)
+app.include_router(ucmr_mod.router)                       # /water, /water/system/<pwsid>
 from app import epa as epa_mod  # noqa: E402  (EPA environmental enforcement, ECHO: app/epa.py)
 app.include_router(epa_mod.router)                        # /epa, /epa/search, /epa/facility/<id>, /epa/case/<id>, /epa/company/<name>
 from app import press as press_mod  # noqa: E402  (press-release repository: app/press.py, loader/press.py)
@@ -1746,6 +1748,7 @@ templates.env.globals["cms_public"] = cms_mod.PUBLIC
 templates.env.globals["fdadevice_public"] = fdv_mod.PUBLIC
 templates.env.globals["orangebook_public"] = ob_mod.PUBLIC
 templates.env.globals["trials_public"] = ctr_mod.PUBLIC
+templates.env.globals["ucmr_public"] = ucmr_mod.PUBLIC
 templates.env.globals["nhtsa_public"] = nhtsa_mod.PUBLIC
 templates.env.globals["ob_for_patent"] = ob_mod.for_patent
 templates.env.globals["openpayments_public"] = op_mod.PUBLIC

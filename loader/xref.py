@@ -81,7 +81,7 @@ NAME_COLS = ["kind", "key", "ref", "name", "core", "state", "city", "zip5", "str
 # One record per name and state in these kinds (a second record with the same name is a different, ambiguous match);
 # a company has several registrations, PACs, UEIs and lobbying ids, so those kinds allow up to MULTI per name and state.
 UNIQUE_KINDS = ("org", "formd", "adv", "college", "f5500_sponsor", "recallfirm", "op_payer", "op_recipient", "ipo_company",
-                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif", "f5500_provider", "fdic_bank", "cms_nh", "cms_hospital", "cms_company", "fda_firm", "ob_applicant", "ct_sponsor", "nhtsa_mfr")
+                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif", "f5500_provider", "fdic_bank", "cms_nh", "cms_hospital", "cms_company", "fda_firm", "ob_applicant", "ct_sponsor", "nhtsa_mfr", "ucmr_system")
 MULTI_KINDS = ("epa_facility", "biz", "lda_client", "lda_registrant", "fec_committee", "fed", "fara_registrant")
 MULTI = 12
 STATE_RE = re.compile(r"^[A-Z]{2}$")
@@ -410,6 +410,12 @@ def c_nhtsa_mfr(conn, cur, n):
     return [_rec("nhtsa_mfr", r[0], r[1]) for r in rows], (rows[-1][0] if rows else None)
 
 
+def c_ucmr_system(conn, cur, n):
+    """Public water systems tested under EPA's UCMR (loader/ucmr.py), by PWSID, with state; matched by exact name plus state."""
+    rows = conn.execute("SELECT pwsid, name, state FROM ucmr.systems WHERE pwsid > %s AND name IS NOT NULL ORDER BY pwsid LIMIT %s", (cur or "", n)).fetchall()
+    return [_rec("ucmr_system", r[0], r[1], r[2]) for r in rows], (rows[-1][0] if rows else None)
+
+
 def c_f5500_provider(conn, cur, n):
     """Service providers named on Form 5500 Schedule C, one per EIN (loader/form5500_detail.py); the EIN joins them to nonprofits."""
     rows = conn.execute("SELECT ein, name, state FROM form5500_provider_totals WHERE ein > %s ORDER BY ein LIMIT %s", (cur or "", n)).fetchall()
@@ -466,6 +472,7 @@ COLLECTORS = [
     ("collect:ob_applicant", "ob_applicant", "orangebook.applicants", c_ob_applicant, True),
     ("collect:ct_sponsor", "ct_sponsor", "ct.sponsors", c_ct_sponsor, True),
     ("collect:nhtsa_mfr", "nhtsa_mfr", "nhtsa.manufacturers", c_nhtsa_mfr, True),
+    ("collect:ucmr_system", "ucmr_system", "ucmr.systems", c_ucmr_system, True),
     ("collect:f5500_provider", "f5500_provider", "form5500_provider_totals", c_f5500_provider, True),
 ]
 

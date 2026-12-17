@@ -1,0 +1,24 @@
+{% set page_path = "/water/system/" ~ s.pwsid %}
+{% set comment_key = ("watersystem", s.pwsid) %}
+{% set page_title = s.name ~ ": drinking water test results (PWSID " ~ s.pwsid ~ ")" %}
+{% set page_description = s.name ~ (", " ~ s.state if s.state else "") ~ ": " ~ s.pfas_detected ~ " PFAS compounds detected in EPA drinking water testing" ~ (", highest PFOA " ~ ("%.1f" | format(uc.ng(s.pfoa_max))) ~ " ng/L" if s.pfoa_max is not none else "") ~ "." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/water">Drinking water testing</a></p>
+<h1>{{ s.name }}</h1>
+<dl class="facts">
+<dt>Water system</dt><dd>{{ s.pwsid }}{% if s.state %}, {{ s.state }}{% endif %}{% if s.size %} <span class="muted">{{ uc.SIZES.get(s.size, s.size) }} system</span>{% endif %}</dd>
+{% if s.zips %}<dt>ZIP codes served</dt><dd>{% for z in s.zips %}<a href="/water?q={{ z }}">{{ z }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+<dt>PFAS compounds detected</dt><dd>{{ s.pfas_detected | num }}{% if s.pfoa_max is not none %} <span class="muted">highest PFOA {{ "%.1f" | format(uc.ng(s.pfoa_max)) }} ng/L, PFOS {{ "%.1f" | format(uc.ng(s.pfos_max or 0)) }} ng/L</span>{% endif %}</dd>
+{% if s.lithium_max is not none %}<dt>Highest lithium</dt><dd>{{ "%.1f" | format(s.lithium_max) }} &micro;g/L</dd>{% endif %}
+<dt>Testing rounds</dt><dd>{{ s.rounds | join(", ") }}{% if s.last_sample %} <span class="muted">latest PFAS sample {{ s.last_sample }}</span>{% endif %}</dd>
+<dt>Source</dt><dd><a href="{{ uc.PAGE }}" rel="noopener">EPA UCMR occurrence data&nbsp;&#8599;</a></dd>
+</dl>
+{% set xo_kind, xo_key = "ucmr_system", s.pwsid %}{% include "_xlinks_out.html" %}
+<h2>Results</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Contaminant</th><th>Round</th><th class="n">Highest result</th><th class="n">Reporting level</th><th class="n">Samples</th><th class="n">Detections</th><th>Last sample</th></tr></thead><tbody>{% for r in rows %}<tr><td>{{ r.contaminant }}{% if r.pfas %} <span class="muted">PFAS</span>{% endif %}</td><td>UCMR {{ r.round }}</td><td class="n">{% if r.max_value is none %}not detected{% elif r.pfas %}{{ "%.1f" | format(uc.ng(r.max_value)) }} ng/L{% else %}{{ r.max_value }} &micro;g/L{% endif %}</td><td class="n">{% if r.mrl is none %}{% elif r.pfas %}{{ "%.1f" | format(uc.ng(r.mrl)) }} ng/L{% else %}{{ r.mrl }} &micro;g/L{% endif %}</td><td class="n">{{ r.samples | num }}</td><td class="n">{{ r.detects | num }}</td><td>{{ r.last_date or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% if same %}<p class="muted">Other systems with the same name in {{ s.state }}: {% for o in same %}<a href="/water/system/{{ o.pwsid }}">{{ o.pwsid }}</a>{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+<p class="muted">{{ uc.SOURCE }}</p>
+{% endblock %}
