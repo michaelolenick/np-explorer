@@ -3,6 +3,7 @@
 local nginx with the X-Np-Warm header (bypass the cache, store the fresh copy). Run on PRODUCTION each morning (deploy/cron/np-warm).
 Usage: python3 scripts/warm_pages.py [--rate 12]"""
 import re
+import socket
 import ssl
 import sys
 import time
@@ -14,13 +15,15 @@ HUBS = ["/care", "/banks", "/banks/failures", "/form5500", "/form5500/providers"
         "/boards/banks-largest", "/boards/banks-most-offices", "/boards/banks-most-profitable", "/boards/banks-costliest-failures",
         "/boards/f5500-biggest-plans", "/boards/f5500-admin-costs", "/boards/f5500-top-providers", "/boards/f5500-widest-providers"]
 LINK = re.compile(r'href="(/(?:care|banks|form5500)/[^"#?]+)"')
+_gai = socket.getaddrinfo
+socket.getaddrinfo = lambda h, *a, **k: _gai("127.0.0.1" if h == "furp.org" else h, *a, **k)   # furp.org -> this server's nginx (right SNI, no Cloudflare)
 CTX = ssl.create_default_context()
 CTX.check_hostname = False
 CTX.verify_mode = ssl.CERT_NONE
 
 
 def fetch(path: str) -> str | None:
-    req = urllib.request.Request("https://127.0.0.1" + path, headers={"Host": "furp.org", "X-Np-Warm": "1", "User-Agent": "furp-cache-warmer"})
+    req = urllib.request.Request("https://furp.org" + path, headers={"X-Np-Warm": "1", "User-Agent": "furp-cache-warmer"})
     try:
         with urllib.request.urlopen(req, timeout=60, context=CTX) as r:
             return r.read().decode("utf-8", "replace")
