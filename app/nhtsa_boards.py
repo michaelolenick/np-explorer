@@ -60,7 +60,7 @@ def nhtsa_boards() -> list:
               "Vehicle, equipment and tire makers ranked by the number of safety recall campaigns filed with NHTSA since 1967.",
               f"Value = recall campaigns whose Part 573 report was filed by the manufacturer (exact normalized name). {SOURCE}",
               _mfrs("m.campaigns", "m.campaigns > 0"), Column("value", "Recall campaigns", "num"),
-              [Column("units", "Vehicles and parts", "num?"), Column("complaints", "Complaints", "num?"), Column("investigations", "Investigations", "num?")],
+              [Column("units", "Potential units affected", "num?"), Column("complaints", "Complaints", "num?"), Column("investigations", "Investigations", "num?")],
               ["A manufacturer under several names appears once per name; one recall can cover millions of vehicles or only a few."], **kw),
         Board("nhtsa-recalls-most-vehicles", "The recalls that covered the most vehicles", "Millions Recalled",
               "Recall campaigns ranked by the potential number of vehicles or parts affected.",

@@ -10,7 +10,7 @@
 <h1>Recall {{ c.campno }}</h1>
 <dl class="facts">
 <dt>Manufacturer</dt><dd>{% if mfr %}<a href="/nhtsa/manufacturer/{{ mfr.key | urlencode }}">{{ c.mfr_name }}</a>{% else %}{{ c.mfr_name or "" }}{% endif %}</dd>
-{% if c.units %}<dt>Vehicles or parts affected</dt><dd>{{ c.units | num }}</dd>{% endif %}
+{% if c.units %}<dt>Potential units affected</dt><dd>{{ c.units | num }}</dd>{% endif %}
 {% if c.makes %}<dt>Makes</dt><dd>{{ c.makes | join(", ") }}{% if c.year_min %} <span class="muted">model years {{ c.year_min }} to {{ c.year_max }}</span>{% endif %}</dd>{% endif %}
 {% if c.components %}<dt>Components</dt><dd>{{ c.components | join("; ") }}</dd>{% endif %}
 {% if c.received %}<dt>Report received</dt><dd>{{ c.received }}{% if c.notified %} <span class="muted">owners notified {{ c.notified }}</span>{% endif %}</dd>{% endif %}

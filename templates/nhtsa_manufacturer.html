@@ -1,18 +1,18 @@
 {% set page_path = "/nhtsa/manufacturer/" ~ m.key %}
 {% set page_title = m.name ~ ": vehicle recalls, investigations and complaints" %}
-{% set page_description = m.name ~ ": " ~ m.campaigns ~ " NHTSA recall campaigns covering " ~ m.units ~ " vehicles and parts, " ~ m.investigations ~ " defect investigations and " ~ m.complaints ~ " owner complaints." %}
+{% set page_description = m.name ~ ": " ~ m.campaigns ~ " NHTSA recall campaigns covering " ~ m.units ~ " potential units affected, " ~ m.investigations ~ " defect investigations and " ~ m.complaints ~ " owner complaints." %}
 {% set nav_section = "/more" %}
 {% set scripts = ["/static/site.js"] %}
 {% extends "base.html" %}
 {% block content %}
 <p class="muted"><a href="/nhtsa">Vehicle recalls, investigations and complaints</a></p>
 <h1>{{ m.name }}</h1>
-<dl class="facts"><dt>Recall campaigns</dt><dd>{{ m.campaigns | num }} <span class="muted">{{ m.units | num }} vehicles and parts{% if m.last_recall %}, latest {{ m.last_recall }}{% endif %}</span></dd>
+<dl class="facts"><dt>Recall campaigns</dt><dd>{{ m.campaigns | num }} <span class="muted">{{ m.units | num }} potential units affected (vehicles and equipment, summed across campaigns){% if m.last_recall %}, latest {{ m.last_recall }}{% endif %}</span></dd>
 <dt>Defect investigations</dt><dd>{{ m.investigations | num }}</dd>
 <dt>Owner complaints</dt><dd>{{ m.complaints | num }} <span class="muted">{{ m.deaths | num }} deaths reported</span></dd></dl>
 {% set xo_kind, xo_key = "nhtsa_mfr", m.key %}{% include "_xlinks_out.html" %}
 {% if models %}<h2>Most-complained-about models</h2><div class="scroll"><table class="sortable"><thead><tr><th>Make</th><th>Model</th><th class="n">Complaints</th><th class="n">Deaths</th></tr></thead><tbody>{% for r in models %}<tr><td>{{ r.make }}</td><td><a href="/nhtsa/model/{{ r.make | urlencode }}/{{ r.model | urlencode }}">{{ r.model }}</a></td><td class="n">{{ r.complaints | num }}</td><td class="n">{{ r.deaths | num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
-{% if camps %}<h2>Recalls</h2><div class="scroll"><table class="sortable"><thead><tr><th>Received</th><th class="n">Vehicles affected</th><th>Makes</th><th>Defect</th><th>Recall</th></tr></thead><tbody>{% for c in camps %}<tr><td>{{ c.received or "" }}</td><td class="n">{{ c.units | num if c.units else "" }}</td><td>{{ (c.makes or []) | join(", ") }}</td><td>{{ (c.defect or "")[:140] }}</td><td><a href="/nhtsa/recall/{{ c.campno }}">{{ c.campno }}</a></td></tr>{% endfor %}</tbody></table></div>{% if m.campaigns > 200 %}<p class="muted">The 200 most recent of {{ m.campaigns | num }}.</p>{% endif %}{% endif %}
+{% if camps %}<h2>Recalls</h2><div class="scroll"><table class="sortable"><thead><tr><th>Received</th><th class="n">Potential units affected</th><th>Makes</th><th>Defect</th><th>Recall</th></tr></thead><tbody>{% for c in camps %}<tr><td>{{ c.received or "" }}</td><td class="n">{{ c.units | num if c.units else "" }}</td><td>{{ (c.makes or []) | join(", ") }}</td><td>{{ (c.defect or "")[:140] }}</td><td><a href="/nhtsa/recall/{{ c.campno }}">{{ c.campno }}</a></td></tr>{% endfor %}</tbody></table></div>{% if m.campaigns > 200 %}<p class="muted">The 200 most recent of {{ m.campaigns | num }}.</p>{% endif %}{% endif %}
 {% if invs %}<h2>Investigations</h2><div class="scroll"><table class="sortable"><thead><tr><th>Opened</th><th>Closed</th><th>Type</th><th>Subject</th><th>Number</th></tr></thead><tbody>{% for i in invs %}<tr><td>{{ i.opened or "" }}</td><td>{{ i.closed or "" }}</td><td>{{ i.kind or "" }}</td><td>{{ i.subject or "" }}</td><td><a href="/nhtsa/investigation/{{ i.action }}">{{ i.action }}</a></td></tr>{% endfor %}</tbody></table></div>{% endif %}
 <p class="muted">{{ nh.SOURCE }} Manufacturers are grouped by exact normalized name.</p>
 {% endblock %}
