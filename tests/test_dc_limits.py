@@ -34,7 +34,7 @@ def test_range_file_generator():
 def test_nginx_wiring():
     site = (ROOT / "deploy/nginx/furp.org").read_text()
     lim = (ROOT / "deploy/nginx/np-limits.conf").read_text()
-    assert site.count("zone=np_dc_ip") == 3 and site.count("zone=np_dc_asn") == 3     # person/org, search, everything else
+    assert site.count("zone=np_dc_ip") == 4 and site.count("zone=np_dc_asn") == 4     # person/org, dataset pages, search, everything else
     assert "limit_req_zone $np_crawl_key zone=np_crawl:1m rate=60r/m;" in lim
     assert "rate=10r/m" in lim and "(?!own$)" in lim and "$np_crawler|$np_dc_asn" in lim      # verified crawlers and our servers skip it
     assert "location = /static/ga.js" in site and "np-dc-limited.log" in site

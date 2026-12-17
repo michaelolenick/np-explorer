@@ -256,6 +256,44 @@ def summarize(status=print) -> None:
     status(f"form5500_detail: {n:,} providers")
 
 
+def summarize_provider_detail(status=print) -> None:
+    """The three small tables a provider page reads (owner, 2026-12-17: the biggest providers have 80,000 lines and the page timed out
+    under crawler load): form5500_provider_sponsors (the top 200 sponsors per provider), form5500_provider_years, form5500_provider_extra
+    (names and service codes)."""
+    with db.connect() as conn:
+        conn.execute("SET statement_timeout = 0")
+        conn.execute("SET work_mem = '1GB'")
+        conn.execute("DROP TABLE IF EXISTS form5500_provider_sponsors_new")
+        conn.execute("""
+            CREATE TABLE form5500_provider_sponsors_new AS
+            SELECT * FROM (
+                SELECT x.ein, f.sponsor_ein, max(f.sponsor_name) AS name, max(f.sponsor_state) AS state,
+                       sum(x.direct_comp) FILTER (WHERE x.kind = 'paid') AS comp, count(DISTINCT x.ack_id)::int AS filings,
+                       min(x.year) AS y0, max(x.year) AS y1, string_agg(DISTINCT x.service_codes, ' ') AS codes,
+                       row_number() OVER (PARTITION BY x.ein ORDER BY sum(x.direct_comp) FILTER (WHERE x.kind = 'paid') DESC NULLS LAST,
+                                          count(DISTINCT x.ack_id) DESC) AS rk
+                FROM form5500_providers x JOIN form5500_filings f USING (ack_id)
+                WHERE x.ein IS NOT NULL AND f.sponsor_ein IS NOT NULL GROUP BY x.ein, f.sponsor_ein) a WHERE rk <= 200""")
+        conn.execute("CREATE INDEX ON form5500_provider_sponsors_new (ein, rk)")
+        db.swap_table(conn, "form5500_provider_sponsors")
+        conn.execute("DROP TABLE IF EXISTS form5500_provider_years_new")
+        conn.execute("""CREATE TABLE form5500_provider_years_new AS
+                        SELECT ein, year, sum(direct_comp) FILTER (WHERE kind = 'paid') AS comp, count(DISTINCT ack_id)::int AS filings
+                        FROM form5500_providers WHERE ein IS NOT NULL GROUP BY ein, year""")
+        conn.execute("CREATE INDEX ON form5500_provider_years_new (ein)")
+        db.swap_table(conn, "form5500_provider_years")
+        conn.execute("DROP TABLE IF EXISTS form5500_provider_extra_new")
+        conn.execute("""CREATE TABLE form5500_provider_extra_new AS
+                        WITH n AS (SELECT ein, name, count(*) AS n, row_number() OVER (PARTITION BY ein ORDER BY count(*) DESC) AS rk
+                                   FROM form5500_providers WHERE ein IS NOT NULL GROUP BY ein, name)
+                        SELECT c.ein, c.codes, (SELECT jsonb_agg(jsonb_build_object('name', n.name, 'n', n.n) ORDER BY n.rk) FROM n WHERE n.ein = c.ein AND n.rk <= 10) AS names
+                        FROM (SELECT ein, string_agg(DISTINCT service_codes, ' ') AS codes FROM form5500_providers WHERE ein IS NOT NULL GROUP BY ein) c""")
+        conn.execute("CREATE UNIQUE INDEX ON form5500_provider_extra_new (ein)")
+        db.swap_table(conn, "form5500_provider_extra")
+        conn.commit()
+    status("form5500: provider detail tables built")
+
+
 def summarize_sponsors(status=print) -> None:
     """form5500_sponsor_fin: for each sponsor EIN, its latest plan year with financial statements: plans, participants,
     assets, benefits paid, expenses and administrative expenses summed over that year's filings."""
@@ -295,6 +333,7 @@ def main(argv=None) -> None:
     if "summarize" in cmds:
         summarize()
         summarize_sponsors()
+        summarize_provider_detail()
 
 
 if __name__ == "__main__":

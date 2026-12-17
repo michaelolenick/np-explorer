@@ -138,7 +138,7 @@ def docket(base: str) -> dict | None:
 
 
 def party(norm: str) -> dict | None:
-    with db.conn() as conn:
+    with db.conn(timeout="20s") as conn:      # the biggest utilities take 5-10 s cold; the page is cached after that (owner, 2026-12-17)
         if not _ok(conn):
             return None
         p = conn.execute("SELECT * FROM ferc.parties WHERE norm = %s", (norm,)).fetchone()

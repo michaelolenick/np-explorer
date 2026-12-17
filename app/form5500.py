@@ -145,6 +145,57 @@ def provider(ein: str) -> dict | None:
         p = conn.execute("SELECT * FROM form5500_provider_totals WHERE ein = %s", (ein,)).fetchone()
         if not p:
             return None
+        if conn.execute("SELECT to_regclass('form5500_provider_extra') IS NOT NULL AS t").fetchone()["t"]:
+            sponsors = conn.execute("""SELECT sponsor_ein AS ein, name, state, comp, filings, y0, y1, codes FROM form5500_provider_sponsors
+                                       WHERE ein = %s ORDER BY rk""", (ein,)).fetchall()
+            years = conn.execute("SELECT year, comp, filings FROM form5500_provider_years WHERE ein = %s ORDER BY year DESC", (ein,)).fetchall()
+            ex = conn.execute("SELECT codes, names FROM form5500_provider_extra WHERE ein = %s", (ein,)).fetchone() or {}
+            names, codes = ex.get("names") or [], ex.get("codes")
+            org = conn.execute("SELECT name FROM organizations WHERE ein = %s", (ein,)).fetchone()
+            spons = conn.execute("SELECT name FROM form5500_sponsors WHERE ein = %s", (ein,)).fetchone()
+            return {"p": p, "sponsors": sponsors, "years": years, "names": names, "codes": codes, "org": org, "as_sponsor": spons}
+        # One scan of this provider's lines (the biggest providers have 80,000), aggregated here: four separate scans timed out under load.
+        lines = conn.execute("""SELECT ack_id, year, kind, direct_comp, service_codes, name FROM form5500_providers WHERE ein = %s""", (ein,)).fetchall()
+        fl = {r["ack_id"]: r for r in conn.execute("""SELECT ack_id, sponsor_ein, sponsor_name, sponsor_state FROM form5500_filings
+                                                      WHERE ack_id = ANY(%s) AND sponsor_ein IS NOT NULL""", ([x["ack_id"] for x in lines],)).fetchall()}
+        sp, yr, nm, codeset = {}, {}, {}, set()
+        for x in lines:
+            comp = x["direct_comp"] if x["kind"] == "paid" else None
+            y = yr.setdefault(x["year"], {"year": x["year"], "comp": None, "acks": set()})
+            y["acks"].add(x["ack_id"])
+            if comp is not None:
+                y["comp"] = (y["comp"] or 0) + comp
+            nm[x["name"]] = nm.get(x["name"], 0) + 1
+            codeset.update((x["service_codes"] or "").split())
+            f = fl.get(x["ack_id"])
+            if f:
+                a = sp.setdefault(f["sponsor_ein"], {"ein": f["sponsor_ein"], "name": f["sponsor_name"], "state": f["sponsor_state"], "comp": None,
+                                                     "acks": set(), "y0": x["year"], "y1": x["year"], "codes": set()})
+                a["acks"].add(x["ack_id"])
+                if comp is not None:
+                    a["comp"] = (a["comp"] or 0) + comp
+                a["codes"].update((x["service_codes"] or "").split())
+                if x["year"] is not None:
+                    a["y0"] = x["year"] if a["y0"] is None else min(a["y0"], x["year"])
+                    a["y1"] = x["year"] if a["y1"] is None else max(a["y1"], x["year"])
+        sponsors = sorted(({"ein": a["ein"], "name": a["name"], "state": a["state"], "comp": a["comp"], "filings": len(a["acks"]),
+                            "y0": a["y0"], "y1": a["y1"], "codes": " ".join(sorted(a["codes"]))} for a in sp.values()),
+                          key=lambda a: (-(a["comp"] or -1), -a["filings"]))[:200]
+        years = sorted(({"year": y["year"], "comp": y["comp"], "filings": len(y["acks"])} for y in yr.values()),
+                       key=lambda y: -(y["year"] or 0))
+        names = [{"name": k, "n": v} for k, v in sorted(nm.items(), key=lambda kv: -kv[1])[:10]]
+        codes = " ".join(sorted(codeset)) or None
+        org = conn.execute("SELECT name FROM organizations WHERE ein = %s", (ein,)).fetchone()
+    return {"s": s, "filings": filings, "names": names, "biz": biz, "org": org, "providers": providers, "sfin": sfin}
+
+
+def provider(ein: str) -> dict | None:
+    with db.conn() as conn:
+        if not conn.execute("SELECT to_regclass('form5500_provider_totals') IS NOT NULL AS t").fetchone()["t"]:
+            return None
+        p = conn.execute("SELECT * FROM form5500_provider_totals WHERE ein = %s", (ein,)).fetchone()
+        if not p:
+            return None
         sponsors = conn.execute("""SELECT f.sponsor_ein AS ein, max(f.sponsor_name) AS name, max(f.sponsor_state) AS state,
                                           sum(x.direct_comp) FILTER (WHERE x.kind = 'paid') AS comp,
                                           count(DISTINCT x.ack_id) AS filings, min(x.year) AS y0, max(x.year) AS y1,
