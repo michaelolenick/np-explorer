@@ -1,0 +1,32 @@
+{% set page_path = "/devices/recall/" ~ r.res_number %}
+{% set comment_key = ("devicerecall", r.res_number) %}
+{% set page_title = (r.firm or "Device") ~ " recall " ~ r.res_number ~ (": " ~ r.classification if r.classification else "") %}
+{% set page_description = (r.firm or "") ~ " recall of " ~ ((r.product_description or "")[:100]) ~ ". Reason, root cause, action taken, quantity and distribution, from the FDA." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/devices">Medical device clearances and recalls</a></p>
+<h1>{{ (r.product_description or r.res_number)[:140] }}</h1>
+<dl class="facts">
+{% if r.classification %}<dt>Class</dt><dd>{{ r.classification }}{% if r.classification == "Class I" %} <span class="muted">the most serious: reasonable chance of serious injury or death</span>{% endif %}</dd>{% endif %}
+<dt>Recalling firm</dt><dd>{% if firm %}<a href="/devices/company/{{ firm.key | urlencode }}">{{ r.firm }}</a>{% else %}{{ r.firm or "" }}{% endif %}{% if r.city %} <span class="muted">{{ r.city }}{% if r.state %}, {{ r.state }}{% endif %} {{ r.country if r.country and r.country != "United States" else "" }}</span>{% endif %}</dd>
+<dt>Status</dt><dd>{{ r.status or "" }}{% if r.initiated %} <span class="muted">initiated {{ r.initiated }}{% if r.posted %}, posted {{ r.posted }}{% endif %}{% if r.terminated %}, terminated {{ r.terminated }}{% endif %}</span>{% endif %}</dd>
+{% if r.voluntary %}<dt>Voluntary or mandated</dt><dd>{{ r.voluntary }}</dd>{% endif %}
+{% if r.reason %}<dt>Reason</dt><dd>{{ r.reason }}</dd>{% endif %}
+{% if r.root_cause %}<dt>Root cause</dt><dd>{{ r.root_cause }}</dd>{% endif %}
+{% if r.action %}<dt>Action</dt><dd>{{ r.action }}</dd>{% endif %}
+{% if r.quantity %}<dt>Quantity</dt><dd>{{ r.quantity }}</dd>{% endif %}
+{% if r.distribution %}<dt>Distribution</dt><dd>{{ r.distribution }}</dd>{% endif %}
+{% if r.code_info %}<dt>Codes and lots</dt><dd>{{ r.code_info }}</dd>{% endif %}
+{% if r.product_code %}<dt>Product code</dt><dd><a href="/devices/code/{{ r.product_code }}">{{ r.product_code }}</a>{% if r.code_name %} <span class="muted">{{ r.code_name }}</span>{% endif %}{% if r.code_class %}, class {{ r.code_class }}{% endif %}</dd>{% endif %}
+<dt>Recall number</dt><dd>{{ r.res_number }}{% if r.event_number %} <span class="muted">event {{ r.event_number }}</span>{% endif %}</dd>
+<dt>Source</dt><dd>{% if fdv.recall_url(r.cfres_id) %}<a href="{{ fdv.recall_url(r.cfres_id) }}" rel="noopener">FDA recall database&nbsp;&#8599;</a>{% else %}FDA openFDA device recall data{% endif %}</dd>
+</dl>
+{% if firm %}{% set xo_kind, xo_key = "fda_firm", firm.key %}{% include "_xlinks_out.html" %}{% endif %}
+{% if ks %}<h2>510(k) clearances of this product</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Device</th><th>Applicant</th><th>Decided</th><th>510(k)</th></tr></thead><tbody>{% for c in ks %}<tr><td>{{ c.device_name }}</td><td>{{ c.applicant or "" }}</td><td>{{ c.decision_date or "" }}</td><td><a href="/devices/clearance/{{ c.k_number }}">{{ c.k_number }}</a></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if siblings %}<h2>Other products in the same recall event ({{ n_sib | num }} in all)</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Product</th><th>Product code</th><th>Recall</th></tr></thead><tbody>{% for s in siblings %}<tr><td>{{ (s.product_description or "")[:140] }}</td><td>{{ s.product_code or "" }}</td><td><a href="/devices/recall/{{ s.res_number }}">{{ s.res_number }}</a></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<p class="muted">{{ fdv.SOURCE }}</p>
+{% endblock %}

@@ -1516,6 +1516,14 @@ BOARDS += cms_boards()
 BY_SLUG.update({b.slug: b for b in BOARDS})
 # === END care block ===
 
+# === BEGIN devices block (FDA medical device boards: app/fdadevice_boards.py; owner, 2026-12-17) ===
+from app.fdadevice_boards import GROUP as _FD_GROUP, GROUP_NAME as _FD_GROUP_NAME, fdadevice_boards  # noqa: E402
+
+GROUPS[_FD_GROUP_NAME] = _FD_GROUP
+BOARDS += fdadevice_boards()
+BY_SLUG.update({b.slug: b for b in BOARDS})
+# === END devices block ===
+
 # === BEGIN benefit-plans block (Form 5500 boards: app/form5500_boards.py; owner, 2026-11-13) ===
 from app.form5500_boards import GROUP as _F5_GROUP, GROUP_NAME as _F5_GROUP_NAME, form5500_boards  # noqa: E402
 

@@ -81,7 +81,7 @@ NAME_COLS = ["kind", "key", "ref", "name", "core", "state", "city", "zip5", "str
 # One record per name and state in these kinds (a second record with the same name is a different, ambiguous match);
 # a company has several registrations, PACs, UEIs and lobbying ids, so those kinds allow up to MULTI per name and state.
 UNIQUE_KINDS = ("org", "formd", "adv", "college", "f5500_sponsor", "recallfirm", "op_payer", "op_recipient", "ipo_company",
-                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif", "f5500_provider", "fdic_bank", "cms_nh", "cms_hospital", "cms_company")
+                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif", "f5500_provider", "fdic_bank", "cms_nh", "cms_hospital", "cms_company", "fda_firm")
 MULTI_KINDS = ("epa_facility", "biz", "lda_client", "lda_registrant", "fec_committee", "fed", "fara_registrant")
 MULTI = 12
 STATE_RE = re.compile(r"^[A-Z]{2}$")
@@ -386,6 +386,12 @@ def c_cms_company(conn, cur, n):
     return [_rec("cms_company", r[0], r[1], r[2]) for r in rows], (rows[-1][0] if rows else None)
 
 
+def c_fda_firm(conn, cur, n):
+    """Medical device makers (510(k) applicants) and recalling firms (loader/fdadevice.py), one per normalized name, with their most common state."""
+    rows = conn.execute("SELECT key, name, state FROM fdadevice.firms WHERE key > %s ORDER BY key LIMIT %s", (cur or "", n)).fetchall()
+    return [_rec("fda_firm", r[0], r[1], r[2]) for r in rows], (rows[-1][0] if rows else None)
+
+
 def c_f5500_provider(conn, cur, n):
     """Service providers named on Form 5500 Schedule C, one per EIN (loader/form5500_detail.py); the EIN joins them to nonprofits."""
     rows = conn.execute("SELECT ein, name, state FROM form5500_provider_totals WHERE ein > %s ORDER BY ein LIMIT %s", (cur or "", n)).fetchall()
@@ -438,6 +444,7 @@ COLLECTORS = [
     ("collect:cms_nh", "cms_nh", "cms.nh_providers", c_cms_nh, True),
     ("collect:cms_hospital", "cms_hospital", "cms.hospitals", c_cms_hospital, True),
     ("collect:cms_company", "cms_company", "cms.companies", c_cms_company, True),
+    ("collect:fda_firm", "fda_firm", "fdadevice.firms", c_fda_firm, True),
     ("collect:f5500_provider", "f5500_provider", "form5500_provider_totals", c_f5500_provider, True),
 ]
 

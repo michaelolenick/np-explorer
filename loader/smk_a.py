@@ -230,6 +230,22 @@ S1_PROFILE_SQL = """
 SELECT cik, cik AS xkey, max(filed) AS moddate, cik AS sk FROM s1_profile WHERE NOT (data ? 'error') AND NOT coalesce((data->>'partial')::boolean, false) GROUP BY cik
 """
 
+FDA_CLEARANCE_SQL = """
+SELECT k_number, k_number AS xkey, decision_date AS moddate, k_number AS sk FROM fdadevice.clearances
+"""
+
+FDA_RECALL_SQL = """
+SELECT res_number, res_number AS xkey, coalesce(posted, initiated) AS moddate, res_number AS sk FROM fdadevice.recalls
+"""
+
+FDA_FIRM_SQL = """
+SELECT key, key AS xkey, greatest(last_clearance, last_recall) AS moddate, key AS sk FROM fdadevice.firms
+"""
+
+FDA_CODE_SQL = """
+SELECT code, code AS xkey, NULL::date AS moddate, code AS sk FROM fdadevice.product_codes WHERE clearances + recalls > 0
+"""
+
 F5500_SPONSOR_SQL = """
 SELECT ein, ein AS xkey, make_date(last_year::int, 12, 31) AS moddate, ein AS sk FROM form5500_sponsors WHERE ein ~ '^[0-9]{9}$'
 """
@@ -312,12 +328,20 @@ KINDS = [
          fallback="SELECT max(loaded)::date FROM cms.loads"),
     Kind("s1-profiles", S1_PROFILE_SQL, lambda r: f"/s1/{r[0]}", requires=("s1_profile",),
          fallback="SELECT max(built)::date FROM s1_profile"),
+    Kind("devices-clearances", FDA_CLEARANCE_SQL, lambda r: f"/devices/clearance/{r[0]}", requires=("fdadevice.clearances",),
+         fallback="SELECT max(loaded)::date FROM fdadevice.loads"),
+    Kind("devices-recalls", FDA_RECALL_SQL, lambda r: f"/devices/recall/{r[0]}", requires=("fdadevice.recalls",),
+         fallback="SELECT max(loaded)::date FROM fdadevice.loads"),
+    Kind("devices-companies", FDA_FIRM_SQL, lambda r: "/devices/company/" + quote(r[0], safe=""), requires=("fdadevice.firms",), xkind="fda_firm",
+         fallback="SELECT max(loaded)::date FROM fdadevice.loads"),
+    Kind("devices-codes", FDA_CODE_SQL, lambda r: f"/devices/code/{r[0]}", requires=("fdadevice.product_codes",),
+         fallback="SELECT max(loaded)::date FROM fdadevice.loads"),
     Kind("form5500-name", F5500_NAME_SQL, lambda r: "/form5500/name/" + quote(r[0], safe=":"), requires=("form5500_names",),
          xkind="f5500_person", fallback="SELECT max(loaded)::date FROM form5500_files"),
     Kind("categories-formd", CATEGORY_SQL, _cat_path, requires=("formd_taxonomy",),
          fallback="SELECT max(filing_date) FROM sec_formd"),
 ]
 
-STATIC = ["/care", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
+STATIC = ["/care", "/devices", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
           "/ipos/by/year", "/ipos/by/state", "/ipos/by/industry", "/ipos/by/incorporation",
           "/federal-spending"]

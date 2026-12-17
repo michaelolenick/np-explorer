@@ -1,0 +1,21 @@
+{% set page_path = "/devices/code/" ~ p.code %}
+{% set page_title = p.device_name ~ " (product code " ~ p.code ~ "): clearances and recalls" %}
+{% set page_description = p.device_name ~ ", FDA product code " ~ p.code ~ ": " ~ p.clearances ~ " 510(k) clearances and " ~ p.recalls ~ " recall events, the firms behind them, from the FDA." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/devices">Medical device clearances and recalls</a></p>
+<h1>{{ p.device_name }}</h1>
+<dl class="facts"><dt>Product code</dt><dd>{{ p.code }}</dd>
+{% if p.device_class %}<dt>Device class</dt><dd>{{ p.device_class }}</dd>{% endif %}
+{% if p.regulation_number %}<dt>Regulation</dt><dd>21 CFR {{ p.regulation_number }}</dd>{% endif %}
+{% if p.specialty %}<dt>Medical specialty</dt><dd>{{ p.specialty }}</dd>{% endif %}
+<dt>510(k) clearances</dt><dd>{{ p.clearances | num }}</dd><dt>Recall events</dt><dd>{{ p.recalls | num }}</dd>
+<dt>Source</dt><dd><a href="{{ fdv.code_url(p.code) }}" rel="noopener">FDA product classification database&nbsp;&#8599;</a></dd></dl>
+{% if p.definition %}<p class="muted">{{ p.definition }}</p>{% endif %}
+{% if firms %}<p class="muted">Firms with the most clearances: {% for f in firms %}<a href="/devices/company/{{ f.key | urlencode }}">{{ f.name }}</a> ({{ f.n }}){% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+{% if rc %}<h2>Recalls</h2><div class="scroll"><table class="sortable"><thead><tr><th>Initiated</th><th>Class</th><th>Product</th><th>Firm</th><th>Recall</th></tr></thead><tbody>{% for r in rc %}<tr><td>{{ r.initiated or "" }}</td><td>{{ r.classification or "" }}</td><td>{{ (r.product_description or "")[:100] }}</td><td>{% if r.firm_norm %}<a href="/devices/company/{{ r.firm_norm | urlencode }}">{{ r.firm }}</a>{% else %}{{ r.firm or "" }}{% endif %}</td><td><a href="/devices/recall/{{ r.res_number }}">{{ r.res_number }}</a></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if cl %}<h2>510(k) clearances</h2><div class="scroll"><table class="sortable"><thead><tr><th>Decided</th><th>Device</th><th>Applicant</th><th>Decision</th><th>510(k)</th></tr></thead><tbody>{% for c in cl %}<tr><td>{{ c.decision_date or "" }}</td><td>{{ c.device_name }}</td><td>{% if c.applicant_norm %}<a href="/devices/company/{{ c.applicant_norm | urlencode }}">{{ c.applicant }}</a>{% else %}{{ c.applicant or "" }}{% endif %}</td><td>{{ c.decision or "" }}</td><td><a href="/devices/clearance/{{ c.k_number }}">{{ c.k_number }}</a></td></tr>{% endfor %}</tbody></table></div>{% if p.clearances > 100 %}<p class="muted">The 100 most recent of {{ p.clearances | num }}.</p>{% endif %}{% endif %}
+<p class="muted">{{ fdv.SOURCE }}</p>
+{% endblock %}

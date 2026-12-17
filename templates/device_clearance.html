@@ -1,0 +1,30 @@
+{% set page_path = "/devices/clearance/" ~ c.k_number %}
+{% set comment_key = ("device510k", c.k_number) %}
+{% set page_title = c.device_name ~ " (" ~ c.k_number ~ "): FDA 510(k) clearance" %}
+{% set page_description = (c.applicant or "") ~ ": " ~ c.device_name ~ ", 510(k) " ~ c.k_number ~ (", decided " ~ c.decision_date if c.decision_date else "") ~ ". Product code, decision, review time and related recalls, from the FDA." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/devices">Medical device clearances and recalls</a></p>
+<h1>{{ c.device_name }}</h1>
+<dl class="facts">
+{% if c.decision %}<dt>Decision</dt><dd>{{ c.decision }}{% if c.decision_date %} <span class="muted">on {{ c.decision_date }}</span>{% endif %}</dd>{% endif %}
+{% if c.review_days is not none %}<dt>Review time</dt><dd>{{ c.review_days | num }} days <span class="muted">from {{ c.date_received }} to {{ c.decision_date }}</span></dd>{% endif %}
+<dt>Applicant</dt><dd>{% if firm %}<a href="/devices/company/{{ firm.key | urlencode }}">{{ c.applicant }}</a>{% else %}{{ c.applicant or "" }}{% endif %}{% if c.city %} <span class="muted">{{ c.address or "" }}{% if c.address %}, {% endif %}{{ c.city }}{% if c.state %}, {{ c.state }}{% endif %} {{ c.zip or "" }} {{ c.country if c.country and c.country != "US" else "" }}</span>{% endif %}</dd>
+{% if c.contact %}<dt>Contact</dt><dd>{{ c.contact }}</dd>{% endif %}
+<dt>Product code</dt><dd><a href="/devices/code/{{ c.product_code }}">{{ c.product_code }}</a>{% if c.code_name %} <span class="muted">{{ c.code_name }}</span>{% endif %}{% if c.code_class %}, class {{ c.code_class }}{% endif %}{% if c.code_regulation %} <span class="muted">21 CFR {{ c.code_regulation }}</span>{% endif %}</dd>
+{% if c.committee %}<dt>Review committee</dt><dd>{{ c.committee }}</dd>{% endif %}
+{% if c.clearance_type %}<dt>Type</dt><dd>{{ c.clearance_type }}{% if c.third_party %} <span class="muted">third-party review</span>{% endif %}{% if c.expedited %} <span class="muted">expedited</span>{% endif %}</dd>{% endif %}
+{% if c.summary_type %}<dt>Public document</dt><dd>{{ c.summary_type }}{% if fdv.summary_url(c.k_number) %}: <a href="{{ fdv.summary_url(c.k_number) }}" rel="noopener">FDA PDF&nbsp;&#8599;</a>{% endif %}</dd>{% endif %}
+<dt>510(k) number</dt><dd>{{ c.k_number }}</dd>
+<dt>Source</dt><dd><a href="{{ fdv.k_url(c.k_number) }}" rel="noopener">FDA 510(k) database&nbsp;&#8599;</a></dd>
+</dl>
+{% if c.definition %}<p class="muted">{{ c.definition }}</p>{% endif %}
+{% if firm %}{% set xo_kind, xo_key = "fda_firm", firm.key %}{% include "_xlinks_out.html" %}{% endif %}
+{% if recalls %}
+<h2>Recalls of products citing this 510(k)</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Initiated</th><th>Product</th><th>Firm</th><th>Class</th><th>Status</th><th>Recall</th></tr></thead><tbody>{% for r in recalls %}<tr><td>{{ r.initiated or "" }}</td><td>{{ (r.product_description or "")[:120] }}</td><td>{{ r.firm or "" }}</td><td>{{ r.classification or "" }}</td><td>{{ r.status or "" }}</td><td><a href="/devices/recall/{{ r.res_number }}">{{ r.res_number }}</a></td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">{{ fdv.SOURCE }} A recall is linked here only when the FDA lists this 510(k) number on the recalled product.</p>
+{% endblock %}

@@ -11,11 +11,11 @@ import urllib.parse
 import urllib.request
 from html import unescape
 
-HUBS = ["/care", "/banks", "/banks/failures", "/form5500", "/form5500/providers",
+HUBS = ["/care", "/devices", "/banks", "/banks/failures", "/form5500", "/form5500/providers",
         "/boards/care-nh-largest-fines", "/boards/care-nh-most-citations", "/boards/care-companies-most-homes", "/boards/care-hospitals-readmissions",
-        "/boards/banks-largest", "/boards/banks-most-offices", "/boards/banks-most-profitable", "/boards/banks-costliest-failures",
+        "/boards/devices-most-clearances", "/boards/devices-most-class1-recalls", "/boards/devices-most-recalled-types", "/boards/devices-longest-reviews", "/boards/banks-largest", "/boards/banks-most-offices", "/boards/banks-most-profitable", "/boards/banks-costliest-failures",
         "/boards/f5500-biggest-plans", "/boards/f5500-admin-costs", "/boards/f5500-top-providers", "/boards/f5500-widest-providers"]
-LINK = re.compile(r'href="(/(?:care|banks|form5500)/[^"#?]+)"')
+LINK = re.compile(r'href="(/(?:care|banks|form5500|devices)/[^"#?]+)"')
 _gai = socket.getaddrinfo
 socket.getaddrinfo = lambda h, *a, **k: _gai("127.0.0.1" if h == "furp.org" else h, *a, **k)   # furp.org -> this server's nginx (right SNI, no Cloudflare)
 CTX = ssl.create_default_context()

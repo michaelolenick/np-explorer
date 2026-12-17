@@ -1,0 +1,27 @@
+{% set page_path = "/devices" %}
+{% set page_title = "Medical device clearances and recalls (FDA)" %}
+{% set page_description = "Every FDA 510(k) clearance and medical device recall: the firms behind them, Class I recalls, reasons and root causes, from the FDA." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Medical device clearances and recalls</h1>
+<p>{{ totals.clearances | num }} FDA 510(k) clearance decisions and {{ totals.recall_products | num }} recalled products in {{ totals.recall_events | num }} recall events from {{ totals.firms | num }} firms: who sold devices, which were recalled, why and how serious. Firms link to the nonprofits, companies, lobbying clients and other records elsewhere on FURP.</p>
+<form method="get" action="/devices"><input type="search" name="q" value="{{ q }}" placeholder="Firm, device, 510(k) number (K123456), recall number (Z-0665-2027) or product code" maxlength="120"> <button>Search</button></form>
+{% if found is not none %}
+{% if found.firms %}<h2>Firms</h2><div class="scroll"><table class="sortable"><thead><tr><th>Firm</th><th>State</th><th class="n">Clearances</th><th class="n">Recall events</th><th class="n">Class I</th></tr></thead><tbody>{% for f in found.firms %}<tr><td><a href="/devices/company/{{ f.key | urlencode }}">{{ f.name }}</a></td><td>{{ f.state or "" }}</td><td class="n">{{ f.clearances | num }}</td><td class="n">{{ f.recall_events | num }}</td><td class="n">{{ f.class1_events | num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if found.codes %}<h2>Device types (product codes)</h2><div class="scroll"><table class="sortable"><thead><tr><th>Device type</th><th>Code</th><th>Class</th><th class="n">Clearances</th><th class="n">Recall events</th></tr></thead><tbody>{% for p in found.codes %}<tr><td><a href="/devices/code/{{ p.code }}">{{ p.device_name }}</a></td><td>{{ p.code }}</td><td>{{ p.device_class or "" }}</td><td class="n">{{ p.clearances | num }}</td><td class="n">{{ p.recalls | num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if found.clearances %}<h2>510(k) clearances</h2><div class="scroll"><table class="sortable"><thead><tr><th>Device</th><th>Applicant</th><th>Decided</th><th>Decision</th><th>510(k)</th></tr></thead><tbody>{% for c in found.clearances %}<tr><td>{{ c.device_name }}</td><td>{{ c.applicant or "" }}</td><td>{{ c.decision_date or "" }}</td><td>{{ c.decision or "" }}</td><td><a href="/devices/clearance/{{ c.k_number }}">{{ c.k_number }}</a></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if found.recalls %}<h2>Recalls</h2><div class="scroll"><table class="sortable"><thead><tr><th>Product</th><th>Firm</th><th>Initiated</th><th>Class</th><th>Recall</th></tr></thead><tbody>{% for r in found.recalls %}<tr><td>{{ (r.product_description or "")[:120] }}</td><td>{{ r.firm or "" }}</td><td>{{ r.initiated or "" }}</td><td>{{ r.classification or "" }}</td><td><a href="/devices/recall/{{ r.res_number }}">{{ r.res_number }}</a></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if not (found.firms or found.codes or found.clearances or found.recalls) %}<p class="muted">Nothing found.</p>{% endif %}
+{% else %}
+<h2>Firms with the most Class I recall events</h2>
+<p class="muted">Class I is the FDA's most serious class: a reasonable chance of serious injury or death.</p>
+<div class="scroll"><table class="sortable"><thead><tr><th>Firm</th><th class="n">Class I events</th><th class="n">All recall events</th><th class="n">Clearances</th><th>State</th></tr></thead><tbody>{% for f in firms %}<tr><td><a href="/devices/company/{{ f.key | urlencode }}">{{ f.name }}</a></td><td class="n">{{ f.class1_events | num }}</td><td class="n">{{ f.recall_events | num }}</td><td class="n">{{ f.clearances | num }}</td><td>{{ f.state or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>Latest Class I recalls</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Initiated</th><th>Product</th><th>Firm</th><th>Reason</th><th>Recall</th></tr></thead><tbody>{% for r in class1 %}<tr><td>{{ r.initiated or "" }}</td><td>{{ (r.product_description or "")[:100] }}</td><td>{% if r.firm_norm %}<a href="/devices/company/{{ r.firm_norm | urlencode }}">{{ r.firm }}</a>{% else %}{{ r.firm or "" }}{% endif %}</td><td>{{ (r.reason or "")[:140] }}</td><td><a href="/devices/recall/{{ r.res_number }}">{{ r.res_number }}</a></td></tr>{% endfor %}</tbody></table></div>
+<h2>Latest 510(k) decisions</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Decided</th><th>Device</th><th>Applicant</th><th>Decision</th><th>510(k)</th></tr></thead><tbody>{% for c in recent %}<tr><td>{{ c.decision_date or "" }}</td><td>{{ c.device_name }}</td><td>{% if c.applicant_norm %}<a href="/devices/company/{{ c.applicant_norm | urlencode }}">{{ c.applicant }}</a>{% else %}{{ c.applicant or "" }}{% endif %}</td><td>{{ c.decision or "" }}</td><td><a href="/devices/clearance/{{ c.k_number }}">{{ c.k_number }}</a></td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">{{ fdv.SOURCE }} Export dated {{ totals.exported }}; latest decision {{ totals.last_clearance }}, latest recall {{ totals.last_recall }}. Recall classes come from the FDA Enforcement Report and are missing for recalls it does not list.</p>
+{% endblock %}
