@@ -21,6 +21,33 @@
 {% elif msg == "badinput" %}<p class="note-big">A name is needed, and the folder name may use letters, digits, space, dot, dash and underscore.</p>
 {% elif msg == "missing" %}<p class="note-big">No such person.</p>{% endif %}
 
+<h2 id="visitors">Real visitors (verified humans)</h2>
+{% if hv %}
+<p class="muted">A visitor counts only if the page was open 5+ seconds and they scrolled, clicked, touched or pressed a key (static/hv.js). Days are UTC, like Cloudflare&rsquo;s. Hash of IP + browser with a salt that is deleted daily; no raw IPs stored. <strong>Cloudflare likely-human</strong> is the best proxy the Free plan offers (no bot score): Cloudflare&rsquo;s own &ldquo;visits&rdquo;, successful HTML page views from real browsers, verified bots excluded; it is not a count of people. Cloudflare keeps that measure ~31 days; its unique-IP and request totals go back a year. GA4: n/a, the server has no GA4 Data API credentials.</p>
+<p>Today so far ({{ hv.today.day }}, UTC): <strong>{{ "{:,}".format(hv.today.humans) }}</strong> verified humans, {{ "{:,}".format(hv.today.pageviews) }} human page views.</p>
+<table class="space-table">
+<thead><tr><th>Day</th><th>GA4 users</th><th>Cloudflare likely-human visits</th><th>Cloudflare unique IPs (all traffic)</th><th>Cloudflare requests</th><th>Verified humans (ours)</th><th>Human page views</th></tr></thead>
+<tbody>
+{% for r in hv.rows %}
+<tr><td>{{ r.day }}</td><td>{{ "{:,}".format(r.ga4_users) if r.ga4_users is not none else "n/a" }}</td>
+<td>{{ "{:,}".format(r.cf_likely_human) if r.cf_likely_human is not none else "n/a" }}</td>
+<td>{{ "{:,}".format(r.cf_uniques) if r.cf_uniques is not none else "n/a" }}</td>
+<td>{{ "{:,}".format(r.cf_requests) if r.cf_requests is not none else "n/a" }}</td>
+<td><strong>{{ "{:,}".format(r.humans) if r.humans is not none else "n/a" }}</strong></td>
+<td>{{ "{:,}".format(r.pageviews) if r.pageviews is not none else "n/a" }}</td></tr>
+{% else %}<tr><td colspan="7">No days yet.</td></tr>
+{% endfor %}
+</tbody></table>
+{% if hv.latest %}
+<h3>Latest day with a verified count: {{ hv.latest.day }}</h3>
+<div style="display:flex;gap:2rem;flex-wrap:wrap">
+<div><strong>Top pages</strong><ol>{% for k, n in (hv.latest.top_pages or []) %}<li>{{ k }} ({{ "{:,}".format(n) }})</li>{% endfor %}</ol></div>
+<div><strong>Top countries</strong><ol>{% for k, n in (hv.latest.top_countries or []) %}<li>{{ k }} ({{ "{:,}".format(n) }})</li>{% endfor %}</ol></div>
+<div><strong>Top referrers</strong><ol>{% for k, n in (hv.latest.top_referrers or []) %}<li>{{ k }} ({{ "{:,}".format(n) }})</li>{% endfor %}</ol></div>
+</div>
+{% endif %}
+{% else %}<p class="muted">The visitor numbers could not be loaded just now.</p>{% endif %}
+
 <h2>People</h2>
 <table class="space-table">
 <thead><tr><th>Name</th><th>Email</th><th>Folder(s)</th><th>Super admin</th><th>Added</th><th>Actions</th></tr></thead>

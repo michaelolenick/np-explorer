@@ -548,6 +548,15 @@ def _people(conn) -> list[dict]:
                            FROM space_people p ORDER BY p.removed_at IS NOT NULL, p.name""").fetchall()
 
 
+def _hv_data(conn):
+    """Verified human visitors (app/humans.py) for the admin page; a failure here never breaks the page."""
+    try:
+        from app import humans
+        return humans.admin_data(conn)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 @router.get("/admin", response_class=HTMLResponse)
 def admin_page(request: Request, msg: str = ""):
     with db.conn() as conn:
@@ -560,7 +569,7 @@ def admin_page(request: Request, msg: str = ""):
         recent = conn.execute("SELECT * FROM space_log ORDER BY at DESC LIMIT 30").fetchall()
         from app import llm_fallback
         return _render(request, "space_admin.html", people=_people(conn), folders=folders, recent=recent, msg=msg[:40],
-                       llm_attempts=llm_fallback.recent_attempts(), llm_models=llm_fallback.models(), **c)
+                       llm_attempts=llm_fallback.recent_attempts(), llm_models=llm_fallback.models(), hv=_hv_data(conn), **c)
 
 
 @router.post("/admin/people")

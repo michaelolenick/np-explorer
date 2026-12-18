@@ -1,0 +1,5 @@
+# /etc/cron.d/np-hv: the verified-human metric (app/humans.py), production only. 06:30 server time (America/Chicago) = 12:30 or 11:30 UTC,
+# well after the UTC day has closed: roll up yesterday, pull Cloudflare's totals, email the owner (scripts/hv_rollup.py).
+SHELL=/bin/sh
+PATH=/usr/bin:/bin
+30 6 * * * michael cd /home/michael/np-explorer && set -a && . ./.env && set +a && .venv/bin/python scripts/hv_rollup.py daily >> /var/log/np-explorer/hv.log 2>&1

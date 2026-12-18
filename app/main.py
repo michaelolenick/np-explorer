@@ -61,7 +61,7 @@ def _asset_version() -> str:
     """Changes whenever a stylesheet, script or icon changes, so browsers drop their cached copy."""
     import hashlib
     h = hashlib.sha1()
-    for name in ("style.css", "site.js", "nav.js", "favicon.svg", "favicon.ico", "apple-touch-icon.png"):
+    for name in ("style.css", "site.js", "nav.js", "hv.js", "favicon.svg", "favicon.ico", "apple-touch-icon.png"):
         h.update((ROOT / "static" / name).read_bytes())
     return h.hexdigest()[:10]
 
@@ -2057,6 +2057,8 @@ from app import mcp as mcp_server, public_api  # noqa: E402
 
 app.include_router(roles.router)
 app.include_router(public_api.router)
+from app import humans as _humans  # noqa: E402  (verified-human beacon, POST /_hv)
+app.include_router(_humans.router)
 app.include_router(mcp_server.router)
 templates.env.globals.update(pat=patmod, tmk=tmmod)
 from app import ip_firms as ipfmod  # noqa: E402  (firms derived from USPTO records: app/ip_firms.py)
