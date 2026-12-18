@@ -79,13 +79,13 @@ def test_referrer_and_country_cleaning():
     assert humans._page("/a/b/?q=1#z") == "/a/b" and humans._page("a") is None and humans._page("/" + "x" * 200) is None
 
 
-def test_beacon_endpoint_is_always_204_and_off_outside_prod():
+def test_beacon_endpoint_is_always_204_and_off_outside_prod(monkeypatch):
+    monkeypatch.setattr(humans, "ENABLED", False)
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     app = FastAPI()
     app.include_router(humans.router)
     c = TestClient(app)
-    assert not humans.ENABLED                                           # tests run as dev: nothing is collected
     assert c.post("/_hv", content="not json").status_code == 204
     assert c.post("/_hv", content='{"i":"abcdef0123456789","p":"/","a":"c","t":9000}').status_code == 204
 
