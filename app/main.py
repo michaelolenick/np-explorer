@@ -1736,6 +1736,8 @@ from app import sbir as sbir_mod  # noqa: E402  (SBIR and STTR awards: app/sbir.
 app.include_router(sbir_mod.router)                       # /sbir, /sbir/firm/<key>, /sbir/award/<id>
 from app import sam as sam_mod  # noqa: E402  (SAM.gov entity registrations: app/sam.py)
 app.include_router(sam_mod.router)                        # /federal-contractors, /federal-contractors/<uei>
+from app import usasub as usasub_mod  # noqa: E402  (USAspending subawards: app/usasub.py)
+app.include_router(usasub_mod.router)                     # /federal-spending/subawards, /federal-spending/subawards/recipient/<key>, /federal-spending/subawards/prime/<key>
 from app import epa as epa_mod  # noqa: E402  (EPA environmental enforcement, ECHO: app/epa.py)
 app.include_router(epa_mod.router)                        # /epa, /epa/search, /epa/facility/<id>, /epa/case/<id>, /epa/company/<name>
 from app import press as press_mod  # noqa: E402  (press-release repository: app/press.py, loader/press.py)

@@ -1,0 +1,26 @@
+{% set page_path = "/federal-spending/subawards/recipient/" ~ r.rkey %}
+{% set page_title = r.name ~ ": federal subawards received" %}
+{% set page_description = r.name ~ (", " ~ r.state if r.state else "") ~ " received " ~ (r.total | money) ~ " in " ~ r.subawards ~ " federal subcontracts and subgrants, passed on by " ~ r.n_primes ~ " prime awardees." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/federal-spending/subawards">Federal subawards</a></p>
+<h1>{{ r.name }}</h1>
+<dl class="facts"><dt>Received as subawards</dt><dd>{{ r.total | money }} <span class="muted">in {{ r.subawards | num }} subawards from {{ r.n_primes | num }} prime awardees, fiscal {{ r.first_fy }} to {{ r.last_fy }}</span></dd>
+{% if r.contract_total or r.assistance_total %}<dt>Of which</dt><dd>subcontracts {{ (r.contract_total or 0) | money }}; subgrants {{ (r.assistance_total or 0) | money }}</dd>{% endif %}
+<dt>Place</dt><dd>{{ (r.city or "") | title }}{% if r.state %}, {{ r.state }}{% endif %} {{ r.zip5 or "" }}</dd>
+{% if r.uei %}<dt>Federal ID (UEI)</dt><dd>{{ r.uei }} <a href="https://www.usaspending.gov/recipient/{{ r.uei }}" rel="noopener" class="muted">USAspending&nbsp;&#8599;</a></dd>{% endif %}
+{% if r.top_agency %}<dt>Main awarding agency</dt><dd>{{ r.top_agency }}</dd>{% endif %}
+{% if org %}<dt>Nonprofit</dt><dd><a href="/org/{{ org.ein }}">{{ org.name }}</a> <span class="muted">(its tax returns; same normalized name and ZIP)</span></dd>{% endif %}
+{% if fed %}<dt>Also a prime awardee</dt><dd><a href="/federal-spending/recipient/{{ fed }}">Federal grants and contracts paid directly to this UEI</a></dd>{% endif %}
+</dl>
+{% if years %}<h2>By fiscal year</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th class="n">Fiscal year</th><th class="n">Subcontracts</th><th class="n">Subgrants</th><th class="n">Subawards</th></tr></thead><tbody>{% for y in years %}<tr><td class="n">{{ y.fy }}</td><td class="n">{{ y.contract | money }}</td><td class="n">{{ y.assistance | money }}</td><td class="n">{{ y.n | num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if primes %}<h2>Who passed it the money</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th class="n">Amount</th><th>Prime awardee</th><th class="n">Subawards</th></tr></thead><tbody>{% for p in primes %}<tr><td class="n">{{ p.total | money }}</td><td>{% if p.prime_uei %}<a href="/federal-spending/subawards/prime/{{ p.prime_uei }}">{{ p.prime_name }}</a>{% else %}{{ p.prime_name }}{% endif %}</td><td class="n">{{ p.n | num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% set xo_kind, xo_key = "usasub_recipient", r.rkey %}{% include "_xlinks_out.html" %}
+<h2>Largest subawards</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th class="n">Amount</th><th>Date</th><th>Kind</th><th>Prime awardee</th><th>Agency</th><th>Description</th></tr></thead><tbody>{% for s in rows %}<tr><td class="n">{% if s.permalink %}<a href="{{ s.permalink }}" rel="noopener">{{ s.amount | money }}</a>{% else %}{{ s.amount | money }}{% endif %}</td><td>{{ s.action_date or "" }}</td><td>{{ us.KIND[s.kind] }}</td><td>{{ s.prime_name or "" }}</td><td>{{ s.sub_agency or s.agency or "" }}</td><td>{{ (s.description or "")[:160] }}</td></tr>{% endfor %}</tbody></table></div>{% if r.subawards > 100 %}<p class="muted">The 100 largest of {{ r.subawards | num }}.</p>{% endif %}
+<p class="muted">{{ us.SOURCE }} Recipients are identified by their Unique Entity ID, or, where none was reported, by exact normalized name and state.</p>
+{% endblock %}

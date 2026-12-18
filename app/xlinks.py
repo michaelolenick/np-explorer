@@ -22,6 +22,7 @@ SOURCES = {
     "f5500_provider": ("Form 5500 (employee benefit plans)", "Plan service provider (fees paid by benefit plans)", lambda k: f"/form5500/provider/{k}"),
     "fdic_bank": ("FDIC-insured banks", "FDIC-insured bank", lambda k: f"/banks/{k}"),
     "nhtsa_mfr": ("Vehicle safety (NHTSA)", "Vehicle, equipment or tire maker with recalls and complaints", lambda k: "/nhtsa/manufacturer/" + quote(k, safe="")),
+    "usasub_recipient": ("Federal subawards (USAspending)", "Organization receiving federal subcontracts and subgrants", lambda k: "/federal-spending/subawards/recipient/" + quote(k, safe="")),
     "fcc_licensee": ("Radio licenses (FCC)", "Organization holding FCC radio licenses", lambda k: "/spectrum/licensee/" + quote(k, safe="")),
     "sbir_firm": ("SBIR and STTR awards", "Company with SBIR and STTR awards", lambda k: "/sbir/firm/" + quote(k, safe="")),
     "sam_entity": ("Federal contractor registry (SAM.gov)", "Organization registered in SAM.gov", lambda k: "/federal-contractors/" + quote(k, safe="")),

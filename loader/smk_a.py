@@ -298,6 +298,14 @@ FCC_LICENSE_SQL = """
 SELECT usi::text, NULL::text AS xkey, coalesce(grant_date, expired) AS moddate, usi::text AS sk FROM fcc.licenses WHERE status = 'A'
 """
 
+USASUB_SQL = """
+SELECT rkey, rkey AS xkey, last_date AS moddate, rkey AS sk FROM usasub.recipients WHERE total > 0
+"""
+
+USASUB_PRIME_SQL = """
+SELECT pkey, NULL::text AS xkey, NULL::date AS moddate, pkey AS sk FROM usasub.primes WHERE total > 0 AND subawards >= 2
+"""
+
 SBIR_FIRM_SQL = """
 SELECT fkey, fkey AS xkey, make_date(last_year::int, 12, 31) AS moddate, fkey AS sk FROM sbir.firms
 """
@@ -426,6 +434,10 @@ KINDS = [
          fallback="SELECT max(loaded)::date FROM fcc.loads"),
     Kind("spectrum-licenses", FCC_LICENSE_SQL, lambda r: f"/spectrum/license/{r[0]}", requires=("fcc.licenses",),
          fallback="SELECT max(loaded)::date FROM fcc.loads"),
+    Kind("subawards-recipients", USASUB_SQL, lambda r: "/federal-spending/subawards/recipient/" + quote(r[0], safe=""), requires=("usasub.recipients",),
+         xkind="usasub_recipient", fallback="SELECT max(loaded)::date FROM usasub.loads"),
+    Kind("subawards-primes", USASUB_PRIME_SQL, lambda r: "/federal-spending/subawards/prime/" + quote(r[0], safe=""), requires=("usasub.primes",),
+         fallback="SELECT max(loaded)::date FROM usasub.loads"),
     Kind("sbir-firms", SBIR_FIRM_SQL, lambda r: "/sbir/firm/" + quote(r[0], safe=""), requires=("sbir.firms",), xkind="sbir_firm",
          fallback="SELECT max(loaded)::date FROM sbir.loads"),
     Kind("sbir-awards", SBIR_AWARD_SQL, lambda r: f"/sbir/award/{r[0]}", requires=("sbir.awards",),
@@ -438,6 +450,6 @@ KINDS = [
          fallback="SELECT max(filing_date) FROM sec_formd"),
 ]
 
-STATIC = ["/care", "/devices", "/orangebook", "/trials", "/nhtsa", "/water", "/spectrum", "/sbir", "/federal-contractors", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
+STATIC = ["/care", "/devices", "/orangebook", "/trials", "/nhtsa", "/water", "/spectrum", "/sbir", "/federal-contractors", "/federal-spending/subawards", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
           "/ipos/by/year", "/ipos/by/state", "/ipos/by/industry", "/ipos/by/incorporation",
           "/federal-spending"]

@@ -257,6 +257,7 @@ def more_page(request: Request):
     from app import fedspend
     fed = [{"title": "Federal spending", "links": [
         ("/federal-spending", "Federal grants and contracts", "USAspending awards to organizations, fiscal 2007 to now"),
+        ("/federal-spending/subawards", "Federal subawards", "the subcontracts and subgrants prime awardees pass on to other organizations, by recipient, agency and state, from USAspending"),
         ("/boards/fed-nonprofit-grants", "Nonprofits getting the most federal grants", ""),
         ("/boards/fed-nonprofit-contracts", "Nonprofits with the biggest federal contracts", ""),
         ("/boards/fed-top-recipients", "Biggest recipients of federal money", "")]}] if fedspend.PUBLIC else []

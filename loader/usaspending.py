@@ -223,7 +223,15 @@ def refresh(status=print) -> list[tuple[int, str]]:
         loaded = {r[0] for r in conn.execute("SELECT file FROM usa_runs").fetchall()}
     out = []
     for fy in range(current, FIRST_FY - 1, -1):
-        for kind, name in sorted(_files(fy).items()):
+        try:
+            files = _files(fy)
+        except Exception as e:                # since 2026-12 the archive listing is refused and the per-year Full files are no longer published
+            status(f"usaspending: archive listing unavailable ({e}); prime awards stay as loaded (see usa_runs)")
+            return out
+        if not files and fy == current:
+            status("usaspending: no archive files listed; prime awards stay as loaded (see usa_runs)")
+            return out
+        for kind, name in sorted(files.items()):
             if name not in loaded:
                 load_file(fy, kind, name, status)
                 out.append((fy, kind))

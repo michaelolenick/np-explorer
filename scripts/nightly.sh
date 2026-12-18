@@ -76,6 +76,9 @@ src "sbir" .venv/bin/python -m loader.sbir download load summarize --if-changed 
 # SAM.gov entity registrations (loader/sam.py, owner 2026-12-17): the public monthly extract (first Sunday of the month); a new file is downloaded and loaded nightly-checked, then Sundays the federal award totals per UEI are rebuilt and the SAM boards refreshed.
 src "sam" .venv/bin/python -m loader.sam download load --if-changed
 [ "$(date -u +%u)" = 7 ] && { src "sam federal totals" .venv/bin/python -m loader.sam summarize && src "sam boards" .venv/bin/python scripts/load.py boards --only sam-biggest-registrants,sam-8a-biggest,sam-hubzone-biggest,sam-woman-owned-biggest,sam-veteran-biggest; }
+# Federal subawards (loader/usasub.py, owner request 2026-12-17): USAspending's API refuses the dev server, so prod's cron runs `recent` (the last three months, API
+# one request at a time); here on whichever host runs nightly, rebuild the roll-ups and boards when new windows were loaded. Sundays.
+[ "$(date -u +%u)" = 7 ] && { src "usasub" .venv/bin/python -m loader.usasub recent link summarize && src "usasub boards" .venv/bin/python scripts/load.py boards --only usasub-biggest-recipients,usasub-nonprofit-recipients,usasub-passthrough-primes,usasub-agencies; }
 # IPO and benefit plan leaderboards (app/ipo_boards.py, app/form5500_boards.py): weekly, after the S-1 and SEC refreshes
 # above. The private fund boards (sec-adv-*, app/fund_boards.py) are refreshed by loader.sec_bulk's boards step.
 [ "$(date -u +%u)" = 7 ] && { src "ipo/5500 boards" .venv/bin/python scripts/load.py boards --only ipo-most-amended,ipo-longest-withdrawn,ipo-serial-registrants,ipo-federal-awards,ipo-lobbying,ipo-nonprofit-insiders,ipo-benefit-plans,f5500-most-plans,f5500-nonprofit-plans,f5500-gone-quiet,f5500-federal-awards,f5500-lobbying,f5500-biggest-plans,f5500-admin-costs,f5500-top-providers,f5500-widest-providers,banks-largest,banks-most-offices,banks-most-profitable,banks-costliest-failures; }

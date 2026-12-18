@@ -1,0 +1,18 @@
+{% set page_path = "/federal-spending/subawards/prime/" ~ p.pkey %}
+{% set page_title = p.name ~ ": federal money passed on as subawards" %}
+{% set page_description = p.name ~ " reported passing " ~ (p.total | money) ~ " of federal money to " ~ p.n_recipients ~ " organizations as subcontracts and subgrants." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/federal-spending/subawards">Federal subawards</a></p>
+<h1>{{ p.name }}</h1>
+<dl class="facts"><dt>Passed on</dt><dd>{{ p.total | money }} <span class="muted">in {{ p.subawards | num }} subawards to {{ p.n_recipients | num }} organizations, fiscal {{ p.first_fy }} to {{ p.last_fy }}</span></dd>
+{% if p.top_agency %}<dt>Main awarding agency</dt><dd>{{ p.top_agency }}</dd>{% endif %}
+{% if p.uei %}<dt>Federal ID (UEI)</dt><dd>{{ p.uei }} <a href="https://www.usaspending.gov/recipient/{{ p.uei }}" rel="noopener" class="muted">USAspending&nbsp;&#8599;</a></dd>{% endif %}
+{% if fed %}<dt>Prime awards</dt><dd><a href="/federal-spending/recipient/{{ fed }}">Federal grants and contracts paid directly to this UEI</a></dd>{% endif %}
+</dl>
+<h2>Biggest subaward recipients</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th class="n">Passed on</th><th>Recipient</th><th>State</th><th class="n">Subawards</th></tr></thead><tbody>{% for s in subs %}<tr><td class="n">{% if s.permalink %}<a href="{{ s.permalink }}" rel="noopener">{{ s.total | money }}</a>{% else %}{{ s.total | money }}{% endif %}</td><td><a href="/federal-spending/subawards/recipient/{{ s.rkey | urlencode }}">{{ s.sub_name }}</a></td><td>{{ s.state or "" }}</td><td class="n">{{ s.n | num }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">{{ us.SOURCE }}</p>
+{% endblock %}

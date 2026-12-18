@@ -81,7 +81,7 @@ NAME_COLS = ["kind", "key", "ref", "name", "core", "state", "city", "zip5", "str
 # One record per name and state in these kinds (a second record with the same name is a different, ambiguous match);
 # a company has several registrations, PACs, UEIs and lobbying ids, so those kinds allow up to MULTI per name and state.
 UNIQUE_KINDS = ("org", "formd", "adv", "college", "f5500_sponsor", "recallfirm", "op_payer", "op_recipient", "ipo_company",
-                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif", "f5500_provider", "fdic_bank", "cms_nh", "cms_hospital", "cms_company", "fda_firm", "ob_applicant", "ct_sponsor", "nhtsa_mfr", "ucmr_system", "fcc_licensee", "sbir_firm", "sam_entity")
+                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif", "f5500_provider", "fdic_bank", "cms_nh", "cms_hospital", "cms_company", "fda_firm", "ob_applicant", "ct_sponsor", "nhtsa_mfr", "ucmr_system", "fcc_licensee", "usasub_recipient")
 MULTI_KINDS = ("epa_facility", "biz", "lda_client", "lda_registrant", "fec_committee", "fed", "fara_registrant")
 MULTI = 12
 STATE_RE = re.compile(r"^[A-Z]{2}$")
@@ -422,6 +422,12 @@ def c_fcc_licensee(conn, cur, n):
     return [_rec("fcc_licensee", r[0], r[1], r[2]) for r in rows], (rows[-1][0] if rows else None)
 
 
+def c_usasub_recipient(conn, cur, n):
+    """Organizations that received federal subawards (loader/usasub.py), one per Unique Entity ID (or exact name and state); matched by exact name plus state."""
+    rows = conn.execute("SELECT rkey, name, state FROM usasub.recipients WHERE rkey > %s AND name IS NOT NULL ORDER BY rkey LIMIT %s", (cur or "", n)).fetchall()
+    return [_rec("usasub_recipient", r[0], r[1], r[2]) for r in rows], (rows[-1][0] if rows else None)
+
+
 def c_sbir_firm(conn, cur, n):
     """Companies with SBIR and STTR awards (loader/sbir.py), one per UEI or normalized name and state; matched by exact name plus state, same street and ZIP, and UEI."""
     rows = conn.execute("SELECT fkey, name, state, city, zip, street FROM sbir.firms WHERE fkey > %s AND name IS NOT NULL ORDER BY fkey LIMIT %s", (cur or "", n)).fetchall()
@@ -494,6 +500,7 @@ COLLECTORS = [
     ("collect:fcc_licensee", "fcc_licensee", "fcc.licensees", c_fcc_licensee, True),
     ("collect:sbir_firm", "sbir_firm", "sbir.firms", c_sbir_firm, True),
     ("collect:sam_entity", "sam_entity", "sam.entities", c_sam_entity, True),
+    ("collect:usasub_recipient", "usasub_recipient", "usasub.recipients", c_usasub_recipient, True),
     ("collect:f5500_provider", "f5500_provider", "form5500_provider_totals", c_f5500_provider, True),
 ]
 

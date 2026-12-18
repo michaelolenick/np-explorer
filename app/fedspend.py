@@ -186,7 +186,10 @@ def recipient(uei: str) -> dict | None:
         e = by_year.setdefault(y["fiscal_year"], {"fiscal_year": y["fiscal_year"], "assistance": 0, "contract": 0, "n": 0})
         e[y["kind"]] += y["total"] or 0
         e["n"] += y["n"]
-    return {"uei": uei, "head": head, "years": list(by_year.values()), "rows": rows, "org": org,
+    with db.conn() as conn:                   # subawards this UEI received (loader/usasub.py): same Unique Entity ID
+        sub = conn.execute("SELECT rkey, total, subawards FROM usasub.recipients WHERE uei = %s", (uei,)).fetchone() \
+            if conn.execute("SELECT to_regclass('usasub.recipients') IS NOT NULL AS t").fetchone()["t"] else None
+    return {"uei": uei, "head": head, "years": list(by_year.values()), "rows": rows, "org": org, "sub": sub,
             "total": sum((y["total"] or 0) for y in years)}
 
 

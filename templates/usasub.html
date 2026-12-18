@@ -1,0 +1,27 @@
+{% set page_title = "Federal subawards: who the money passes through to" %}
+{% set page_path = "/federal-spending/subawards" %}
+{% set page_description = "Subcontracts and subgrants under federal prime awards, from USAspending.gov: the biggest subaward recipients, by agency and by state, and the prime awardees that pass the most money on." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/federal-spending">Federal grants and contracts</a></p>
+<h1>Federal subawards: who the money passes through to</h1>
+<p>{{ totals.total | money }} passed on in {{ totals.subawards | num }} subcontracts and subgrants to {{ totals.recipients | num }} organizations, fiscal {{ totals.first_fy }} to {{ totals.last_fy }}. A subaward is money a prime awardee (a university, a defense contractor, a state) passes to another organization under a federal award. Each recipient links to the prime awards that funded it, and every subaward links to its page on usaspending.gov.</p>
+<form method="get" action="/federal-spending/subawards"><input type="search" name="q" value="{{ q }}" placeholder="Organization name" maxlength="120"> <input name="state" value="{{ state }}" maxlength="2" size="2" placeholder="ST"> <button>Search</button>{% if agency %} <input type="hidden" name="agency" value="{{ agency }}"><span class="muted">Agency: {{ agency }} (<a href="/federal-spending/subawards">clear</a>)</span>{% endif %}</form>
+<p><a href="/boards/usasub-biggest-recipients">Leaderboard: biggest subaward recipients</a> &middot; <a href="/boards/usasub-nonprofit-recipients">nonprofits</a> &middot; <a href="/boards/usasub-passthrough-primes">prime awardees passing the most on</a> &middot; <a href="/boards/usasub-agencies">agencies</a></p>
+{% if found is not none %}
+{% if found %}<div class="scroll"><table class="sortable"><thead><tr><th class="n">Received as subawards</th><th>Recipient</th><th class="n">Subawards</th><th class="n">Prime awardees</th><th>Main agency</th><th>State</th></tr></thead><tbody>{% for e in found %}<tr><td class="n">{{ e.total | money }}</td><td><a href="/federal-spending/subawards/recipient/{{ e.rkey | urlencode }}">{{ e.name }}</a></td><td class="n">{{ e.subawards | num }}</td><td class="n">{{ e.n_primes | num }}</td><td>{{ e.top_agency or "" }}</td><td>{{ e.state or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="muted">Nothing found.</p>{% endif %}
+{% else %}
+<h2>Biggest subaward recipients</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th class="n">Received as subawards</th><th>Recipient</th><th class="n">Subawards</th><th class="n">Prime awardees</th><th>Main agency</th><th>State</th></tr></thead><tbody>{% for e in top %}<tr><td class="n">{{ e.total | money }}</td><td><a href="/federal-spending/subawards/recipient/{{ e.rkey | urlencode }}">{{ e.name }}</a></td><td class="n">{{ e.subawards | num }}</td><td class="n">{{ e.n_primes | num }}</td><td>{{ e.top_agency or "" }}</td><td>{{ e.state or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>Prime awardees passing the most money on</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th class="n">Passed on</th><th>Prime awardee</th><th class="n">Subawards</th><th class="n">Recipients</th><th>Main agency</th></tr></thead><tbody>{% for e in primes %}<tr><td class="n">{{ e.total | money }}</td><td><a href="/federal-spending/subawards/prime/{{ e.pkey | urlencode }}">{{ e.name }}</a></td><td class="n">{{ e.subawards | num }}</td><td class="n">{{ e.n_recipients | num }}</td><td>{{ e.top_agency or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>By awarding agency</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th class="n">Passed on</th><th>Agency</th><th class="n">Subawards</th><th class="n">Recipients</th><th>Biggest recipient</th></tr></thead><tbody>{% for e in agencies %}<tr><td class="n">{{ e.total | money }}</td><td><a href="/federal-spending/subawards?agency={{ e.agency | urlencode }}">{{ e.agency }}</a></td><td class="n">{{ e.subawards | num }}</td><td class="n">{{ e.n_recipients | num }}</td><td>{{ e.top_recipient or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>By recipient state</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th class="n">Received</th><th>State</th><th class="n">Subawards</th><th class="n">Recipients</th><th>Most frequent recipient</th></tr></thead><tbody>{% for e in states %}<tr><td class="n">{{ e.total | money }}</td><td><a href="/federal-spending/subawards?state={{ e.state }}">{{ e.state }}</a></td><td class="n">{{ e.subawards | num }}</td><td class="n">{{ e.n_recipients | num }}</td><td>{{ e.top_recipient or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">{{ us.SOURCE }}</p>
+{% endblock %}

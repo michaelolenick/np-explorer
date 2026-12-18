@@ -1635,3 +1635,11 @@ GROUPS[_UKCO_GROUP_NAME] = _UKCO_GROUP
 BOARDS += uk_company_boards()
 BY_SLUG.update({b.slug: b for b in BOARDS})
 # === END uk-companies block ===
+
+# === BEGIN usasub block (federal subaward boards: app/usasub_boards.py; owner request, 2026-12-17) ===
+from app.usasub_boards import GROUP as _USUB_GROUP, GROUP_NAME as _USUB_GROUP_NAME, usasub_boards  # noqa: E402
+
+GROUPS[_USUB_GROUP_NAME] = _USUB_GROUP
+BOARDS += usasub_boards()
+BY_SLUG.update({b.slug: b for b in BOARDS})
+# === END usasub block ===

@@ -14,6 +14,7 @@
 {% if h.parent_name and h.parent_name != h.recipient_name %}<dt>Parent</dt><dd>{{ h.parent_name }}</dd>{% endif %}
 {% if org %}<dt>Nonprofit</dt><dd><a href="/org/{{ org.ein }}">{{ org.name }}</a> <span class="muted">(its tax returns)</span></dd>{% endif %}
 <dt>Total obligated</dt><dd>{{ total | money }}</dd>
+{% if sub %}<dt>Also a subaward recipient</dt><dd><a href="/federal-spending/subawards/recipient/{{ sub.rkey | urlencode }}">{{ sub.total | money }} in {{ sub.subawards | num }} federal subawards passed on to this UEI</a></dd>{% endif %}
 </dl>
 <h2>By fiscal year</h2>
 <div class="scroll"><table class="sortable"><thead><tr><th class="n">Fiscal year</th><th class="n">Grants and other assistance</th><th class="n">Contracts</th><th class="n">Awards</th></tr></thead>
