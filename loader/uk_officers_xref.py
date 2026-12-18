@@ -148,9 +148,8 @@ def publish() -> None:
                 FROM uk_companies.officer_match m
                 JOIN LATERAL (SELECT name FROM uk_companies.officer WHERE officer_id = m.officer_id LIMIT 1) o ON true
                 WHERE m.confidence IN ('high', 'medium') ON CONFLICT DO NOTHING""").rowcount
-        conn.execute("DELETE FROM xref_counts WHERE linker LIKE 'ukoff:%'")
-        conn.execute("""INSERT INTO xref_counts (src_kind, dst_kind, linker, rule, n, sources, built)
-                        SELECT src_kind, dst_kind, linker, min(how), count(*), count(DISTINCT src_key), now()
+        from loader import xref
+        xref.replace_counts(conn, "ukoff:%", """SELECT src_kind, dst_kind, linker, min(how), count(*), count(DISTINCT src_key), now()
                         FROM xlinks WHERE linker LIKE 'ukoff:%' GROUP BY 1, 2, 3""")
         conn.execute("""INSERT INTO uk_companies.meta (key, rows, loaded, checked, note) VALUES ('officer_xlinks', %s, now(), now(), 'published')
                         ON CONFLICT (key) DO UPDATE SET rows = EXCLUDED.rows, loaded = now(), checked = now()""", (n,))

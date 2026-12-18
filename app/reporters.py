@@ -133,6 +133,41 @@ def _event(conn, kind: str, sub_id: int | None, detail: str | None = None) -> No
                  (kind, sub_id, detail))
 
 
+# Test addresses never count: not in the daily report, not in the owner's signup notices, not in the STUCK check, not in the list's size
+# (owner, 2026-12-09 and 2026-12-18). example.com/.org/.net can never be a real inbox; signup-test@furp.org and furp.test@gmail.com are
+# the nightly signup e2e (scripts/signup_e2e.py); e2e-* and test-* are tests. They are TAGGED: idea_subscribers.is_test (migration 0085;
+# a trigger sets it from this same pattern on any insert, tests and the e2e script set it too) and every count filters on the tag.
+TEST_EMAIL_RX = r"(@([a-z0-9-]+\.)*example\.(com|org|net)$|^signup-test@furp\.org$|^furp\.test@gmail\.com$|^(e2e|test)[-_+][^@]*@)"
+NOT_TEST = "NOT EXISTS (SELECT 1 FROM idea_subscribers tt WHERE tt.id = {col} AND tt.is_test)"
+
+
+def is_test_address(email: str) -> bool:
+    return bool(re.search(TEST_EMAIL_RX, email or "", re.I))
+
+
+def mark_test(email: str) -> None:
+    """Tag an address as a test (idea_subscribers.is_test); tests and scripts/signup_e2e.py call it for the addresses they create."""
+    with db.conn() as conn:
+        conn.execute("UPDATE idea_subscribers SET is_test = true WHERE email = %s AND NOT is_test", (email.lower(),))
+
+
+def delete_test_subscribers(emails: list[str]) -> int:
+    """Unsubscribe and delete test subscribers and their events and sends (tests and the nightly e2e clean up after themselves,
+    owner 2026-12-18). ONLY rows tagged is_test (or matching the test pattern, which the tag follows) go; a real subscriber is never touched."""
+    emails = [e.lower() for e in emails if e]
+    if not emails:
+        return 0
+    with db.conn() as conn:
+        ids = [r["id"] for r in conn.execute("SELECT id FROM idea_subscribers WHERE email = ANY(%s) AND is_test", (emails,)).fetchall()]
+        if not ids:
+            return 0
+        conn.execute("UPDATE idea_subscribers SET status = 'unsubscribed', unsubscribed = now() WHERE id = ANY(%s) AND status <> 'unsubscribed'", (ids,))
+        conn.execute("DELETE FROM idea_email_events WHERE subscriber_id = ANY(%s)", (ids,))
+        conn.execute("DELETE FROM idea_email_sends WHERE subscriber_id = ANY(%s)", (ids,))
+        conn.execute("DELETE FROM idea_subscribers WHERE id = ANY(%s)", (ids,))
+    return len(ids)
+
+
 _tl = threading.local()                                  # the Postmark ErrorCode of this thread's last welcome send
 
 
@@ -271,10 +306,10 @@ def signup_result(email: str, src: str = "page") -> str:
             sub_id, token = row["id"], row["token"]
         else:
             token = secrets.token_urlsafe(24)
-            sub_id = conn.execute("""INSERT INTO idea_subscribers (email, token, status, confirmed) VALUES (%s, %s, 'active', now())
-                                     RETURNING id""", (email, token)).fetchone()["id"]
+            sub_id = conn.execute("""INSERT INTO idea_subscribers (email, token, status, confirmed, is_test) VALUES (%s, %s, 'active', now(), %s)
+                                     RETURNING id""", (email, token, is_test_address(email))).fetchone()["id"]
         _event(conn, "signup", sub_id, src)
-    _tell_owner("Email signup", f"{email} subscribed from {src} (active)")
+    _tell_owner("Email signup", f"{email} subscribed from {src} (active)", email=email)
     if send_welcome(sub_id, email, token):
         return "ok"
     return "invalid" if getattr(_tl, "code", None) == 300 else "failed"
@@ -319,14 +354,22 @@ def confirm(token: str) -> bool:
             _event(conn, "verified", row["id"])
             email = conn.execute("SELECT email FROM idea_subscribers WHERE id = %s", (row["id"],)).fetchone()["email"]
     if row:
-        _tell_owner("Email signup", f"{email} confirmed (now active)")
+        _tell_owner("Email signup", f"{email} confirmed (now active)", email=email)
     return bool(row)
 
 
-def _tell_owner(subject: str, body: str) -> None:
+def _tell_owner(subject: str, body: str, email: str | None = None) -> None:
     """Owner, 2026-11-06: a quiet line in the owner's daily email for every signup and confirmation, to watch for
-    an uptick. Never in the visitor's way: queued, and a failure to queue is only logged."""
+    an uptick. Never in the visitor's way: queued, and a failure to queue is only logged. Test addresses are never reported
+    (owner, 2026-12-18): by the tag when the subscriber is on the list, else by the address."""
+    if email and is_test_address(email):
+        return
     try:
+        if email:
+            with db.conn() as conn:
+                row = conn.execute("SELECT is_test FROM idea_subscribers WHERE email = %s", (email.lower(),)).fetchone()
+            if row and row["is_test"]:
+                return
         from app import mailer
         mailer.notify_owner("Email signups", subject, body)
     except Exception:  # noqa: BLE001
@@ -342,26 +385,20 @@ def unsubscribe(token: str, how: str = "link") -> bool:
     return bool(row)
 
 
-# Test addresses never count: not in the daily report, not in the list's size (owner, 2026-12-09). example.com/.org/.net can never be a
-# real inbox; signup-test@furp.org and furp.test@gmail.com are the nightly signup e2e (scripts/signup_e2e.py); e2e-* and test-* are tests.
-TEST_EMAIL_RX = r"(@example\.(com|org|net)$|^signup-test@furp\.org$|^furp\.test@gmail\.com$|^(e2e|test)[-_+][^@]*@)"
-NOT_TEST = "NOT EXISTS (SELECT 1 FROM idea_subscribers tt WHERE tt.id = {col} AND tt.email ~* %s)"
-
-
 def counts(conn, start: dt.datetime, end: dt.datetime) -> dict:
     """For the daily usage report: events in the window, the list's size now, signups and welcome emails by source, and
     visits that came from shared links (utm_medium=share)."""
     by = {r["kind"]: r["n"] for r in conn.execute("""
         SELECT kind, count(*) AS n FROM idea_email_events e WHERE ts >= %s AND ts < %s AND """ + NOT_TEST.format(col="e.subscriber_id") + """ GROUP BY 1""",
-                                                  (start, end, TEST_EMAIL_RX)).fetchall()}
+                                                  (start, end)).fetchall()}
     subs = conn.execute("SELECT count(*) FILTER (WHERE status = 'active') AS a, "
-                        "count(*) FILTER (WHERE status = 'pending') AS p FROM idea_subscribers WHERE email !~* %s", (TEST_EMAIL_RX,)).fetchone()
+                        "count(*) FILTER (WHERE status = 'pending') AS p FROM idea_subscribers WHERE NOT is_test").fetchone()
     where = {"front page": 0, "result pages": 0, "footer": 0, "signup page": 0, "today page": 0, "shared links": 0}
     src_rows = conn.execute("""SELECT s.detail AS src, count(*) AS signups,
                                       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM idea_email_events w WHERE w.subscriber_id = s.subscriber_id
                                                                      AND w.kind = 'welcome_sent' AND w.ts >= s.ts)) AS welcomed
                                FROM idea_email_events s WHERE s.kind = 'signup' AND s.ts >= %s AND s.ts < %s AND """ + NOT_TEST.format(col="s.subscriber_id") + """ GROUP BY 1""",
-                            (start, end, TEST_EMAIL_RX)).fetchall()
+                            (start, end)).fetchall()
     by_source = {}
     for r in src_rows:
         k = SOURCES.get(r["src"] or "page", "signup page")
@@ -373,7 +410,7 @@ def counts(conn, start: dt.datetime, end: dt.datetime) -> dict:
                                    AND s.ts < now() - interval '30 minutes' AND NOT EXISTS (
                                      SELECT 1 FROM idea_email_events w WHERE w.subscriber_id = s.subscriber_id
                                      AND w.kind = 'welcome_sent' AND w.ts >= s.ts) AND """ + NOT_TEST.format(col="s.subscriber_id"),
-                             (start, end, TEST_EMAIL_RX)).fetchone()["n"]
+                             (start, end)).fetchone()["n"]
     shares = {}
     try:
         for r in conn.execute("""SELECT coalesce(meta->>'utm_campaign', '?') AS c, count(*) AS n, count(DISTINCT visitor_id) AS v FROM events

@@ -1,4 +1,5 @@
 import pytest
+from signup_cleanup import sub_cleanup  # noqa: F401  (fixture)
 
 from app import emailcheck as ec
 
@@ -61,18 +62,14 @@ def test_postmark_300_becomes_a_validation_error(monkeypatch):
     assert r.status_code == 400 and "check your email" in r.json()["message"]
 
 
-def test_dot_variant_of_an_active_gmail_is_not_a_second_subscription():
+def test_dot_variant_of_an_active_gmail_is_not_a_second_subscription(sub_cleanup):
     from app import db, reporters
     db.pool.open(wait=True)
     a, b = "dotdup.test.one@gmail.com", "dot.dup.test.one+x@gmail.com"
+    sub_cleanup(a, b)
     with db.conn() as conn:
         conn.execute("DELETE FROM idea_subscribers WHERE email = ANY(%s)", ([a, b],))
-        conn.execute("INSERT INTO idea_subscribers (email, token, status, confirmed) VALUES (%s, %s, \x27active\x27, now())", (a, "tok-dotdup-test-1234567890"))
-    try:
-        assert reporters.signup_result(b, "page") == "ok"
-        with db.conn() as conn:
-            assert conn.execute("SELECT count(*) AS n FROM idea_subscribers WHERE email = ANY(%s)", ([a, b],)).fetchone()["n"] == 1
-    finally:
-        with db.conn() as conn:
-            conn.execute("DELETE FROM idea_email_events WHERE subscriber_id IN (SELECT id FROM idea_subscribers WHERE email = ANY(%s))", ([a, b],))
-            conn.execute("DELETE FROM idea_subscribers WHERE email = ANY(%s)", ([a, b],))
+        conn.execute("INSERT INTO idea_subscribers (email, token, status, confirmed, is_test) VALUES (%s, %s, 'active', now(), true)", (a, "tok-dotdup-test-1234567890"))
+    assert reporters.signup_result(b, "page") == "ok"
+    with db.conn() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM idea_subscribers WHERE email = ANY(%s)", ([a, b],)).fetchone()["n"] == 1

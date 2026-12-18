@@ -1262,11 +1262,28 @@ def run_linker(conn, k: Linker, *, reset: bool, deadline: float, timeout: str, m
     return added
 
 
+# xref_counts is rewritten by several jobs at once (this sweep's refresh_counts, the UK publishers in the nightly): two DELETE-then-INSERT runs
+# both saw no row, both inserted, and the second died with "duplicate key ... xref_counts_pkey" (the UK charities nightly, 2026-12-17). Now
+# one advisory lock serialises them and the insert is an upsert.
+COUNTS_LOCK = 778110
+COUNTS_UPSERT = (" ON CONFLICT (src_kind, dst_kind, linker) DO UPDATE SET rule = EXCLUDED.rule, n = EXCLUDED.n, "
+                 "sources = EXCLUDED.sources, built = EXCLUDED.built")
+
+
+def replace_counts(conn, linker_like: str, select_sql: str, params=()) -> None:
+    """Replace the xref_counts rows whose linker matches `linker_like` with `select_sql` (src_kind, dst_kind, linker, rule, n, sources, built).
+    Takes the counts lock for the rest of the transaction: the caller commits."""
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (COUNTS_LOCK,))
+    conn.execute("DELETE FROM xref_counts WHERE linker LIKE %s", (linker_like,))
+    conn.execute("INSERT INTO xref_counts (src_kind, dst_kind, linker, rule, n, sources, built) " + select_sql + COUNTS_UPSERT, params or None)
+
+
 def refresh_counts(conn) -> None:
     conn.execute("SET statement_timeout = '600s'")
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (COUNTS_LOCK,))
     conn.execute("DELETE FROM xref_counts")
     conn.execute("""INSERT INTO xref_counts SELECT src_kind, dst_kind, coalesce(linker, 'xlinks'), min(how), count(*), count(DISTINCT src_key), now()
-                    FROM xlinks GROUP BY 1, 2, 3""")
+                    FROM xlinks GROUP BY 1, 2, 3""" + COUNTS_UPSERT)
     conn.execute("SET statement_timeout = 0")
     conn.commit()
 

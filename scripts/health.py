@@ -379,7 +379,8 @@ def check_snapshot_age() -> list[Check]:
 def check_signups() -> list[Check]:
     """Email signups (app/reporters.py): every signup in the last 36 hours that is older than 30 minutes has a welcome email
     accepted by Postmark, and the welcomes the nightly end-to-end test sent were delivered. Urgent: the signup path broke
-    for weeks once (Nov 2026) and nobody saw it."""
+    for weeks once (Nov 2026) and nobody saw it. Test signups (idea_subscribers.is_test, owner 2026-12-18) are not counted here;
+    the nightly e2e is judged by its own line below."""
     try:
         import psycopg
         from app.config import DATABASE_URL
@@ -387,13 +388,14 @@ def check_signups() -> list[Check]:
             q = conn.execute("""SELECT count(*), count(*) FILTER (WHERE NOT EXISTS (
                                   SELECT 1 FROM idea_email_events w WHERE w.subscriber_id = s.subscriber_id AND w.kind = 'welcome_sent' AND w.ts >= s.ts))
                                 FROM idea_email_events s WHERE s.kind = 'signup' AND s.ts > now() - interval '36 hours'
+                                  AND NOT EXISTS (SELECT 1 FROM idea_subscribers tt WHERE tt.id = s.subscriber_id AND tt.is_test)
                                   AND s.ts < now() - interval '30 minutes'
                                   AND NOT EXISTS (SELECT 1 FROM idea_subscribers b JOIN idea_email_events u ON u.subscriber_id = b.id AND u.kind = 'unsubscribed'
                                                   WHERE b.id = s.subscriber_id AND u.detail = 'postmark inactive recipient')""").fetchone()
             total, missing = q
             by = conn.execute("""SELECT coalesce(s.detail, '?'), count(*), count(*) FILTER (WHERE EXISTS (
                                    SELECT 1 FROM idea_email_events w WHERE w.subscriber_id = s.subscriber_id AND w.kind = 'welcome_sent' AND w.ts >= s.ts))
-                                 FROM idea_email_events s WHERE s.kind = 'signup' AND s.ts > now() - interval '36 hours' GROUP BY 1""").fetchall()
+                                 FROM idea_email_events s WHERE s.kind = 'signup' AND s.ts > now() - interval '36 hours' AND NOT EXISTS (SELECT 1 FROM idea_subscribers tt WHERE tt.id = s.subscriber_id AND tt.is_test) GROUP BY 1""").fetchall()
             e2e = conn.execute("SELECT ok, detail, at FROM signup_e2e ORDER BY at DESC LIMIT 1").fetchone() if conn.execute(
                 "SELECT to_regclass('signup_e2e')").fetchone()[0] else None
         src = ", ".join(f"{k}: {n} signups, {w} welcomed" for k, n, w in by) or "no signups"

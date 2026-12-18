@@ -186,9 +186,8 @@ def publish() -> None:
                     INSERT INTO xlinks (src_kind, src_key, src_name, src_state, dst_kind, dst_key, dst_name, how, linker)
                     SELECT {sel}, 'a person with significant control of UK company ' || m.company_number || ', living in the US: the same full name in ' || m.state || ' (FUZZY)', 'ukco:psc_person'
                     FROM uk_companies.psc_match m ON CONFLICT DO NOTHING""").rowcount
-        conn.execute("DELETE FROM xref_counts WHERE linker LIKE 'ukco:%'")
-        conn.execute("""INSERT INTO xref_counts (src_kind, dst_kind, linker, rule, n, sources, built)
-                        SELECT src_kind, dst_kind, linker, min(how), count(*), count(DISTINCT src_key), now()
+        from loader import xref
+        xref.replace_counts(conn, "ukco:%", """SELECT src_kind, dst_kind, linker, min(how), count(*), count(DISTINCT src_key), now()
                         FROM xlinks WHERE linker LIKE 'ukco:%' GROUP BY 1, 2, 3""")
         conn.execute("""INSERT INTO uk_companies.meta (key, rows, loaded, checked, note) VALUES ('xlinks', %s, now(), now(), 'published')
                         ON CONFLICT (key) DO UPDATE SET rows = EXCLUDED.rows, loaded = now(), checked = now()""", (n,))

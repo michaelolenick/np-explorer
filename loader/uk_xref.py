@@ -327,9 +327,7 @@ def publish() -> None:
                 LEFT JOIN organizations o ON o.ein = pm.ein ON CONFLICT DO NOTHING""").rowcount
         conn.commit()
         # engine counters (what /data and /admin show)
-        conn.execute("DELETE FROM xref_counts WHERE linker LIKE 'uk:%'")
-        conn.execute("""INSERT INTO xref_counts (src_kind, dst_kind, linker, rule, n, sources, built)
-                        SELECT src_kind, dst_kind, linker, 'UK charities against the US records: ' || replace(linker, 'uk:', ''), count(*),
+        xref.replace_counts(conn, "uk:%", """SELECT src_kind, dst_kind, linker, 'UK charities against the US records: ' || replace(linker, 'uk:', ''), count(*),
                                count(DISTINCT src_key), now() FROM xlinks WHERE linker LIKE 'uk:%' GROUP BY src_kind, dst_kind, linker""")
         for method, rule in (("domain", "the charity's website and a US nonprofit's website have the same domain"),
                              ("american_friends", "a US 'American Friends of X' nonprofit and a UK charity X"),

@@ -8,6 +8,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from app import contact, db, main, reporters
+from signup_cleanup import sub_cleanup  # noqa: F401  (fixture)
 
 client = TestClient(main.app)            # no `with`: keeps the shared pool open
 POOL = [{"id": i, "question": f"Question {i}?", "url": f"/ask?intent=x&id={i}"} for i in range(1, 121)]
@@ -54,66 +55,53 @@ def fake_postmark(monkeypatch):
     return sent
 
 
-def test_single_opt_in_welcome_send_once_then_unsubscribe(fake_postmark, monkeypatch):
+def test_single_opt_in_welcome_send_once_then_unsubscribe(fake_postmark, monkeypatch, sub_cleanup):
     db.pool.open(wait=True)
-    email = f"test-{uuid.uuid4().hex[:10]}@example.com"
-    try:
-        assert reporters.signup(email, "org")
-        path, msg = fake_postmark[-1]
-        assert path == "/email" and msg["To"] == email and msg["MessageStream"] == "outbound"
-        assert "You're subscribed" in msg["TextBody"] and "confirm" not in msg["TextBody"].lower().replace("confirmed", "")
-        token = re.search(r"unsubscribe\?t=([A-Za-z0-9_-]+)", msg["TextBody"]).group(1)
-        hdr = {h["Name"]: h["Value"] for h in msg["Headers"]}
-        assert hdr["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click" and token in hdr["List-Unsubscribe"]
-        with db.conn() as conn:
-            assert conn.execute("SELECT status FROM idea_subscribers WHERE email = %s", (email,)).fetchone()["status"] == "active"
-        assert reporters.signup(email, "home") and len(fake_postmark) == 1        # a repeat sends nothing
-        monkeypatch.setattr(reporters, "_pool", lambda day: POOL)
-        assert reporters.send_daily(only=email, status=lambda *_: None) == 1
-        assert fake_postmark[-1][1][0]["MessageStream"] == "broadcast"
-        assert reporters.send_daily(only=email, status=lambda *_: None) == 0       # once a day
-        assert "UNSUBSCRIBE" in client.get(f"/get-ideas/unsubscribe?t={token}").text     # GET only asks
-        r = client.post(f"/get-ideas/unsubscribe?t={token}", content="List-Unsubscribe=One-Click",
-                        headers={"content-type": "application/x-www-form-urlencoded"})      # a mail app's one-click POST
-        assert r.status_code == 200
-        with db.conn() as conn:
-            assert conn.execute("SELECT status FROM idea_subscribers WHERE email = %s", (email,)).fetchone()["status"] == "unsubscribed"
-            kinds = [r["kind"] for r in conn.execute("""SELECT e.kind FROM idea_email_events e JOIN idea_subscribers s
-                     ON s.id = e.subscriber_id WHERE s.email = %s ORDER BY e.id""", (email,)).fetchall()]
-        assert kinds == ["signup", "welcome_sent", "signup_repeat", "sent", "unsubscribed"]
-    finally:
-        with db.conn() as conn:
-            sid = conn.execute("SELECT id FROM idea_subscribers WHERE email = %s", (email,)).fetchone()
-            if sid:
-                for t in ("idea_email_events", "idea_email_sends"):
-                    conn.execute(f"DELETE FROM {t} WHERE subscriber_id = %s", (sid["id"],))
-                conn.execute("DELETE FROM idea_subscribers WHERE id = %s", (sid["id"],))
+    email = sub_cleanup(f"test-{uuid.uuid4().hex[:10]}@example.com")
+    assert reporters.signup(email, "org")
+    path, msg = fake_postmark[-1]
+    assert path == "/email" and msg["To"] == email and msg["MessageStream"] == "outbound"
+    assert "You're subscribed" in msg["TextBody"] and "confirm" not in msg["TextBody"].lower().replace("confirmed", "")
+    token = re.search(r"unsubscribe\?t=([A-Za-z0-9_-]+)", msg["TextBody"]).group(1)
+    hdr = {h["Name"]: h["Value"] for h in msg["Headers"]}
+    assert hdr["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click" and token in hdr["List-Unsubscribe"]
+    with db.conn() as conn:
+        assert conn.execute("SELECT status FROM idea_subscribers WHERE email = %s", (email,)).fetchone()["status"] == "active"
+    assert reporters.signup(email, "home") and len(fake_postmark) == 1        # a repeat sends nothing
+    monkeypatch.setattr(reporters, "_pool", lambda day: POOL)
+    assert reporters.send_daily(only=email, status=lambda *_: None) == 1
+    assert fake_postmark[-1][1][0]["MessageStream"] == "broadcast"
+    assert reporters.send_daily(only=email, status=lambda *_: None) == 0       # once a day
+    assert "UNSUBSCRIBE" in client.get(f"/get-ideas/unsubscribe?t={token}").text     # GET only asks
+    r = client.post(f"/get-ideas/unsubscribe?t={token}", content="List-Unsubscribe=One-Click",
+                    headers={"content-type": "application/x-www-form-urlencoded"})      # a mail app's one-click POST
+    assert r.status_code == 200
+    with db.conn() as conn:
+        assert conn.execute("SELECT status FROM idea_subscribers WHERE email = %s", (email,)).fetchone()["status"] == "unsubscribed"
+        kinds = [r["kind"] for r in conn.execute("""SELECT e.kind FROM idea_email_events e JOIN idea_subscribers s
+                 ON s.id = e.subscriber_id WHERE s.email = %s ORDER BY e.id""", (email,)).fetchall()]
+    assert kinds == ["signup", "welcome_sent", "signup_repeat", "sent", "unsubscribed"]
 
 
-def test_activate_pending_skips_tests_and_optouts(fake_postmark):
+def test_activate_pending_skips_tests_and_optouts(fake_postmark, sub_cleanup):
     db.pool.open(wait=True)
     real = f"real-{uuid.uuid4().hex[:8]}@example.org"
     test = f"t-{uuid.uuid4().hex[:8]}@example.com"
     block = "lschust1@oberlin.edu"
     ids = []
-    try:
-        with db.conn() as conn:
-            conn.execute("DELETE FROM idea_subscribers WHERE email = %s", (block,))
-            for em in (real, test, block):
-                ids.append(conn.execute("INSERT INTO idea_subscribers (email, token) VALUES (%s, %s) RETURNING id",
-                                        (em, uuid.uuid4().hex + uuid.uuid4().hex[:8])).fetchone()["id"])
-        out = reporters.activate_pending(30, status=lambda *_: None, only=[real, test, block])
-        assert out["skipped_test"] >= 1 and out["skipped_blocked"] >= 1
-        sent_to = [m["To"] for p, m in fake_postmark if p == "/email"]
-        assert real in sent_to and test not in sent_to and block not in sent_to
-        with db.conn() as conn:
-            st = {r["email"]: r["status"] for r in conn.execute("SELECT email, status FROM idea_subscribers WHERE id = ANY(%s)", (ids,)).fetchall()}
-        assert st[real] == "active" and st[test] == "pending" and st[block] == "pending"
-    finally:
-        with db.conn() as conn:
-            for t in ("idea_email_events", "idea_email_sends"):
-                conn.execute(f"DELETE FROM {t} WHERE subscriber_id = ANY(%s)", (ids,))
-            conn.execute("DELETE FROM idea_subscribers WHERE id = ANY(%s)", (ids,))
+    sub_cleanup(real, test, block)
+    with db.conn() as conn:
+        conn.execute("DELETE FROM idea_subscribers WHERE email = %s", (block,))
+        for em in (real, test, block):
+            ids.append(conn.execute("INSERT INTO idea_subscribers (email, token, is_test) VALUES (%s, %s, true) RETURNING id",
+                                    (em, uuid.uuid4().hex + uuid.uuid4().hex[:8])).fetchone()["id"])
+    out = reporters.activate_pending(30, status=lambda *_: None, only=[real, test, block])
+    assert out["skipped_test"] >= 1 and out["skipped_blocked"] >= 1
+    sent_to = [m["To"] for p, m in fake_postmark if p == "/email"]
+    assert real in sent_to and test not in sent_to and block not in sent_to
+    with db.conn() as conn:
+        st = {r["email"]: r["status"] for r in conn.execute("SELECT email, status FROM idea_subscribers WHERE id = ANY(%s)", (ids,)).fetchall()}
+    assert st[real] == "active" and st[test] == "pending" and st[block] == "pending"
 
 
 def test_stale_or_missing_token_is_not_a_bot_but_a_fast_one_is():
@@ -172,26 +160,19 @@ def test_unsubscribe_appears_once_per_email():
     assert w["TextBody"].count("get-ideas/unsubscribe?t=tok9") == 1 and w["HtmlBody"].count("get-ideas/unsubscribe?t=tok9") == 1
 
 
-def test_daily_send_has_one_unsubscribe_link_postmarks_and_real_site_links(monkeypatch):
+def test_daily_send_has_one_unsubscribe_link_postmarks_and_real_site_links(monkeypatch, sub_cleanup):
     sent = []
     monkeypatch.setattr(reporters, "_postmark", lambda path, payload: sent.append((path, payload)) or (200, [{"ErrorCode": 0} for _ in payload]))
     monkeypatch.setattr(reporters, "_pool", lambda day: POOL)
     db.pool.open(wait=True)
-    email = f"test-{uuid.uuid4().hex[:10]}@example.com"
-    try:
-        with db.conn() as conn:
-            conn.execute("INSERT INTO idea_subscribers (email, token, status) VALUES (%s, %s, 'active')", (email, uuid.uuid4().hex))
-        assert reporters.send_daily(only=email, status=lambda *_: None) == 1
-        m = sent[-1][1][0]
-        assert m["TextBody"].count("{{{ pm:unsubscribe }}}") == 1 and m["HtmlBody"].count("{{{ pm:unsubscribe }}}") == 1
-        assert "get-ideas/unsubscribe" not in m["TextBody"] and m["MessageStream"] == "broadcast"
-        assert reporters.SITE_URL == "https://furp.org" and "dev.furp.org" not in m["TextBody"]
-    finally:
-        with db.conn() as conn:
-            sid = conn.execute("SELECT id FROM idea_subscribers WHERE email = %s", (email,)).fetchone()
-            for tb in ("idea_email_events", "idea_email_sends"):
-                conn.execute(f"DELETE FROM {tb} WHERE subscriber_id = %s", (sid["id"],))
-            conn.execute("DELETE FROM idea_subscribers WHERE id = %s", (sid["id"],))
+    email = sub_cleanup(f"test-{uuid.uuid4().hex[:10]}@example.com")
+    with db.conn() as conn:
+        conn.execute("INSERT INTO idea_subscribers (email, token, status, is_test) VALUES (%s, %s, 'active', true)", (email, uuid.uuid4().hex))
+    assert reporters.send_daily(only=email, status=lambda *_: None) == 1
+    m = sent[-1][1][0]
+    assert m["TextBody"].count("{{{ pm:unsubscribe }}}") == 1 and m["HtmlBody"].count("{{{ pm:unsubscribe }}}") == 1
+    assert "get-ideas/unsubscribe" not in m["TextBody"] and m["MessageStream"] == "broadcast"
+    assert reporters.SITE_URL == "https://furp.org" and "dev.furp.org" not in m["TextBody"]
 
 
 def test_mailto_links_stay_short():

@@ -2,7 +2,7 @@
 
 The example.com test addresses "confirmed" without any email being delivered, so tests passed while real signups failed.
 This signs up a real address (FURP_TEST_EMAIL, the furp.test@gmail.com test inbox; its app password is FURP_TEST_APP_PASSWORD in .env) through the public forms exactly as a visitor
-would: from a home page, an organization page and a result page, one after the other. For each it checks that the
+would: from the signup page, an organization page and a result page, one after the other. For each it checks that the
 address becomes active at once, that a welcome email is accepted and then DELIVERED (Postmark's own message status,
 polled for a few minutes), and that the welcome lands in the test inbox and not in spam, that every furp.org link in it loads, that the one-click unsubscribe works (the List-Unsubscribe POST a mail app sends), which
 also resets the address for the next source and the next night. The outcome goes to the table signup_e2e; scripts/health.py
@@ -92,7 +92,8 @@ def check_message(msg, c: httpx.Client, base: str) -> list[str]:
     return bad
 
 
-PAGES = [("home", "/"), ("org", "/org/530196605"), ("results", "/search?q=red+cross+disaster")]
+# The front page has no signup box (the owner removed it on 2026-12-15 and 2026-12-17: do not add it back), so the e2e uses the signup page instead.
+PAGES = [("signup page", "/get-ideas"), ("org", "/org/530196605"), ("results", "/search?q=red+cross+disaster")]
 PM = "https://api.postmarkapp.com"
 
 
@@ -108,7 +109,7 @@ def form_fields(html: str) -> dict:
 
 def check_page(c: httpx.Client, imap, base: str, label: str, path: str, address: str, hdr: dict) -> list[str]:
     """One signup from one page. Returns the problems found; an empty list means every step passed."""
-    from app import db, turnstile
+    from app import db, reporters, turnstile
     page = c.get(base + path)
     f = form_fields(page.text)
     if not f["t"] or not f["src"]:
@@ -120,6 +121,7 @@ def check_page(c: httpx.Client, imap, base: str, label: str, path: str, address:
                headers={"X-FURP-Signup": "1", "X-FURP-E2E": turnstile.e2e_key()})
     if r.status_code != 200 or not r.json().get("ok"):
         return [f"signup answered {r.status_code} {r.text[:80]}"]
+    reporters.mark_test(address)                      # a test signup is never reported (owner, 2026-12-18)
     with db.conn() as conn:
         row = conn.execute("SELECT id, status, token FROM idea_subscribers WHERE email = %s", (address,)).fetchone()
     if not row or row["status"] != "active":
@@ -190,6 +192,13 @@ def run(address: str, base: str, status=print) -> tuple[bool, str]:
                 problems = check_page(c, imap, base, label, path, address, hdr)
             except Exception as e:  # noqa: BLE001
                 problems = [f"{type(e).__name__}: {str(e)[:120]}"]
+            finally:                                      # the address is unsubscribed and deleted again after every page, pass or fail
+                try:
+                    from app import reporters
+                    reporters.mark_test(address)
+                    reporters.delete_test_subscribers([address])
+                except Exception as e:  # noqa: BLE001
+                    notes.append(f"cleanup of {address} failed: {type(e).__name__}")
             if problems:
                 ok = False
                 notes.append(f"{label}: FAILED: " + "; ".join(problems))
