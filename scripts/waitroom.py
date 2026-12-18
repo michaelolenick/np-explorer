@@ -77,7 +77,8 @@ PORT = int(_f("NP_WR_PORT", 8090))
 HOST = socket.gethostname()
 SITE_HOST = os.environ.get("NP_WR_HOST") or urllib.parse.urlparse(os.environ.get("SITE_URL", "https://furp.org")).netloc or "furp.org"
 APP_PORTS_RAW = os.environ.get("NP_WR_PORTS", "8000")
-PROBE_PATHS = [p for p in os.environ.get("NP_WR_PROBES", "/,/person/suzanne-deal-booth-4308716").split(",") if p]
+# 2026-12-17: never "/": the front page is a pre-rendered snapshot (app/homesnap.py), so timing it says nothing about the servers. Dynamic pages only.
+PROBE_PATHS = [p for p in os.environ.get("NP_WR_PROBES", "/today,/boards,/person/suzanne-deal-booth-4308716").split(",") if p]
 TICKET_COOKIE = "furp_wr"
 PASS_COOKIE = "furp_in"
 

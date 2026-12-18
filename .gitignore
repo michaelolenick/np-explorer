@@ -35,3 +35,6 @@ logs/
 # Daily usage reports and hand-entered Search Console numbers (production only)
 reports/
 manual_inputs.yml
+
+# Front page snapshot (app/homesnap.py)
+snapshots/

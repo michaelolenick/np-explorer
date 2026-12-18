@@ -355,7 +355,14 @@ async def stripe_webhook(request: Request):
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, more: int = 0, seen: str = ""):
     """Home page with "Interesting Insights" (app/ideas.py): FIRST (5) at random from the nightly pool, then a link to
-    /today for more (owner, 2026-10-23). A shared link (?seen=ids) shows the same ones."""
+    /today for more (owner, 2026-10-23). A shared link (?seen=ids) shows the same ones.
+    A plain anonymous visit is answered from the pre-rendered snapshot (app/homesnap.py, rebuilt every 5 minutes and when something on the
+    page changes; nginx serves the same file without reaching here). No snapshot, a query string or a session cookie: the live page below."""
+    if not request.scope.get("homesnap_build"):
+        from app import homesnap
+        snap = homesnap.response(request)
+        if snap is not None:
+            return snap
     from app import ideas as home_ideas
     shown = home_ideas.parse_seen(seen)[:home_ideas.MAX_TOTAL]
     remembered = home_ideas.parse_seen(request.cookies.get(home_ideas.COOKIE))[:home_ideas.MAX_TOTAL]

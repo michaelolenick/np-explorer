@@ -156,6 +156,31 @@ server {
         include /etc/nginx/snippets/np-proxy.conf;
     }
 
+    # 2026-12-17 (owner): the front page is a pre-rendered file (app/homesnap.py). No app, no database. A query string, a session cookie or a
+    # missing snapshot falls through to the app (@np_home_app), which renders the live page. Same limits as "location /" below.
+    location = / {
+        root /home/michael/np-explorer/snapshots;
+        limit_req zone=np_ceiling2 burst=600 nodelay;
+        limit_req zone=np_fakebot burst=20 nodelay;
+        if ($np_selfref_nojs) { return 403; }          # np_selfref_nojs (np-limits.conf)
+        limit_req zone=np_cold burst=160 nodelay;       # np_cold (np-limits.conf)
+        limit_req zone=np_crawl burst=100 nodelay;
+        limit_req zone=np_dc_ip burst=10 nodelay;       # data centers: 10 a minute per IP, 60 per network (np-limits.conf)
+        limit_req zone=np_dc_asn burst=30 nodelay;
+        try_files $np_home_snap @np_home_app;
+        gzip_static on;                                  # home.html.gz, written with the snapshot
+        add_header Cache-Control "public, max-age=60, s-maxage=300, stale-while-revalidate=600, stale-if-error=86400" always;   # keep in step with app/homesnap.py
+        add_header X-Np-Home "snapshot" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "same-origin" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; object-src 'none'" always;
+    }
+    location @np_home_app {
+        include /etc/nginx/snippets/np-proxy.conf;
+    }
+
     location / {
         limit_req zone=np_ceiling2 burst=600 nodelay;
         limit_req zone=np_fakebot burst=20 nodelay;

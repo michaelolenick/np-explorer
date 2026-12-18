@@ -305,6 +305,8 @@ def refresh(status=log.info, size: int = POOL_SIZE) -> int:
                 stored += len(ids)
                 shown += [i["question"] for i in fetch(ids)]
                 status(f"ideas: round {rnd + 1}: {len(proposed)} proposed, {len(ids)} kept, {stored} in the pool")
+            from app import homesnap
+            homesnap.mark_dirty()          # the front page's fallback ideas come from this pool (app/homesnap.py)
             return stored
         finally:
             lock_conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_KEY,))

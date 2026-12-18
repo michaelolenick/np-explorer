@@ -55,6 +55,9 @@ for _ in 1 2 3 4 5 6; do
         && curl -s "http://127.0.0.1:8000/about" | grep -q "<title>About " && break
     sleep 5
 done
+# The front page snapshot (app/homesnap.py): rebuilt from the new templates and code now, so new front-page links show at once
+# (cron also rebuilds it every 5 minutes). A failed build keeps the last good one and does not stop the deploy; the smoke test below reads it.
+"$PY" -m app.homesnap rebuild --force || echo "WARNING: front page snapshot rebuild failed (the last good snapshot is still served): see homesnap.log"
 fail=0
 # Status and the page's own title (a route once rendered another page with a 200).
 for check in "/|furp.org |" "/about|About |" "/data|Data |" "/privacy|Privacy |" \

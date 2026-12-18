@@ -1,0 +1,6 @@
+# /etc/cron.d/np-homesnap: the front page snapshot (app/homesnap.py). Every minute it checks whether a rebuild is due (older than 5 minutes,
+# marked dirty by a record-count / things-to-try / ideas refresh, or the template, assets or day changed) and rebuilds in this background
+# process; visitors never wait on it. A failed build keeps the last good snapshot and logs here. Production and dev.
+SHELL=/bin/sh
+PATH=/usr/bin:/bin
+* * * * * michael cd /home/michael/np-explorer && flock -n /home/michael/.homesnap.lock .venv/bin/python -m app.homesnap tick >> /var/log/np-explorer/homesnap.log 2>&1

@@ -19,6 +19,8 @@ src() {
 echo "=== nightly run $(date -u '+%Y-%m-%d %H:%M') UTC ==="
 # Re-render nginx's fallback pages first so dates in them (the footer year) stay current.
 src "render_static" .venv/bin/python scripts/render_static.py > /dev/null
+# The front page snapshot (app/homesnap.py): rebuilt every 5 minutes by cron, and here too so a night's changes show at once.
+src "home snapshot" .venv/bin/python -m app.homesnap rebuild --force
 # Sundays every IRS year is rechecked (files already downloaded and loaded are skipped); other nights the
 # current and previous year.
 # The suppression list (loader/suppression.py): the insert guard on people, then a sweep of every other person table, before the

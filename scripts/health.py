@@ -209,6 +209,27 @@ def check_fallback() -> list[Check]:
     return out
 
 
+def check_home_snapshot() -> list[Check]:
+    """The front page snapshot (app/homesnap.py) is fresh (cron rebuilds it every 5 minutes) and whole."""
+    p = ROOT / "snapshots" / "home.html"
+    if not p.exists():
+        return [Check("home snapshot", "Front page snapshot", False, "missing (python -m app.homesnap rebuild --force)", "home_snapshot")]
+    age = (time.time() - p.stat().st_mtime) / 60
+    meta = {}
+    try:
+        meta = json.loads((ROOT / "snapshots" / "home.json").read_text())
+    except (OSError, ValueError):
+        pass
+    built = (time.time() - meta["built_at"]) / 60 if meta.get("built_at") else age
+    text = p.read_text(errors="replace")
+    problems = [f"missing {m}" for m in ('class="cl-grid"', 'name="q"') if m not in text]
+    if built > 20:
+        problems.append(f"last build {built:.0f} min ago (cron every 5)")
+    if meta.get("last_error"):
+        problems.append("last rebuild failed: " + str(meta["last_error"])[:120])
+    return [Check("home snapshot", "Front page snapshot", not problems, "; ".join(problems) or f"built {built:.0f} min ago", "home_snapshot")]
+
+
 def check_db() -> list[Check]:
     from loader import db
     out = []
@@ -417,7 +438,7 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
 
 def run_checks() -> list[Check]:
     with httpx.Client(headers={"User-Agent": "furp-health-check"}) as client:
-        return check_pages(client) + check_memory() + check_fallback() + check_db() + check_server()
+        return check_pages(client) + check_memory() + check_fallback() + check_home_snapshot() + check_db() + check_server()
 
 
 # --- repairs ------------------------------------------------------------------------------------------------
@@ -500,7 +521,7 @@ def describe(c: Check) -> str:
         return f"build the unique index on {arg[0]} ({arg[1]})"
     if c.repair == "create_paths":
         return f"create {', '.join(arg or [])}"
-    return {"restart_app": "restart the app (a process failure)", "render_static": "re-render the fallback pages",
+    return {"restart_app": "restart the app (a process failure)", "render_static": "re-render the fallback pages", "home_snapshot": "rebuild the front page snapshot",
             "refresh_ideas": "rebuild today's insights pool", "renew_cert": "renew the TLS certificate",
             "clean_disk": "trim old system logs and temporary files"}.get(c.repair, c.repair)
 
@@ -520,6 +541,9 @@ def repair(name: str, arg=None) -> tuple[bool, str]:
             except Exception:  # noqa: BLE001
                 pass
         return False, "restarted the app, but it still doesn't answer: " + out
+    if name == "home_snapshot":
+        ok, out = _sh(["sh", "-c", f"set -a; . ./.env; set +a; {PY} -m app.homesnap rebuild --force"], 300)
+        return ok, "rebuilt the front page snapshot" if ok else out
     if name == "render_static":
         ok, out = _sh(["sh", "-c", f"set -a; . ./.env; set +a; {PY} scripts/render_static.py"], 300)
         return ok, "re-rendered the fallback pages" if ok else out

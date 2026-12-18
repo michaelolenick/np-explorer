@@ -15,6 +15,9 @@ from __future__ import annotations
 
 PUBLIC = b"public, max-age=300, s-maxage=86400"
 PRIVATE = b"private, no-store"
+# The front page snapshot (app/homesnap.py marks its response with this header): a short edge TTL, then stale-while-revalidate.
+HOME_MARK = b"x-np-home-snapshot"
+HOME = b"public, max-age=60, s-maxage=300, stale-while-revalidate=600, stale-if-error=86400"
 SESSION_COOKIES = ("furp_session", "furp_admin", "furp_oauth_state")
 PASSIVE_COOKIES = ("ssv", "furp_chat")          # set by site.js on public pages instead
 SKIP = ("/static/", "/sitemap", "/robots.txt", "/llms", "/favicon", "/apple-touch-icon")
@@ -55,11 +58,19 @@ class EdgeCache:
         private = scope["method"] not in ("GET", "HEAD") or is_dynamic(path) \
             or any(c in SESSION_COOKIES for c in _cookie_names(scope["headers"]))
 
+        home_ok = path == "/" and scope["method"] in ("GET", "HEAD") and not scope.get("query_string") \
+            and not any(c in SESSION_COOKIES for c in _cookie_names(scope["headers"]))
+
         async def wrapped(message):
             if message["type"] != "http.response.start":
                 return await send(message)
             status = message["status"]
             base = [(k, v) for k, v in message["headers"] if k not in (b"cache-control", b"x-accel-expires")]
+            if any(k == HOME_MARK for k, _ in base):          # the pre-rendered front page: only ever sent to an anonymous plain GET
+                base = [(k, v) for k, v in base if k != HOME_MARK]
+                if home_ok and status == 200:
+                    return await send({**message, "headers": base + [(b"cache-control", HOME)]})
+                return await send({**message, "headers": base + [(b"cache-control", PRIVATE)]})
             own = next((v for k, v in message["headers"] if k == b"cache-control"), b"")
             if not private:
                 stripped = [(k, v) for k, v in base

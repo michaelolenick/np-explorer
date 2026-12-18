@@ -46,6 +46,8 @@ def refresh() -> dict:
     out = {"rows": rows, "tables": tables, "at": datetime.now(timezone.utc), "by_schema": parts}
     _mem.update(at=time.monotonic(), value=out)
     log.info("records counted: %s rows in %s tables", f"{rows:,}", tables)
+    from app import homesnap
+    homesnap.mark_dirty()          # the front page shows the count: rebuild its snapshot (app/homesnap.py)
     return out
 
 

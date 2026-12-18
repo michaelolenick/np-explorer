@@ -62,6 +62,8 @@ def refresh(status=log.info) -> int:
     for (cat, q), (ok, how) in results:
         status(f"{'ok  ' if ok else 'FAIL'} {cat}: {q} ({how})")
     status(f"tryit: {good} of {len(results)} examples work")
+    from app import homesnap
+    homesnap.mark_dirty()          # the front page shows the day's three: rebuild its snapshot (app/homesnap.py)
     return good
 
 
