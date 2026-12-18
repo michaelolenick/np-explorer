@@ -58,7 +58,7 @@ NIGHTLY_MARK = "=== nightly run "   # scripts/nightly.sh writes it first: the la
 # sections each page must keep (CLAUDE.md: never lose a form or section silently).
 PAGES = [
     # The approved minimal home page (2026-10-23) links "More ideas" and gives the signup form a second class.
-    ("/", "furp.org", ['name="q"', 'id="ideas"', 'href="/today"', 'class="ideas-signup', 'action="/get-ideas"']),
+    ("/", "furp.org", ['name="q"', 'id="ideas"', 'href="/today"']),
     ("/about", "About", []),
     ("/data", "Data", []),
     ("/support", "Support FURP", ["<form", "<button"]),

@@ -13,8 +13,7 @@ def _client():
 def test_home_page_has_no_warning_box_and_browse_menu_links_fake_people():
     html = _client().get("/").text
     assert 'class="fake-warning' not in html                     # off the home page (owner, 2026-10-30)
-    assert '<a class="nav-fake" href="/how-to-spot-a-fake">Fake People</a>' in html
-    assert html.index('<a href="/deep">') < html.index('class="nav-fake"') < html.index('href="/about"')  # Research menu, under Deep queries
+    assert 'href="/how-to-spot-a-fake"' in html                  # in the front page grid (Research menu moved, owner 2026-12-17)
 
 
 def test_how_to_spot_a_fake_page():
@@ -107,15 +106,10 @@ def test_wikipedia_links_and_sentences():
 
 def test_nearby_in_browse_menu_and_under_home_search():
     html = _client().get("/").text
-    assert html.index('<a href="/deep">') < html.index('<a href="/nearby">Nearby + Similar</a>') \
-        < html.index('class="nav-fake"') < html.index('class="nav-drop-rule"') < html.index("nav-drop-head\">Schools")
-    # Owner, 2026-11-05: Like searches and the dreamer link sit under More options; the category index stays visible.
-    assert html.index("</form>") < html.index('<details class="more-options home-options">') \
-        < html.index("<summary>More options</summary>") < html.index('<a href="/nearby">Like searches: nearby and similar</a>') \
-        < html.index('<a href="/dreamer">Thinking of starting a nonprofit?') \
-        < html.index("</details>", html.index("<summary>More options</summary>")) \
-        < html.index('Browse our index of <a href="/categories?view=nonprofit">nonprofits</a> and <a href="/categories?view=formd">for-profits</a>') \
-        < html.index("home-more")
+    assert 'href="/nearby"' in html and 'href="/deep"' in html      # front page grid (owner, 2026-12-17)
+    # Owner, 2026-12-17: the More options fold and the category index line became grid links.
+    assert html.index("</form>") < html.index("cl-grid") < html.index("home-more")
+    assert all(x in html for x in ('href="/dreamer"', 'href="/categories?view=nonprofit"', 'href="/categories?view=formd"'))
     assert "NTEE codes, published and inferred" not in html
 
 

@@ -56,6 +56,4 @@ def test_linked_from_menu_more_and_home():
     assert 'href="/dreamer"' in client.get("/more").text
     home = client.get("/").text
     assert 'href="/dreamer"' in home[home.index('class="home-search"'):]      # under the search box too
-    base = (main.ROOT / "templates" / "base.html").read_text()
-    menu = base[base.index('<a href="/deep">'):base.index('<hr class="nav-drop-rule">')]
-    assert '<a href="/dreamer">' in menu       # Research, above the divider
+    assert '<a href="/dreamer">' in home       # the front page grid (the Research menu moved there, owner 2026-12-17)

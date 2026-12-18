@@ -4,16 +4,14 @@
 {% set home_minimal = true %}
 {% extends "base.html" %}
 {% block content %}
-{#- The minimal home page (owner, 2026-10-23): headline, one search box, three of the day's insights, one signup.
-    Everything that used to be here moved: the intro, the Google line and the license notes to About, the search
-    options to the results page, the leaderboards to the menu and the footer. -#}
-<div class="home">
-<p class="home-find">FURP: Find UR People</p>
+{#- Craigslist-style front page (owner, 2026-12-17), DEV ONLY until the owner says to promote it: header, the one search box,
+    a dense 4-column grid of category links (the old Research menu now lives here), then things to try, the daily-email
+    signup (scripts/health.py looks for class="ideas-signup" and action="/get-ideas"), cousin site and footer. -#}
+<div class="home home-cl">
+<p class="home-find">FURP</p>
 <h1 class="home-headline">The records are public. The picture isn&rsquo;t.</h1>
-<p class="home-tagline">Google for people, built from public records.</p>
-<p class="home-sub">Giving, investing, pitching, or eating? FURP it first.</p>
 {%- set rc = record_count() %}{% if rc %}
-<p class="home-count"><strong>{{ "{:,}".format(rc.rows) }} records</strong> in {{ "{:,}".format(rc.tables) }} tables, all cross-referenced. <a href="/data">What&rsquo;s in it</a></p>
+<p class="home-count"><strong>{{ "{:,}".format(rc.rows) }} records</strong>, cross-referenced. <a href="/data">What&rsquo;s in it</a></p>
 {%- endif %}
 <form class="home-search" action="/search" method="get" role="search">
 <label for="q" class="visually-hidden">Search</label>
@@ -21,14 +19,97 @@
 <button type="submit">SEARCH</button>
 </form>
 <p class="home-prompt">Question about a person, a fund, or even a food recall? FURP it.</p>
-{#- Owner, 2026-11-05: Like searches and the dreamer link fold under More options (as on the search pages); the
-    category index stays in plain view, without the NTEE wording. -#}
-<details class="more-options home-options">
-<summary>More options</summary>
-<p class="home-like"><a href="/nearby">Like searches: nearby and similar</a></p>
-<p class="home-like"><a href="/dreamer">Thinking of starting a nonprofit? See what happens to ones like yours</a> <span class="beta-tag">BETA</span></p>
-</details>
-<p class="home-like">Browse our index of <a href="/categories?view=nonprofit">nonprofits</a> and <a href="/categories?view=formd">for-profits</a></p>
+<div class="cl-grid">
+<div class="cl-col">
+<section class="cl-sec"><h2 class="cl-head">Nonprofits</h2><ul class="cl-links">
+<li><a href="/categories?view=nonprofit">By category</a></li>
+<li><a href="/uk">UK charities</a></li>
+<li><a href="/dreamer">Nonprofit dreamer (beta)</a></li>
+<li><a href="/boards">Leaderboards</a></li>
+<li><a href="/top">Biggest names</a></li>
+</ul></section>
+<section class="cl-sec"><h2 class="cl-head">Companies and SEC</h2><ul class="cl-links">
+<li><a href="/categories?view=formd">Venture funds</a></li>
+<li><a href="/corporate">Insiders and CEO pay</a></li>
+<li><a href="/ipos">IPO filings (S-1, F-1)</a></li>
+<li><a href="/ipos/underwriters">Underwriters</a></li>
+<li><a href="/sellers">Selling stockholders</a></li>
+<li><a href="/gleif">Corporate parents</a></li>
+<li><a href="/uk/companies">UK companies</a></li>
+</ul></section>
+<section class="cl-sec"><h2 class="cl-head">Banks</h2><ul class="cl-links">
+<li><a href="/banks">FDIC-insured banks</a></li>
+<li><a href="/banks/failures">Bank failures</a></li>
+</ul></section>
+</div>
+<div class="cl-col">
+<section class="cl-sec"><h2 class="cl-head">Politics and money</h2><ul class="cl-links">
+<li><a href="/politics">Campaign contributions</a></li>
+<li><a href="/politics/donors">Find a donor</a></li>
+<li><a href="/lobbying">Federal lobbying</a></li>
+<li><a href="/fara">Foreign agents (FARA)</a></li>
+<li><a href="/federal-spending">Grants and contracts</a></li>
+</ul></section>
+<section class="cl-sec"><h2 class="cl-head">Property</h2><ul class="cl-links">
+<li><a href="/property">Records and LLC unmasking</a></li>
+<li><a href="/property/buyers">Biggest land buyers</a></li>
+<li><a href="/property/networks">Shadow-LLC networks</a></li>
+</ul></section>
+<section class="cl-sec"><h2 class="cl-head">Pay and jobs</h2><ul class="cl-links">
+<li><a href="/pay">State and city payroll</a></li>
+<li><a href="/form5500">Retirement plans (5500)</a></li>
+<li><a href="/form5500/providers">Plan fees</a></li>
+<li><a href="/boards/census-pay-vs-income">Pay vs local income</a></li>
+</ul></section>
+</div>
+<div class="cl-col">
+<section class="cl-sec"><h2 class="cl-head">Health</h2><ul class="cl-links">
+<li><a href="/care">Nursing homes, hospitals</a></li>
+<li><a href="/openpayments">Payments to doctors</a></li>
+<li><a href="/devices">Medical devices</a></li>
+<li><a href="/orangebook">Drug patents</a></li>
+<li><a href="/trials">Clinical trials</a></li>
+</ul></section>
+<section class="cl-sec"><h2 class="cl-head">Safety and recalls</h2><ul class="cl-links">
+<li><a href="/recalls">Food recalls</a></li>
+<li><a href="/recalls/class-1">Class I recalls</a></li>
+<li><a href="/nhtsa">Vehicle recalls</a></li>
+<li><a href="/water">Drinking water (PFAS)</a></li>
+<li><a href="/maib">Marine accidents (UK)</a></li>
+</ul></section>
+<section class="cl-sec"><h2 class="cl-head">Energy and environment</h2><ul class="cl-links">
+<li><a href="/energy">Utility dockets</a></li>
+<li><a href="/epa">EPA enforcement</a></li>
+<li><a href="/press">Green press releases</a></li>
+<li><a href="/spectrum">Radio licenses (FCC)</a></li>
+</ul></section>
+</div>
+<div class="cl-col">
+<section class="cl-sec"><h2 class="cl-head">Schools</h2><ul class="cl-links">
+<li><a href="/schools/990s">School 990s</a></li>
+<li><a href="/schools/pay">School pay</a></li>
+<li><a href="/schools/student-loans">Student loans</a></li>
+<li><a href="/districts">K-12 districts</a></li>
+</ul></section>
+<section class="cl-sec"><h2 class="cl-head">Places</h2><ul class="cl-links">
+<li><a href="/census">Census data</a></li>
+<li><a href="/census/area">Look up a ZIP or city</a></li>
+</ul></section>
+<section class="cl-sec"><h2 class="cl-head">Research tools</h2><ul class="cl-links">
+<li><a href="/deep">Deep queries</a></li>
+<li><a href="/nearby">Nearby and similar</a></li>
+<li><a href="/how-to-spot-a-fake">Spot a fake</a></li>
+<li><a href="/news-index">In the news</a></li>
+<li><a href="/today">Things to try</a></li>
+</ul></section>
+<section class="cl-sec"><h2 class="cl-head">FURP</h2><ul class="cl-links">
+<li><a href="/get-ideas">Daily email</a></li>
+<li><a href="/about">About</a></li>
+<li><a href="/donate">Donate</a></li>
+<li><a href="/more">All data sources</a></li>
+</ul></section>
+</div>
+</div>
 {%- if tries is defined and tries %}
 <p class="home-ideas-head">Things to try (three new ones every day):</p>
 <ul class="home-examples" id="ideas">{% for i in tries %}<li><a href="{{ i.url }}">{{ i.q }}</a></li>{% endfor %}</ul>

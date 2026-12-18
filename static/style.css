@@ -2007,3 +2007,18 @@ details.admin-add > form { margin-top: 8px; max-width: 420px; }
 .waitroom ul.wr-menu { list-style: none; padding-left: 0; }
 .waitroom ul.wr-menu li { padding: 0.15em 0; }
 .waitroom ul.wr-menu li::before { content: "\2022\00a0\00a0"; }
+
+/* Craigslist-style front page (dev, 2026-12-17) */
+.home-cl { text-align: left; margin-top: 3vh; }
+.home-cl .home-find, .home-cl .home-headline, .home-cl .home-count, .home-cl .home-prompt { text-align: center; }
+.home-cl .home-find { font-size: 1.6em; margin: 0 0 0.2em; }
+.home-cl .home-headline { margin: 0 0 0.4em; }
+.cl-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0 14px; margin: 1.2em 0 0; align-items: start; }
+.cl-sec { margin: 0 0 12px; }
+.cl-head { font-size: 13px; font-weight: bold; text-transform: none; letter-spacing: 0; margin: 0 0 4px; padding: 2px 6px; background: #e6e6e6; border: 0; }
+.cl-links { list-style: none; margin: 0; padding: 0 6px; max-width: none; font-size: 13px; line-height: 1.55; }
+.cl-links li { margin: 0; }
+.cl-links a { text-decoration: none; }
+.cl-links a:hover { text-decoration: underline; }
+@media (max-width: 820px) { .cl-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 520px) { .cl-grid { grid-template-columns: 1fr; } }

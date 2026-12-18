@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-MENU = ["/more", "/about", "/support"]   # Leaderboards are under Research (owner, 2026-11-28); the logo goes home
+MENU = ["/about", "/support"]   # the Research menu moved to the front page grid (owner, 2026-12-17); the logo goes home
 CHECKED = MENU + ["/boards"]
 
 
@@ -58,7 +58,6 @@ def test_home_page_has_the_same_menu_and_width():
     assert home == about and home[1] == '<body class="wide contained">'
 
 
-def test_leaderboards_are_in_the_research_menu():
-    src = (__import__("pathlib").Path(__file__).resolve().parent.parent / "templates" / "base.html").read_text()
-    research = src[src.index('<span class="nav-drop-head">Research</span>'):].split("<hr")[0]
-    assert '<a href="/boards">Leaderboards</a>' in research
+def test_leaderboards_are_on_the_front_page_grid():
+    src = (__import__("pathlib").Path(__file__).resolve().parent.parent / "templates" / "index.html").read_text()
+    assert '("/boards"' in src or 'href="/boards"' in src      # the Research menu's items live in the front page grid (owner, 2026-12-17)

@@ -89,7 +89,7 @@
 <nav class="site-nav" aria-label="Site">
 {#- The same menu on every page, the home page included (owner, 2026-10-23; CLAUDE.md). The logo is the way home. #}
 {#- Owner, 2026-11-28: Leaderboards moved under Research. #}
-{%- set nav_items = [("/more", "Research"), ("/about", "About"), ("/support", "Support FURP")] %}
+{%- set nav_items = [("/about", "About"), ("/support", "Support FURP")] %}
 {%- for href, label in nav_items %}
 {%- if href == "/about" %}
 <details class="nav-drop{% if nav_current == href %} active{% endif %}"><summary>{{ label }}</summary>
