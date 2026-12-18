@@ -24,6 +24,6 @@ def test_error_templates_skip_tag_and_about_keeps_it():
         resp = main.render(req, name, status_code=code)
         html = resp.body.decode()
         assert resp.status_code == code
-        assert "googletagmanager" not in html and "ga.js" not in html, name
+        assert "googletagmanager" not in html and "ga.js" not in html and "m.js" not in html, name
     r = _client().get("/about")
-    assert r.status_code == 200 and "googletagmanager" in r.text
+    assert r.status_code == 200 and "data-ga-id" in r.text

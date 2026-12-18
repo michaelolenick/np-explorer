@@ -21,11 +21,6 @@
     and Analytics records the page as "(not set)" (2026-10-22). -#}
 <title>{% block title %}{{ full_title }}{% endblock %}</title>
 <meta name="description" content="{{ description }}">
-{%- if ga_id is defined and ga_id and include_analytics|default(true) %}
-<!-- Google tag (gtag.js). The setup lines are in /static/ga.js: the CSP allows no inline scripts. -->
-<script async src="https://www.googletagmanager.com/gtag/js?id={{ ga_id }}"></script>
-<script src="/static/ga.js{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" data-ga-id="{{ ga_id }}"></script>
-{%- endif %}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {%- if page_path is defined %}
 {#- Shared links keep the query (a search, a filter, a page) so the recipient sees the same thing; the canonical
@@ -64,7 +59,9 @@
 {% if turnstile_site_key is defined and turnstile_site_key() %}<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 {% endif %}<script src="/static/nav.js{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" defer></script>
 <script src="/static/progress.js{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" defer></script>
-<script src="/static/hv.js{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" defer></script>
+{%- if include_analytics|default(true) %}
+<script src="/static/m.js{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" defer{% if ga_id is defined and ga_id %} data-ga-id="{{ ga_id }}"{% endif %}></script>
+{%- endif %}
 {%- if scripts is defined %}
 {%- for src in scripts %}
 <script src="{{ src }}{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" defer></script>

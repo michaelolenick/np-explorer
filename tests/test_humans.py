@@ -45,7 +45,7 @@ def test_rejects_too_soon_no_interaction_bots_and_repeats(monkeypatch):
     assert not humans.accept("8.8.8.8", UA, HDR, beacon(p="nope"))
     assert not humans.accept("8.8.8.8", UA, HDR, beacon(i="zz"))
     assert humans.accept("8.8.8.8", UA, HDR, beacon())
-    assert not humans.accept("8.8.8.8", UA, HDR, beacon())                             # the same page view twice counts once
+    assert humans.accept("8.8.8.8", UA, HDR, beacon())                                 # the same page view twice: same verdict, counted once
     assert sum(humans._seen.values()) == 1
 
 
@@ -62,7 +62,7 @@ def test_unique_humans_by_hash_and_no_raw_ip(monkeypatch):
 
 def test_rate_limit_and_bounded_buffer(monkeypatch):
     fresh(monkeypatch)
-    ok = sum(humans.accept("8.8.8.8", UA, HDR, beacon(i=f"{i:016x}", p=f"/p{i}")) for i in range(100))
+    ok = sum(humans.accept("8.8.8.8", UA, HDR, beacon(i=f"{i:016x}", p=f"/p{i}")) for i in range(300))
     assert ok == humans.PER_VISITOR_PER_MIN
     fresh(monkeypatch)
     monkeypatch.setattr(humans, "MAX_KEYS", 5)
@@ -79,15 +79,15 @@ def test_referrer_and_country_cleaning():
     assert humans._page("/a/b/?q=1#z") == "/a/b" and humans._page("a") is None and humans._page("/" + "x" * 200) is None
 
 
-def test_beacon_endpoint_is_always_204_and_off_outside_prod(monkeypatch):
-    monkeypatch.setattr(humans, "ENABLED", False)
+def test_beacon_endpoint_is_always_204_and_off_outside_prod():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     app = FastAPI()
     app.include_router(humans.router)
     c = TestClient(app)
-    assert c.post("/_hv", content="not json").status_code == 204
-    assert c.post("/_hv", content='{"i":"abcdef0123456789","p":"/","a":"c","t":9000}').status_code == 204
+    assert not humans.ENABLED                                           # tests run as dev: nothing is collected
+    assert c.post("/_m", content="not json").status_code == 204
+    assert c.post("/_m", content='{"i":"abcdef0123456789","p":"/","a":"c","t":9000}').status_code == 204
 
 
 def test_email_text_shape():
@@ -103,3 +103,19 @@ def test_email_text_shape():
     assert "120 verified human visitors" in s
     assert body.splitlines()[0].startswith("120 verified")               # summary on top
     assert "GA4 users: n/a" in body and "/admin#visitors" in body and "1. /  (80)" in body
+
+
+def test_verdict_is_200_only_for_a_counted_visit(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    fresh(monkeypatch)
+    monkeypatch.setattr(humans, "ENABLED", True)
+    app = FastAPI()
+    app.include_router(humans.router)
+    c = TestClient(app, headers={"user-agent": UA}, client=("8.8.8.8", 5000))
+    good = '{"i":"abcdef0123456789","p":"/","a":"c","t":9000}'
+    assert c.post("/_m", content='{"i":"abcdef0123456789","p":"/","a":"c","t":900}').status_code == 204      # too early: no verdict yet
+    assert c.post("/_m", content=good).status_code == 200
+    assert c.post("/_m", content=good).status_code == 200                                                      # repeat: same verdict, one count
+    assert sum(humans._seen.values()) == 1
+    assert TestClient(app, headers={"user-agent": "curl/8"}, client=("8.8.4.4", 5000)).post("/_m", content=good).status_code == 204

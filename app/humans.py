@@ -1,20 +1,10 @@
-"""Verified human visitors: one honest daily number (owner, 2026-12-18).
+"""Verified human visitors: the server decides who counts (admin page, "Real visitors", describes the rules).
 
-GA4 showed ~1.5M weekly "active users", flat around the clock and mostly from a few countries: bots. This counts a visitor as a
-person only if (a) the page loaded and ran static/hv.js, (b) the page stayed open 5+ seconds, and (c) the visitor scrolled, clicked,
-touched or pressed a key. Then hv.js sends ONE beacon (POST /_hv) for that page view.
-
-What is stored: per UTC day, a count of unique humans (a keyed hash of IP + user agent, the key being a random salt that exists for
-that day only and is deleted at the daily rollup), human page views, and counts by page, country (Cloudflare's CF-IPCountry header)
-and referrer domain. No raw IP, no user agent, no cookie id is stored or logged. The beacon never touches the database inside the
-request: events go to an in-memory buffer that a background thread writes every few seconds, one batch per process.
-
-Limits, stated plainly: a bot that runs a real browser AND scrolls or clicks for 5 seconds still counts; this removes the bulk of the
-scripted traffic, it does not prove personhood. Counting runs on production only (APP_ENV=prod), so dev never mixes in.
-
-Beside it the nightly rollup (scripts/hv_rollup.py) pulls Cloudflare's daily totals through the GraphQL Analytics API. The Free plan
-has no bot score, so "Cloudflare likely human" is its `visits` measure: successful HTML page views by real browsers (not verified
-bots, not cached assets), a proxy and not a person count. GA4 has no credentials here, so that column stays n/a.
+The page script (static/m.js) only reports signals to POST /_m; this module holds every threshold and answers 200 when a page view
+counts as a person. That verdict is also what lets the page script load Google's tags. Stored per UTC day: counts, a keyed hash of
+IP + user agent (key = a random salt deleted at the daily rollup, no raw IP anywhere), pages, countries, referrer domains. Nothing in
+the request touches the database: events are buffered and written by a background thread. The Cloudflare cross-check and the
+rollup live below. Production only (APP_ENV=prod).
 """
 
 from __future__ import annotations
@@ -45,7 +35,7 @@ ENABLED = analytics.ENABLED and _SITE in ("furp.org", "www.furp.org")
 FLUSH_EVERY = 10            # seconds
 MIN_MS = 4500               # the page was open at least ~5 s (the script waits 5 s; a little slack for timer jitter)
 MAX_MS = 24 * 3600 * 1000
-PER_VISITOR_PER_MIN = 40    # beacons per hash per minute (a person sends one per page view)
+PER_VISITOR_PER_MIN = 120   # signals per hash per minute
 MAX_KEYS = 30000            # buffered distinct (day, kind, key) counters per process: a hostile spray of paths cannot grow it
 ACTS = {"s", "c", "k", "t"}
 _HEX = re.compile(r"^[0-9a-f]{8,32}$")
@@ -142,7 +132,7 @@ def accept(ip: str | None, ua: str, headers, data: dict, now: float | None = Non
         if r[1] > PER_VISITOR_PER_MIN:
             return False
         if pid in _pv_ids:
-            return False
+            return True                                  # already counted: same verdict, no second count
         if len(_pv_ids) > 100000:
             for k in [k for k, t in _pv_ids.items() if now - t > 600]:
                 del _pv_ids[k]
@@ -194,9 +184,9 @@ def flush() -> int:
     return len(seen)
 
 
-@router.post("/_hv", include_in_schema=False)
+@router.post("/_m", include_in_schema=False)
 async def beacon(request: Request):
-    """The human-visitor beacon. Always 204, whatever happens: a visitor never sees an error from it."""
+    """Client signals in, one verdict out: 200 when the server counts this page view as a person, else 204. Never an error."""
     try:
         if ENABLED:
             body = (await request.body())[:600]
@@ -204,7 +194,8 @@ async def beacon(request: Request):
                 await run_in_threadpool(_load_salt)
             data = json.loads(body.decode("utf-8", "ignore"))
             if isinstance(data, dict):
-                accept(request.client.host if request.client else None, request.headers.get("user-agent", ""), request.headers, data)
+                if accept(request.client.host if request.client else None, request.headers.get("user-agent", ""), request.headers, data):
+                    return Response("1", media_type="text/plain")
     except Exception:  # noqa: BLE001
         pass
     return Response(status_code=204)

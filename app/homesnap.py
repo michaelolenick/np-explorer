@@ -47,7 +47,7 @@ SESSION_COOKIES = ("furp_session", "furp_admin", "furp_oauth_state")     # same 
 HEADER = "x-np-home-snapshot"        # marks the response for app/edgecache.py, which swaps it for CACHE_CONTROL
 CACHE_CONTROL = "public, max-age=60, s-maxage=300, stale-while-revalidate=600, stale-if-error=86400"   # keep in step with deploy/nginx/furp.org
 MUST_HAVE = ('class="cl-grid"', 'name="q"', 'href="/about"', "</html>")   # a page without these is not published
-INPUT_GLOBS = ("templates/index.html", "templates/base.html", "templates/_*.html", "static/style.css", "static/site.js", "static/hv.js")
+INPUT_GLOBS = ("templates/index.html", "templates/base.html", "templates/_*.html", "static/style.css", "static/site.js", "static/m.js")
 
 
 def _p(name: str) -> Path:
