@@ -90,7 +90,8 @@ def test_referrer_and_country_cleaning():
     assert humans._page("/a/b/?q=1#z") == "/a/b" and humans._page("a") is None and humans._page("/" + "x" * 200) is None
 
 
-def test_beacon_endpoint_is_always_204_and_off_outside_prod():
+def test_beacon_endpoint_is_always_204_and_off_outside_prod(monkeypatch):
+    monkeypatch.setattr(humans, "ENABLED", False)
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     app = FastAPI()
