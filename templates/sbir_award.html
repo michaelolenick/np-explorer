@@ -1,0 +1,21 @@
+{% set page_path = "/sbir/award/" ~ a.aid %}
+{% set comment_key = ("sbiraward", a.aid) %}
+{% set page_title = (a.title or "SBIR award") ~ ": " ~ a.company %}
+{% set page_description = a.company ~ " received " ~ (a.amount | money) ~ " from " ~ a.agency ~ " (" ~ (a.phase or "") ~ " " ~ (a.program or "") ~ ", " ~ (a.year or "") ~ ")." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/sbir">Defense and research awards (SBIR and STTR)</a></p>
+<h1>{{ a.title or "Untitled award" }}</h1>
+<dl class="facts"><dt>Amount</dt><dd>{{ a.amount | money }} <span class="muted">{{ a.phase or "" }} {{ a.program or "" }}, {{ a.year or "" }}</span></dd>
+<dt>Company</dt><dd><a href="{{ sbm.firm_url(a.fkey) }}">{{ a.company }}</a>{% if f %} <span class="muted">{{ f.awards | num }} awards, {{ f.total | money }} in all</span>{% endif %}</dd>
+<dt>Agency</dt><dd>{{ a.agency }}{% if a.branch %}, {{ a.branch }}{% endif %}</dd>
+{% if a.contract %}<dt>Contract or grant number</dt><dd>{{ a.contract }}</dd>{% endif %}
+{% if a.tracking %}<dt>Agency tracking number</dt><dd>{{ a.tracking }}</dd>{% endif %}
+{% if a.award_date %}<dt>Award date</dt><dd>{{ a.award_date }}{% if a.end_date %} to {{ a.end_date }}{% endif %}</dd>{% endif %}
+{% if a.solicitation or a.topic %}<dt>Solicitation and topic</dt><dd>{{ a.solicitation or "" }} {{ a.topic or "" }}</dd>{% endif %}
+<dt>Official record</dt><dd><a href="{{ sbm.sbir_search_url(a.contract or a.title) }}" rel="noopener">Find this award on SBIR.gov &#8599;</a></dd>
+</dl>
+<p class="muted">{{ sbm.SOURCE }}</p>
+{% endblock %}

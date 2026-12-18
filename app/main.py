@@ -1725,6 +1725,10 @@ from app import ucmr as ucmr_mod  # noqa: E402  (EPA UCMR drinking water testing
 app.include_router(ucmr_mod.router)                       # /water, /water/system/<pwsid>
 from app import spectrum as spectrum_mod  # noqa: E402  (FCC radio licenses: app/spectrum.py)
 app.include_router(spectrum_mod.router)                   # /spectrum, /spectrum/license/<usi>, /spectrum/licensee/<key>
+from app import sbir as sbir_mod  # noqa: E402  (SBIR and STTR awards: app/sbir.py)
+app.include_router(sbir_mod.router)                       # /sbir, /sbir/firm/<key>, /sbir/award/<id>
+from app import sam as sam_mod  # noqa: E402  (SAM.gov entity registrations: app/sam.py)
+app.include_router(sam_mod.router)                        # /federal-contractors, /federal-contractors/<uei>
 from app import epa as epa_mod  # noqa: E402  (EPA environmental enforcement, ECHO: app/epa.py)
 app.include_router(epa_mod.router)                        # /epa, /epa/search, /epa/facility/<id>, /epa/case/<id>, /epa/company/<name>
 from app import press as press_mod  # noqa: E402  (press-release repository: app/press.py, loader/press.py)

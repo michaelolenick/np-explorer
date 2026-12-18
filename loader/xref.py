@@ -81,7 +81,7 @@ NAME_COLS = ["kind", "key", "ref", "name", "core", "state", "city", "zip5", "str
 # One record per name and state in these kinds (a second record with the same name is a different, ambiguous match);
 # a company has several registrations, PACs, UEIs and lobbying ids, so those kinds allow up to MULTI per name and state.
 UNIQUE_KINDS = ("org", "formd", "adv", "college", "f5500_sponsor", "recallfirm", "op_payer", "op_recipient", "ipo_company",
-                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif", "f5500_provider", "fdic_bank", "cms_nh", "cms_hospital", "cms_company", "fda_firm", "ob_applicant", "ct_sponsor", "nhtsa_mfr", "ucmr_system", "fcc_licensee")
+                "pat_assignee", "tm_owner", "sl_issuer", "contractor", "fara_principal", "ipo_underwriter", "epa_defendant", "ferc_party", "gleif", "f5500_provider", "fdic_bank", "cms_nh", "cms_hospital", "cms_company", "fda_firm", "ob_applicant", "ct_sponsor", "nhtsa_mfr", "ucmr_system", "fcc_licensee", "sbir_firm", "sam_entity")
 MULTI_KINDS = ("epa_facility", "biz", "lda_client", "lda_registrant", "fec_committee", "fed", "fara_registrant")
 MULTI = 12
 STATE_RE = re.compile(r"^[A-Z]{2}$")
@@ -422,6 +422,18 @@ def c_fcc_licensee(conn, cur, n):
     return [_rec("fcc_licensee", r[0], r[1], r[2]) for r in rows], (rows[-1][0] if rows else None)
 
 
+def c_sbir_firm(conn, cur, n):
+    """Companies with SBIR and STTR awards (loader/sbir.py), one per UEI or normalized name and state; matched by exact name plus state, same street and ZIP, and UEI."""
+    rows = conn.execute("SELECT fkey, name, state, city, zip, street FROM sbir.firms WHERE fkey > %s AND name IS NOT NULL ORDER BY fkey LIMIT %s", (cur or "", n)).fetchall()
+    return [_rec("sbir_firm", r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows], (rows[-1][0] if rows else None)
+
+
+def c_sam_entity(conn, cur, n):
+    """Organizations with an active SAM.gov registration (loader/sam.py), one per UEI; street and ZIP only for entities that are not sole proprietorships."""
+    rows = conn.execute("SELECT uei, name, state, city, zip, street FROM sam.entities WHERE uei > %s AND status = 'A' AND name IS NOT NULL ORDER BY uei LIMIT %s", (cur or "", n)).fetchall()
+    return [_rec("sam_entity", r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows], (rows[-1][0] if rows else None)
+
+
 def c_f5500_provider(conn, cur, n):
     """Service providers named on Form 5500 Schedule C, one per EIN (loader/form5500_detail.py); the EIN joins them to nonprofits."""
     rows = conn.execute("SELECT ein, name, state FROM form5500_provider_totals WHERE ein > %s ORDER BY ein LIMIT %s", (cur or "", n)).fetchall()
@@ -480,6 +492,8 @@ COLLECTORS = [
     ("collect:nhtsa_mfr", "nhtsa_mfr", "nhtsa.manufacturers", c_nhtsa_mfr, True),
     ("collect:ucmr_system", "ucmr_system", "ucmr.systems", c_ucmr_system, True),
     ("collect:fcc_licensee", "fcc_licensee", "fcc.licensees", c_fcc_licensee, True),
+    ("collect:sbir_firm", "sbir_firm", "sbir.firms", c_sbir_firm, True),
+    ("collect:sam_entity", "sam_entity", "sam.entities", c_sam_entity, True),
     ("collect:f5500_provider", "f5500_provider", "form5500_provider_totals", c_f5500_provider, True),
 ]
 
@@ -918,6 +932,24 @@ l_import_pension_funds = _import("""
     FROM pension_fund_matches m WHERE m.key IS NOT NULL ON CONFLICT DO NOTHING""", ("pension_fund_matches",))
 
 
+def _uei_links(conn, since, limit, linker):
+    """The same Unique Entity ID (EXACT): SBIR companies and SAM.gov registrants to USAspending recipients, and SBIR companies to SAM.gov registrants."""
+    n = 0
+    if _has(conn, "sbir.firms") and _has(conn, "fed_recipient_names"):
+        n += conn.execute(INSERT + """SELECT 'sbir_firm', f.fkey, f.name, f.state, 'fed', f.uei, r.name, 'UEI (EXACT)', %(linker)s FROM sbir.firms f
+                                      JOIN fed_recipient_names r ON r.uei = f.uei WHERE f.uei IS NOT NULL ON CONFLICT DO NOTHING""", {"linker": linker}).rowcount
+    if _has(conn, "sam.entities") and _has(conn, "fed_recipient_names"):
+        n += conn.execute(INSERT + """SELECT 'sam_entity', e.uei, e.name, e.state, 'fed', e.uei, r.name, 'UEI (EXACT)', %(linker)s FROM sam.entities e
+                                      JOIN fed_recipient_names r ON r.uei = e.uei WHERE e.status = 'A' ON CONFLICT DO NOTHING""", {"linker": linker}).rowcount
+    if _has(conn, "sbir.firms") and _has(conn, "sam.entities"):
+        n += conn.execute(INSERT + """SELECT 'sbir_firm', f.fkey, f.name, f.state, 'sam_entity', e.uei, e.name, 'UEI (EXACT)', %(linker)s FROM sbir.firms f
+                                      JOIN sam.entities e ON e.uei = f.uei WHERE f.uei IS NOT NULL AND e.status = 'A' ON CONFLICT DO NOTHING""", {"linker": linker}).rowcount
+    return n, "done"
+
+
+l_import_uei = _uei_links
+
+
 # --- interests: records to category keys (dst_kind 'interest'), peers share a key ---------------------------------
 
 # A common topic vocabulary across the taxonomies, so an NTEE health charity, a client lobbying on health issues,
@@ -1171,6 +1203,7 @@ LINKERS = [
     Linker("import_sec_company_links", l_import_sec_company_links, "sec", "lda_client, fec_committee", "the SEC loader's company matches", by="import"),
     Linker("import_college_orgs", l_import_college_orgs, "college", "org", "the colleges loader's nonprofit matches (college_orgs)", by="import"),
     Linker("import_pension_funds", l_import_pension_funds, "pension_fund", "adv_fund, formd_offering", "the pensions loader's fund matches", by="import"),
+    Linker("import_uei", l_import_uei, "sbir_firm, sam_entity", "fed, sam_entity", "the same Unique Entity ID (EXACT)", by="import"),
     Linker("interest_ntee", l_ntee, "org", "interest", "the organization's NTEE code and its major group's topic", by="key", batch=50000),
     Linker("interest_furp", l_furp_fields, "org", "interest", "the organization's FURP topics (from its 990 text)", by="key", batch=50000),
     Linker("interest_lda", l_lda_issues, "lda_client", "interest", "the issues a client lobbied on, and their topics", by="key", batch=2000),

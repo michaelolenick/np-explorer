@@ -1,0 +1,26 @@
+{% set page_path = "/sbir/firm/" ~ f.fkey %}
+{% set comment_key = ("sbirfirm", f.fkey) %}
+{% set page_title = f.name ~ ": SBIR and STTR awards" %}
+{% set page_description = f.name ~ (", " ~ f.state if f.state else "") ~ " has won " ~ f.awards ~ " SBIR and STTR awards worth " ~ (f.total | money) ~ " from " ~ f.first_year ~ " to " ~ f.last_year ~ "." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/sbir">Defense and research awards (SBIR and STTR)</a></p>
+<h1>{{ f.name }}</h1>
+<dl class="facts"><dt>SBIR and STTR money</dt><dd>{{ f.total | money }} <span class="muted">in {{ f.awards | num }} awards ({{ f.phase1 | num }} Phase I {{ f.total_p1 | money }}, {{ f.phase2 | num }} Phase II {{ f.total_p2 | money }}), {{ f.first_year }} to {{ f.last_year }}{% if f.total_3y %}; {{ f.total_3y | money }} in the last three years{% endif %}</span></dd>
+<dt>Agencies</dt><dd>{% for a in by_agency %}{{ a.agency }} {{ a.total | money }}{% if not loop.last %}; {% endif %}{% endfor %}</dd>
+<dt>Where</dt><dd>{% if f.street and not f.sole %}{{ f.street }}, {% endif %}{{ f.city or "" }}{% if f.city and f.state %}, {% endif %}{{ f.state or "" }} {{ f.zip or "" }}</dd>
+{% if f.uei %}<dt>Unique Entity ID (UEI)</dt><dd>{{ f.uei }}</dd>{% endif %}
+{% if f.employees is not none %}<dt>Employees</dt><dd>{{ f.employees | num }}</dd>{% endif %}
+{% if f.hubzone or f.disadvantaged or f.woman %}<dt>Reported as</dt><dd>{% if f.hubzone %}HUBZone-owned {% endif %}{% if f.disadvantaged %}socially and economically disadvantaged-owned {% endif %}{% if f.woman %}woman-owned{% endif %}</dd>{% endif %}
+{% if f.website %}<dt>Website</dt><dd>{{ f.website }}</dd>{% endif %}
+<dt>Official record</dt><dd><a href="{{ sbm.sbir_search_url(f.name) }}" rel="noopener">Search this company on SBIR.gov &#8599;</a>{% if fed %} &middot; <a href="/federal-spending/recipient/{{ fed }}">All federal grants and contracts to this company (USAspending)</a>{% endif %}{% if f.uei %} &middot; <a href="/federal-contractors/{{ f.uei }}">Federal contractor registration (SAM.gov)</a>{% endif %}</dd>
+</dl>
+{% set xo_kind, xo_key = "sbir_firm", f.fkey %}{% include "_xlinks_out.html" %}
+<h2>By year</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Year</th><th class="n">Awarded</th><th class="n">Awards</th></tr></thead><tbody>{% for y in by_year %}<tr><td>{{ y.year }}</td><td class="n">{{ y.total | money }}</td><td class="n">{{ y.n | num }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>Awards</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th class="n">Amount</th><th>Title</th><th>Agency</th><th>Phase</th><th>Year</th></tr></thead><tbody>{% for a in awards %}<tr><td class="n">{{ a.amount | money }}</td><td><a href="/sbir/award/{{ a.aid }}">{{ a.title or "Untitled" }}</a></td><td>{{ a.agency }}{% if a.branch %}, {{ a.branch }}{% endif %}</td><td>{{ a.phase or "" }} {{ a.program or "" }}</td><td>{{ a.year or "" }}</td></tr>{% endfor %}</tbody></table></div>{% if f.awards > 300 %}<p class="muted">The 300 most recent of {{ f.awards | num }} awards.</p>{% endif %}
+<p class="muted">{{ sbm.SOURCE }}</p>
+{% endblock %}

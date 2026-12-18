@@ -1,0 +1,23 @@
+{% set page_title = "Federal contractor registry: organizations registered to do business with the U.S. government (SAM.gov)" %}
+{% set page_path = "/federal-contractors" %}
+{% set page_description = "Search the SAM.gov registry of organizations doing business with the federal government: legal name, UEI, CAGE code, address, registration status and dates, business types and NAICS codes." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Federal contractor registry (SAM)</h1>
+<p>{{ totals.entities | num }} organizations have registered in SAM.gov to do business with the federal government, {{ totals.active | num }} with an active registration: legal name, Unique Entity ID (UEI), CAGE code, address, registration dates, business types (small business, woman owned, veteran owned, 8(a), HUBZone and more) and NAICS codes. Each registration links to the federal contracts and grants that organization has received, its SBIR awards, its SEC filings and the other records elsewhere on FURP.</p>
+<form method="get" action="/federal-contractors"><input type="search" name="q" value="{{ q }}" placeholder="Name, UEI or CAGE code" maxlength="120"> <input name="state" value="{{ state }}" maxlength="2" size="2" placeholder="ST"> <input name="naics" value="{{ naics }}" maxlength="6" size="6" placeholder="NAICS"> <label><input type="checkbox" name="all" value="1"{% if all %} checked{% endif %}> include expired</label> <button>Search</button></form>
+{% if found is not none %}
+{% if found.entities %}<div class="scroll"><table class="sortable"><thead><tr><th class="n">Federal awards (USAspending)</th><th>Organization</th><th>Status</th><th>CAGE</th><th>NAICS</th><th>City</th><th>State</th></tr></thead><tbody>{% for e in found.entities %}<tr><td class="n">{{ e.total | money if e.total else "" }}</td><td><a href="/federal-contractors/{{ e.uei }}">{{ e.name }}</a></td><td>{{ sm.status_label(e.status) }}{% if e.expires %} <span class="muted">to {{ e.expires }}</span>{% endif %}</td><td>{{ e.cage or "" }}</td><td>{{ e.naics or "" }}</td><td>{{ e.city or "" }}</td><td>{{ e.state or "" }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="muted">Nothing found.</p>{% endif %}
+{% else %}
+<h2>Leaderboards</h2>
+<ul>{% for b in boards.BOARDS if b.group == "sam" %}<li><a href="/boards/{{ b.slug }}">{{ b.title }}</a> <span class="muted">&ldquo;{{ b.subtitle }}&rdquo;</span></li>{% endfor %}</ul>
+<h2>Registered organizations receiving the most federal money</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th class="n">Federal awards since fiscal 2007</th><th>Organization</th><th class="n">Awards</th><th>City</th><th>State</th></tr></thead><tbody>{% for e in top %}<tr><td class="n">{{ e.total | money }}</td><td><a href="/federal-contractors/{{ e.uei }}">{{ e.name }}</a></td><td class="n">{{ e.n_awards | num }}</td><td>{{ e.city or "" }}</td><td>{{ e.state or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>Active registrations by state</h2>
+<p>{% for s in states %}<a href="/federal-contractors?state={{ s.state }}">{{ s.state }}</a> {{ s.n | num }}{% if not loop.last %} &middot; {% endif %}{% endfor %}</p>
+{% endif %}
+<p class="muted">{{ sm.SOURCE }} Extract of {{ totals.source_date or "" }}. Federal award totals are USAspending prime awards matched by UEI, see <a href="/federal-spending">federal grants and contracts</a>.</p>
+{% endblock %}

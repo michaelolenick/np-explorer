@@ -298,6 +298,18 @@ FCC_LICENSE_SQL = """
 SELECT usi::text, NULL::text AS xkey, coalesce(grant_date, expired) AS moddate, usi::text AS sk FROM fcc.licenses WHERE status = 'A'
 """
 
+SBIR_FIRM_SQL = """
+SELECT fkey, fkey AS xkey, make_date(last_year::int, 12, 31) AS moddate, fkey AS sk FROM sbir.firms
+"""
+
+SBIR_AWARD_SQL = """
+SELECT aid, NULL::text AS xkey, coalesce(award_date, make_date(year::int, 12, 31)) AS moddate, aid AS sk FROM sbir.awards
+"""
+
+SAM_SQL = """
+SELECT uei, uei AS xkey, updated AS moddate, uei AS sk FROM sam.entities
+"""
+
 F5500_SPONSOR_SQL = """
 SELECT ein, ein AS xkey, make_date(last_year::int, 12, 31) AS moddate, ein AS sk FROM form5500_sponsors WHERE ein ~ '^[0-9]{9}$'
 """
@@ -414,12 +426,18 @@ KINDS = [
          fallback="SELECT max(loaded)::date FROM fcc.loads"),
     Kind("spectrum-licenses", FCC_LICENSE_SQL, lambda r: f"/spectrum/license/{r[0]}", requires=("fcc.licenses",),
          fallback="SELECT max(loaded)::date FROM fcc.loads"),
+    Kind("sbir-firms", SBIR_FIRM_SQL, lambda r: "/sbir/firm/" + quote(r[0], safe=""), requires=("sbir.firms",), xkind="sbir_firm",
+         fallback="SELECT max(loaded)::date FROM sbir.loads"),
+    Kind("sbir-awards", SBIR_AWARD_SQL, lambda r: f"/sbir/award/{r[0]}", requires=("sbir.awards",),
+         fallback="SELECT max(loaded)::date FROM sbir.loads"),
+    Kind("federal-contractors", SAM_SQL, lambda r: f"/federal-contractors/{r[0]}", requires=("sam.entities",), xkind="sam_entity",
+         fallback="SELECT max(loaded)::date FROM sam.loads"),
     Kind("form5500-name", F5500_NAME_SQL, lambda r: "/form5500/name/" + quote(r[0], safe=":"), requires=("form5500_names",),
          xkind="f5500_person", fallback="SELECT max(loaded)::date FROM form5500_files"),
     Kind("categories-formd", CATEGORY_SQL, _cat_path, requires=("formd_taxonomy",),
          fallback="SELECT max(filing_date) FROM sec_formd"),
 ]
 
-STATIC = ["/care", "/devices", "/orangebook", "/trials", "/nhtsa", "/water", "/spectrum", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
+STATIC = ["/care", "/devices", "/orangebook", "/trials", "/nhtsa", "/water", "/spectrum", "/sbir", "/federal-contractors", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
           "/ipos/by/year", "/ipos/by/state", "/ipos/by/industry", "/ipos/by/incorporation",
           "/federal-spending"]

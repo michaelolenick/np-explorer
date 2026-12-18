@@ -23,6 +23,8 @@ SOURCES = {
     "fdic_bank": ("FDIC-insured banks", "FDIC-insured bank", lambda k: f"/banks/{k}"),
     "nhtsa_mfr": ("Vehicle safety (NHTSA)", "Vehicle, equipment or tire maker with recalls and complaints", lambda k: "/nhtsa/manufacturer/" + quote(k, safe="")),
     "fcc_licensee": ("Radio licenses (FCC)", "Organization holding FCC radio licenses", lambda k: "/spectrum/licensee/" + quote(k, safe="")),
+    "sbir_firm": ("SBIR and STTR awards", "Company with SBIR and STTR awards", lambda k: "/sbir/firm/" + quote(k, safe="")),
+    "sam_entity": ("Federal contractor registry (SAM.gov)", "Organization registered in SAM.gov", lambda k: "/federal-contractors/" + quote(k, safe="")),
     "ucmr_system": ("Drinking water testing (EPA UCMR)", "Public water system tested for PFAS and other contaminants", lambda k: "/water/system/" + quote(k, safe="")),
     "ct_sponsor": ("Clinical trials (ClinicalTrials.gov)", "Sponsor of clinical trials", lambda k: "/trials/sponsor/" + quote(k, safe="")),
     "ob_applicant": ("Drug patents (FDA Orange Book)", "Holder of drug applications and patents", lambda k: "/orangebook/company/" + quote(k, safe="")),

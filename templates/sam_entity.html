@@ -1,0 +1,30 @@
+{% set page_path = "/federal-contractors/" ~ e.uei %}
+{% set comment_key = ("samentity", e.uei) %}
+{% set page_title = e.name ~ ": federal contractor registration (SAM.gov)" %}
+{% set page_description = e.name ~ (", " ~ e.city ~ ", " ~ e.state if e.city and e.state else "") ~ ": SAM.gov registration " ~ sm.status_label(e.status) | lower ~ ", UEI " ~ e.uei ~ (", CAGE " ~ e.cage if e.cage else "") ~ "." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/federal-contractors">Federal contractor registry (SAM)</a></p>
+<h1>{{ e.name }}</h1>
+<dl class="facts">
+{% if t %}<dt>Federal awards</dt><dd>{{ t.total | money }} <span class="muted">in {{ t.n_awards | num }} prime awards, fiscal {{ t.first_fy }} to {{ t.last_fy }}{% if t.total_3y %}; {{ t.total_3y | money }} in the last three fiscal years{% endif %}</span> <a href="/federal-spending/recipient/{{ e.uei }}">every award</a></dd>{% endif %}
+<dt>Registration</dt><dd>{{ sm.status_label(e.status) }}{% if e.expires %} <span class="muted">expires {{ e.expires }}</span>{% endif %}{% if e.purpose %} <span class="muted">{{ sm.purpose_label(e.purpose) }}</span>{% endif %}</dd>
+<dt>Unique Entity ID (UEI)</dt><dd>{{ e.uei }}</dd>
+{% if e.cage %}<dt>CAGE code</dt><dd>{{ e.cage }}</dd>{% endif %}
+{% if e.dba %}<dt>Doing business as</dt><dd>{{ e.dba }}</dd>{% endif %}
+<dt>Where</dt><dd>{% if e.street %}{{ e.street }}, {% endif %}{{ e.city or "" }}{% if e.city and e.state %}, {% endif %}{{ e.state or "" }} {{ e.zip or "" }} {{ e.country if e.country and e.country != "USA" else "" }}</dd>
+<dt>Dates</dt><dd>{% if e.initial_reg %}first registered {{ e.initial_reg }}{% endif %}{% if e.activated %}; activated {{ e.activated }}{% endif %}{% if e.updated %}; last updated {{ e.updated }}{% endif %}{% if e.started %}; business started {{ e.started }}{% endif %}</dd>
+{% if e.structure %}<dt>Structure</dt><dd>{{ sm.structure_label(e.structure) }}{% if e.inc_state or e.inc_country %} <span class="muted">incorporated in {{ e.inc_state or "" }} {{ e.inc_country or "" }}</span>{% endif %}</dd>{% endif %}
+{% if e.biz_types %}<dt>Business types</dt><dd>{{ sm.biz_labels(e.biz_types) | join("; ") }}</dd>{% endif %}
+{% if e.naics %}<dt>Primary NAICS</dt><dd><a href="/federal-contractors?naics={{ e.naics }}">{{ e.naics }}</a>{% if e.naics_all %} <span class="muted">all: {{ sm.naics_list(e.naics_all) | join(", ") }}</span>{% endif %}</dd>{% endif %}
+{% if e.url %}<dt>Website</dt><dd>{{ e.url }}</dd>{% endif %}
+{% if sbir %}<dt>SBIR and STTR</dt><dd><a href="/sbir/firm/{{ sbir.fkey }}">{{ sbir.awards | num }} awards worth {{ sbir.total | money }}</a></dd>{% endif %}
+<dt>Official record</dt><dd><a href="{{ sm.sam_url(e.uei) }}" rel="noopener">This registration on SAM.gov &#8599;</a></dd>
+</dl>
+{% set xo_kind, xo_key = "sam_entity", e.uei %}{% include "_xlinks_out.html" %}
+{% if years %}<h2>Federal awards by fiscal year</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Fiscal year</th><th>Kind</th><th class="n">Obligated</th><th class="n">Awards</th></tr></thead><tbody>{% for y in years %}<tr><td>{{ y.fiscal_year }}</td><td>{{ "Contracts" if y.kind == "contract" else "Grants and other assistance" }}</td><td class="n">{{ y.total | money }}</td><td class="n">{{ y.n | num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<p class="muted">{{ sm.SOURCE }}</p>
+{% endblock %}

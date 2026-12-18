@@ -1,0 +1,30 @@
+{% set page_title = "SBIR and STTR awards: who gets the government's small business research money" %}
+{% set page_path = "/sbir" %}
+{% set page_description = "Every SBIR and STTR award since 1983: the companies, agencies and branches (Air Force, Army, Navy, NASA, NIH and more), phases, amounts and years, from SBIR.gov." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Defense and research awards (SBIR and STTR)</h1>
+<p>{{ totals.awards | num }} Small Business Innovation Research and Technology Transfer awards worth {{ totals.total | money }}, to {{ totals.firms | num }} companies, {{ totals.first_year }} to {{ totals.last_year }}: Department of Defense (Air Force, Army, Navy, DARPA and others), NASA, NIH, the Department of Energy, NSF and every other participating agency. Companies link to their federal contract records, SEC filings and other records elsewhere on FURP.</p>
+<form method="get" action="/sbir"><input type="search" name="q" value="{{ q }}" placeholder="Company name or contract number" maxlength="120"> <input name="state" value="{{ state }}" maxlength="2" size="2" placeholder="ST"> <select name="agency"><option value="">Any agency</option>{% for a in agency_names %}<option{% if a == agency %} selected{% endif %}>{{ a }}</option>{% endfor %}</select> <input name="year" value="{{ year or '' }}" size="4" maxlength="4" placeholder="Year"> <button>Search</button></form>
+{% if found is not none %}
+{% if found.firms %}<h2>Companies</h2><div class="scroll"><table class="sortable"><thead><tr><th>Company</th><th class="n">Total awarded</th><th class="n">Awards</th><th>Last award</th><th>City</th><th>State</th></tr></thead><tbody>{% for f in found.firms %}<tr><td><a href="{{ sbm.firm_url(f.fkey) }}">{{ f.name }}</a></td><td class="n">{{ f.total | money }}</td><td class="n">{{ f.awards | num }}</td><td>{{ f.last_year }}</td><td>{{ f.city or "" }}</td><td>{{ f.state or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if found.awards %}<h2>Awards</h2><div class="scroll"><table class="sortable"><thead><tr><th class="n">Amount</th><th>Company</th><th>Title</th><th>Agency</th><th>Phase</th><th>Year</th></tr></thead><tbody>{% for a in found.awards %}<tr><td class="n">{{ a.amount | money }}</td><td><a href="{{ sbm.firm_url(a.fkey) }}">{{ a.company }}</a></td><td><a href="/sbir/award/{{ a.aid }}">{{ a.title or "Untitled" }}</a></td><td>{{ a.agency }}{% if a.branch %}, {{ a.branch }}{% endif %}</td><td>{{ a.phase or "" }}</td><td>{{ a.year or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if not (found.firms or found.awards) %}<p class="muted">Nothing found.</p>{% endif %}
+{% else %}
+<h2>Leaderboards</h2>
+<ul>{% for b in boards.BOARDS if b.group == "sbir" %}<li><a href="/boards/{{ b.slug }}">{{ b.title }}</a> <span class="muted">&ldquo;{{ b.subtitle }}&rdquo;</span></li>{% endfor %}</ul>
+<h2>Companies with the most SBIR and STTR money</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Company</th><th class="n">Total awarded</th><th class="n">Awards</th><th>Last award</th><th>State</th></tr></thead><tbody>{% for f in top %}<tr><td><a href="{{ sbm.firm_url(f.fkey) }}">{{ f.name }}</a></td><td class="n">{{ f.total | money }}</td><td class="n">{{ f.awards | num }}</td><td>{{ f.last_year }}</td><td>{{ f.state or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>By agency</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Agency</th><th class="n">Total awarded</th><th class="n">Awards</th><th>Years</th></tr></thead><tbody>{% for a in agencies %}<tr><td><a href="/sbir?agency={{ a.agency | urlencode }}">{{ a.agency }}</a></td><td class="n">{{ a.total | money }}</td><td class="n">{{ a.awards | num }}</td><td>{{ a.first_year }} to {{ a.last_year }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>By branch (Air Force, Army, Navy and other agency branches)</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Branch</th><th>Agency</th><th class="n">Total awarded</th><th class="n">Awards</th></tr></thead><tbody>{% for a in branches %}<tr><td>{{ a.branch }}</td><td>{{ a.agency }}</td><td class="n">{{ a.total | money }}</td><td class="n">{{ a.awards | num }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>By state</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>State</th><th class="n">Total awarded</th><th class="n">Awards</th><th class="n">Companies</th></tr></thead><tbody>{% for s in states %}<tr><td><a href="/sbir?state={{ s.state }}&amp;agency=&amp;q=">{{ s.state }}</a></td><td class="n">{{ s.total | money }}</td><td class="n">{{ s.awards | num }}</td><td class="n">{{ s.firms | num }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>By year</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Year</th><th class="n">Total awarded</th><th class="n">Awards</th></tr></thead><tbody>{% for y in years %}<tr><td><a href="/sbir?year={{ y.year }}">{{ y.year }}</a></td><td class="n">{{ y.total | money }}</td><td class="n">{{ y.awards | num }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">{{ sbm.SOURCE }} Updated {{ totals.source_date or "" }}.</p>
+{% endblock %}
