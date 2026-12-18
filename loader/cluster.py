@@ -32,7 +32,7 @@ from collections import defaultdict
 
 from app.institutions import candidate_regex, care_of_candidate_regex, care_of_person, given_names_sql
 from app.names import name_parts
-from loader import consolidate, db, search_table
+from loader import boards as LB, consolidate, db, search_table
 
 COMMON_NAME_EINS = 50     # names at more EINs than this don't seed co-board pairs
 ADDRESS_GROUP_MAX = 20    # an address shared by more orgs than this (e.g. a registered agent) isn't evidence
@@ -332,16 +332,17 @@ def run(status) -> None:
         status.phase = "cluster: swap"
         # 5. Swap.
         conn.execute("SET lock_timeout = '30s'")
-        conn.execute("ALTER TABLE person_clusters RENAME TO person_clusters_old")
-        conn.execute("ALTER TABLE person_cluster_members RENAME TO person_cluster_members_old")
+        # The old tables are retired, not dropped: the leaderboard views built on them keep serving until
+        # loader.boards rebuilds them on the new tables and then drops the old ones (see loader/boards.py).
+        LB.retire_table(conn, "person_clusters")
+        LB.retire_table(conn, "person_cluster_members")
         conn.execute("ALTER TABLE person_clusters_new RENAME TO person_clusters")
         conn.execute("ALTER TABLE person_cluster_members_new RENAME TO person_cluster_members")
         conn.execute("DROP TABLE IF EXISTS person_aliases")
         conn.execute("ALTER TABLE person_aliases_new RENAME TO person_aliases")
         conn.commit()
-        # CASCADE: leaderboard views built on the old tables go too; boards.refresh() (run right after
-        # every re-cluster) rebuilds any board whose view is missing.
-        conn.execute("DROP TABLE person_clusters_old, person_cluster_members_old, cl_units, cl_map, cl_cluster, cl_cand CASCADE")
+        # Scratch tables only; never CASCADE (2026-12-18: a CASCADE here dropped seven live boards).
+        conn.execute("DROP TABLE cl_units, cl_map, cl_cluster, cl_cand")
         conn.commit()
         n = conn.execute("SELECT count(*) FROM person_clusters").fetchone()[0]
         db.progress(conn, "cluster", "done", kind="cluster", rows=n)
@@ -571,11 +572,10 @@ def slim_members(status) -> int:
             raise RuntimeError(f"slim members: row counts differ ({n_old:,} vs {n_new:,}); live table untouched")
         status.phase = "slim members: swap"
         conn.execute("SET lock_timeout = '30s'")
-        conn.execute("ALTER TABLE person_cluster_members RENAME TO person_cluster_members_fat")
+        LB.retire_table(conn, "person_cluster_members")
         conn.execute("ALTER TABLE person_cluster_members_slim RENAME TO person_cluster_members")
         conn.commit()
-        # Leaderboard views compiled against the old table go with it; rebuild them after (load.py boards).
-        conn.execute("DROP TABLE person_cluster_members_fat CASCADE")
-        conn.commit()
+        # The old (fat) table is retired, not dropped: boards built on it keep serving until load.py boards
+        # rebuilds them on the slim one and drops it (loader/boards.py, drop_retired).
     status.emit(f"slim members: {n_new:,} rows, evidence column dropped")
     return n_new

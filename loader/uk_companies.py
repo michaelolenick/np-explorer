@@ -41,7 +41,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from loader import db
+from loader import boards as LB, db
 from loader.uk_address import building_key
 from loader.recalls import core
 
@@ -323,7 +323,10 @@ def load(force: bool = False) -> None:
         conn.execute("ANALYZE uk_companies.previous_name_new")
         conn.commit()
         with conn.transaction():
-            conn.execute("DROP TABLE IF EXISTS uk_companies.company CASCADE")
+            # Retired, never CASCADE-dropped: UK boards built on it keep serving until loader.boards rebuilds them
+            # on the new table and drops the old one (2026-12-18, see loader/boards.py).
+            if conn.execute("SELECT to_regclass('uk_companies.company') IS NOT NULL").fetchone()[0]:
+                LB.retire_table(conn, "uk_companies.company")
             conn.execute("DROP TABLE IF EXISTS uk_companies.previous_name")
             conn.execute("ALTER TABLE uk_companies.company_new RENAME TO company")
             conn.execute("ALTER TABLE uk_companies.previous_name_new RENAME TO previous_name")

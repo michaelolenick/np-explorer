@@ -261,6 +261,19 @@ def check_db() -> list[Check]:
             missing = [b.slug for b in boards.visible() if b.slug not in built]
             out.append(Check("boards", "Every leaderboard is built", not missing,
                              ("not built: " + ", ".join(missing)) if missing else f"{len(built)} built", "refresh_boards", missing))
+            # Every board that was built with rows still has them (2026-12-18: a CASCADE drop emptied seven boards).
+            from loader import boards as loader_boards
+            bp = loader_boards.board_problems(conn)
+            bad = bp["missing"] + bp["empty"]
+            detail = []
+            if bad:
+                detail.append("missing or empty: " + ", ".join(bad))
+            if bp["entries_empty"]:
+                detail.append("board_entries empty")
+            if bp["retired_kept"]:
+                detail.append("retired tables kept: " + ", ".join(bp["retired_kept"]))
+            out.append(Check("boards populated", "Every built leaderboard has rows", not detail, "; ".join(detail) or "all populated",
+                             kind="data", urgent=True))      # no auto-repair: a board build at peak hours is what offpeak.py avoids
             # Daily insights pool.
             from app import ideas
             # Midnight Eastern is also when the next pool is built: the latest pool must be from today or yesterday.

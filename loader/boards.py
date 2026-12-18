@@ -9,10 +9,16 @@ and after every data load.
 
 from __future__ import annotations
 
+import contextlib
+import datetime as dt
 import hashlib
 
 from app import boards as B
 from loader import db
+
+# One build at a time: refresh_board builds into <view>__new and refresh_entries into board_entries__new, names
+# shared by every caller (nightly, health repair, one-off scripts). Session-level advisory lock, re-entrant.
+BUILD_LOCK = 778103
 
 INDEXES = ["(pos)", "(tax_year)", "(form_type)", "(state)", "(subject_kind, subject_key)", "(ein)"]
 
@@ -31,12 +37,152 @@ def _prepare(conn) -> None:
     conn.execute(f"SET pg_trgm.similarity_threshold = {B.LOOKALIKE_SIMILARITY}")
 
 
-def refresh_board(conn, board, status=None) -> int:
+@contextlib.contextmanager
+def build_lock(conn):
+    """Hold the board-build advisory lock (waits for another build to finish)."""
+    conn.execute("SELECT pg_advisory_lock(%s)", (BUILD_LOCK,))
+    try:
+        yield
+    finally:
+        with contextlib.suppress(Exception):
+            conn.rollback()
+            conn.execute("SELECT pg_advisory_unlock(%s)", (BUILD_LOCK,))
+            conn.commit()
+
+
+# --- Retiring base tables without taking boards down (2026-12-18) ---------------------------------------------
+# On 2026-12-18 the nightly re-cluster ran DROP TABLE person_clusters_old ... CASCADE, which silently dropped every
+# leaderboard materialized view built on those tables; the rebuild waits for the 19:00 Central quiet hours, so seven
+# boards were gone for about 15 hours. Rule: no job drops a table a board depends on. A job that swaps a base table
+# calls retire_table(): the old table is renamed and registered in board_pending_drops, and the old boards keep
+# serving from it. The next boards refresh rebuilds those boards on the new table (forced, because their SQL is
+# unchanged), and only then drops the old table, WITHOUT CASCADE. Anything still depending keeps the table.
+
+class BoardDependents(RuntimeError):
+    pass
+
+
+def ensure_pending(conn) -> None:
+    conn.execute("""CREATE TABLE IF NOT EXISTS board_pending_drops (
+                        table_name text PRIMARY KEY, live_name text, registered timestamptz NOT NULL DEFAULT now())""")
+
+
+def dependents(conn, tables: list[str]) -> list[str]:
+    """Views and materialized views (schema.name) whose query reads any of the given tables."""
+    rows = conn.execute("""
+        SELECT DISTINCT vn.nspname || '.' || v.relname
+        FROM pg_depend d
+        JOIN pg_rewrite r ON r.oid = d.objid AND d.classid = 'pg_rewrite'::regclass
+        JOIN pg_class v ON v.oid = r.ev_class
+        JOIN pg_namespace vn ON vn.oid = v.relnamespace
+        WHERE d.refclassid = 'pg_class'::regclass AND d.refobjid = ANY(%s::regclass[]) AND v.oid <> d.refobjid
+        ORDER BY 1""", (list(tables),)).fetchall()
+    return [r[0] for r in rows]
+
+
+def assert_no_board_dependents(conn, tables: list[str]) -> None:
+    """Raise before a DROP that would take a view with it (never use CASCADE instead)."""
+    deps = dependents(conn, tables)
+    if deps:
+        raise BoardDependents(f"refusing to drop {', '.join(tables)}: views depend on it: {', '.join(deps)}")
+
+
+def _qualified(conn, name: str) -> str:
+    row = conn.execute("SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                       "WHERE c.oid = to_regclass(%s)", (name,)).fetchone()
+    if not row:
+        raise ValueError(f"no such table: {name}")
+    return row[0]
+
+
+def retire_table(conn, live: str, stamp: str | None = None) -> str:
+    """Rename `live` to <name>_old_<stamp> and register it for a later safe drop. Run in the swap's own transaction
+    (the caller commits), before renaming the new table into place. Returns the old table's qualified name."""
+    ensure_pending(conn)
+    q = _qualified(conn, live)
+    schema, name = q.split(".", 1)
+    old = f"{name}_old_{stamp or dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d%H%M%S')}"
+    conn.execute(f"ALTER TABLE {q} RENAME TO {old}")
+    conn.execute("INSERT INTO board_pending_drops (table_name, live_name) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                 (f"{schema}.{old}", q))
+    return f"{schema}.{old}"
+
+
+def pending_tables(conn) -> list[str]:
+    ensure_pending(conn)
+    conn.commit()
+    return [r[0] for r in conn.execute("SELECT table_name FROM board_pending_drops ORDER BY registered").fetchall()
+            if conn.execute("SELECT to_regclass(%s) IS NOT NULL", (r[0],)).fetchone()[0]]
+
+
+def stale_boards(conn) -> set[str]:
+    """Slugs of boards whose view still reads a retired table (needs a forced rebuild on the new one)."""
+    pend = pending_tables(conn)
+    if not pend:
+        return set()
+    deps = set(dependents(conn, pend))
+    return {b.slug for b in B.BOARDS if ("public." + b.view) in deps or b.view in deps}
+
+
+def drop_retired(conn, status=None) -> list[str]:
+    """Drop each retired table once nothing depends on it (plain DROP, never CASCADE). Returns tables kept."""
+    say = (status.emit if hasattr(status, "emit") else print) if status else print
+    kept = []
+    for t in pending_tables(conn):
+        deps = dependents(conn, [t])
+        if deps:
+            kept.append(t)
+            say(f"boards: kept {t}: still read by {', '.join(deps)}")
+            continue
+        try:
+            conn.execute("SET lock_timeout = '30s'")
+            conn.execute(f"DROP TABLE {t}")
+            conn.execute("DELETE FROM board_pending_drops WHERE table_name = %s", (t,))
+            conn.commit()
+            say(f"boards: dropped retired table {t}")
+        except Exception as e:  # noqa: BLE001
+            conn.rollback()
+            kept.append(t)
+            say(f"boards: could not drop {t} ({type(e).__name__}); kept")
+        finally:
+            conn.execute("SET lock_timeout = 0")
+            conn.commit()
+    return kept
+
+
+def board_problems(conn) -> dict:
+    """What the board watcher and health.py report: boards that were built with rows but whose view is now missing
+    or empty, an empty board_entries, retired tables kept over 40 hours. A board with no board_meta row (never
+    built) or built with zero rows (dataset not loaded yet) is not a problem."""
+    meta = {slug: n for slug, n in conn.execute("SELECT slug, n_rows FROM board_meta").fetchall()}
+    missing, empty = [], []
+    for b in B.BOARDS:
+        if (meta.get(b.slug) or 0) <= 0:
+            continue
+        if not _exists(conn, b.view):
+            missing.append(b.slug)
+        elif not conn.execute(f"SELECT EXISTS (SELECT 1 FROM {b.view} LIMIT 1)").fetchone()[0]:
+            empty.append(b.slug)
+    entries_empty = bool(meta) and not (_exists(conn, "board_entries") and
+                                        conn.execute("SELECT EXISTS (SELECT 1 FROM board_entries LIMIT 1)").fetchone()[0])
+    ensure_pending(conn)
+    conn.commit()
+    old = [r[0] for r in conn.execute("SELECT table_name FROM board_pending_drops WHERE registered < now() - interval '40 hours'").fetchall()
+           if _exists(conn, r[0])]
+    return {"missing": missing, "empty": empty, "entries_empty": entries_empty, "retired_kept": old}
+
+
+def refresh_board(conn, board, status=None, force: bool = False) -> int:
+    with build_lock(conn):
+        return _refresh_board(conn, board, status, force)
+
+
+def _refresh_board(conn, board, status=None, force: bool = False) -> int:
     if status:
         status.phase = f"boards: {board.slug}"
     view, new = board.view, board.view + "__new"
     known = conn.execute("SELECT definition FROM board_meta WHERE slug = %s", (board.slug,)).fetchone()
-    if _exists(conn, view) and known and known[0] == _definition(board):
+    if _exists(conn, view) and known and known[0] == _definition(board) and not force:
         conn.execute(f"REFRESH MATERIALIZED VIEW CONCURRENTLY {view}")
     else:
         conn.execute(f"DROP MATERIALIZED VIEW IF EXISTS {new}")
@@ -85,6 +231,11 @@ def entries_sql(views: list[tuple[str, str]]) -> str:
 
 
 def refresh_entries(conn, status=None) -> int:
+    with build_lock(conn):
+        return _refresh_entries(conn, status)
+
+
+def _refresh_entries(conn, status=None) -> int:
     if status:
         status.phase = "boards: search index"
     views = [(b.slug, b.view) for b in B.BOARDS if _exists(conn, b.view)]
@@ -115,8 +266,10 @@ def refresh(status, only: list[str] | None = None) -> None:
     status.phase = "boards"
     with db.connect() as conn:
         _prepare(conn)
+        stale = stale_boards(conn)      # still reading a retired base table: rebuilt even if not asked for
         for board in B.BOARDS:
-            if only and board.slug not in only:
+            if only and board.slug not in only and board.slug not in stale:
                 continue
-            refresh_board(conn, board, status)
+            refresh_board(conn, board, status, force=board.slug in stale)
         refresh_entries(conn, status)
+        drop_retired(conn, status)
