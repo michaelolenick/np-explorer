@@ -37,17 +37,14 @@ import os
 import re
 import sys
 import time
-import urllib.error
-import urllib.request
 import zipfile
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 RAW = Path(os.environ.get("UK_CHARITIES_RAW_DIR", "/bulk/uk_charities/raw"))
 BASE = "https://ccewuksprdoneregsadata1.blob.core.windows.net/data/txt/publicextract.{}.zip"
 PAGE = "https://register-of-charities.charitycommission.gov.uk/en/register/full-register-download"
-UA = "furp.org data loader (info@furp.org)"
 PAUSE = 3                      # seconds between downloads
 ATTRIBUTION = ("Contains public sector information licensed under the Open Government Licence v3.0. "
                "Source: Charity Commission for England and Wales.")
@@ -372,32 +369,22 @@ def download(force: bool = False) -> int:
             key = "file:" + name
             row = conn.execute("SELECT etag, last_modified FROM uk.meta WHERE key = %s", (key,)).fetchone()
             dest = RAW / f"publicextract.{name}.zip"
-            req = urllib.request.Request(BASE.format(name), headers={"User-Agent": UA})
-            if row and dest.exists() and not force:
-                if row[0]:
-                    req.add_header("If-None-Match", row[0])
-                if row[1]:
-                    req.add_header("If-Modified-Since", row[1])
-            try:
-                with urllib.request.urlopen(req, timeout=300) as resp:
-                    tmp = dest.with_suffix(".part")
-                    with open(tmp, "wb") as out:
-                        while chunk := resp.read(1 << 20):
-                            out.write(chunk)
-                    zipfile.ZipFile(tmp).testzip()
-                    tmp.replace(dest)
-                    etag, lm = resp.headers.get("ETag"), resp.headers.get("Last-Modified")
+            r = fetch.download(BASE.format(name), dest, source="uk_charities", force=force or not (row and dest.exists()), status=_log)
+            if r.changed:
+                zipfile.ZipFile(dest).testzip()
+                # the etag is what load() compares; a restored copy without one gets a content-derived stand-in
+                etag = r.etag or (row[0] if row and r.status == "restored" and row[0] else None) or (f"sha256:{r.sha256[:32]}" if r.sha256 else None)
+                lm = r.last_modified or None
                 conn.execute("""INSERT INTO uk.meta (key, etag, last_modified, checked, note) VALUES (%s, %s, %s, now(), 'downloaded; not loaded yet')
                                 ON CONFLICT (key) DO UPDATE SET etag = EXCLUDED.etag, last_modified = EXCLUDED.last_modified,
                                     checked = now(), note = 'downloaded; not loaded yet'""", (key, etag, lm))
                 changed += 1
                 _log(f"download: {name}: new file ({dest.stat().st_size / 1e6:.1f} MB, Last-Modified {lm})")
-            except urllib.error.HTTPError as ex:
-                if ex.code == 304:
-                    conn.execute("UPDATE uk.meta SET checked = now() WHERE key = %s", (key,))
-                    _log(f"download: {name}: unchanged")
-                else:
-                    _log(f"download: {name}: HTTP {ex.code}")
+            elif r.deferred:
+                _log(f"download: {name}: deferred to the quiet hours; nothing new this run")
+            else:
+                conn.execute("UPDATE uk.meta SET checked = now() WHERE key = %s", (key,))
+                _log(f"download: {name}: unchanged")
             conn.commit()
             if i < len(FILES) - 1:
                 time.sleep(PAUSE)

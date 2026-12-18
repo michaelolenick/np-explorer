@@ -13,15 +13,14 @@ from __future__ import annotations
 import json
 import re
 import sys
-import time
-import urllib.request
+import tarfile
 from pathlib import Path
 
 from loader import db
+from loader import fetch as polite   # this module has its own fetch(path, fips), so the helper is imported under another name
 
 DIR = Path("/bulk/k12")
 API = "https://educationdata.urban.org/api/v1/school-districts/"
-UA = "FURP data loader (furp.org)"
 FIPS = [1, 2, 4, 5, 6, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
         36, 37, 38, 39, 40, 41, 42, 44, 45, 46, 47, 48, 49, 50, 51, 53, 54, 55, 56, 60, 66, 69, 72, 78]
 # dataset -> (path template, year candidates newest first)
@@ -31,16 +30,10 @@ SETS = {"directory": ("ccd/directory/{y}/", [2023, 2022]),
 
 
 def get(url: str):
-    for attempt in range(5):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
-            with urllib.request.urlopen(req, timeout=180) as r:
-                return json.load(r)
-        except Exception as e:  # noqa: BLE001
-            if attempt == 4:
-                raise
-            print("retry", url, e, flush=True)
-            time.sleep(5 * (attempt + 1))
+    """One request to the Education Data Portal's open API through loader.fetch (paced, retried on 429/5xx, shared User-Agent)."""
+    r = polite.get(url, headers={"Accept": "application/json"}, timeout=180, crawl=False)
+    r.raise_for_status()
+    return r.json()
 
 
 def fetch(path: str, fips: int):
@@ -74,8 +67,22 @@ def probe() -> None:
             print("  ", d["count"], "CA rows;", sorted(d["results"][0].keys())[:60])
 
 
+def _restore() -> None:
+    """--from-archive: unpack the archived bundle of the per-state JSON files into DIR; no request to the portal."""
+    from loader import rawarchive
+    tar = DIR / "k12.tar"
+    rawarchive.restore("k12", tar, name="k12.tar", date=polite.FROM_ARCHIVE)
+    with tarfile.open(tar) as tf:
+        tf.extractall(DIR, filter="data")
+    tar.unlink()
+    print("k12: restored", len(list(DIR.glob("*_*_*.json"))), "files from the raw archive")
+
+
 def download() -> None:
     DIR.mkdir(parents=True, exist_ok=True)
+    if polite.FROM_ARCHIVE:
+        _restore()
+        return
     for name in SETS:
         y = pick_year(name)
         if not y:
@@ -88,7 +95,7 @@ def download() -> None:
             rows = fetch(SETS[name][0].format(y=y), fips)
             f.write_text(json.dumps(rows))
             print(name, y, fips, len(rows), flush=True)
-            time.sleep(0.3)
+    polite.archive_dir("k12", DIR, name="k12.tar")
 
 
 def snake(h: str) -> str:

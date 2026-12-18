@@ -37,16 +37,14 @@ import os
 import re
 import sys
 import time
-import urllib.request
 import zipfile
 from pathlib import Path
 
-from loader import boards as LB, db
+from loader import boards as LB, db, fetch
 from loader.uk_address import building_key
 from loader.recalls import core
 
 RAW = Path(os.environ.get("UK_COMPANIES_RAW_DIR", "/bulk/companies_house"))
-UA = "furp.org data loader (info@furp.org)"
 BASE = "https://download.companieshouse.gov.uk/"
 PAGE_BASIC = BASE + "en_output.html"
 PAGE_PSC = BASE + "en_pscdata.html"
@@ -165,10 +163,10 @@ def norm_person(forename, middle, surname) -> str | None:
 # --- download ---------------------------------------------------------------------------------------------------------
 
 def _get(url: str, binary=False, timeout=60):
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = r.read()
-    return data if binary else data.decode("utf-8", "replace")
+    """The downloads listing page, through loader.fetch (paced, shared User-Agent, robots.txt checked)."""
+    r = fetch.get(url, timeout=timeout)
+    r.raise_for_status()
+    return r.content if binary else r.text
 
 
 def listing(page: str, pattern: str) -> str | None:
@@ -177,16 +175,9 @@ def listing(page: str, pattern: str) -> str | None:
     return sorted(set(names))[-1] if names else None
 
 
-def _fetch(name: str, dest: Path) -> None:
-    tmp = dest.with_suffix(".part")
-    req = urllib.request.Request(BASE + name, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=120) as r, open(tmp, "wb") as f:
-        while True:
-            b = r.read(1 << 20)
-            if not b:
-                break
-            f.write(b)
-    tmp.rename(dest)
+def _fetch(name: str, dest: Path, status=print):
+    """One bulk zip through loader.fetch (conditional, archived, off-peak). The dest name (basic.zip / psc.zip) is the archive key."""
+    return fetch.download(BASE + name, dest, source="uk_companies", heavy=True, timeout=1800, status=status)
 
 
 def download(force: bool = False, psc_days: int = 25) -> int:
@@ -200,7 +191,7 @@ def download(force: bool = False, psc_days: int = 25) -> int:
         for key, page, pat, local in (("basic", PAGE_BASIC, r'href="(BasicCompanyDataAsOneFile-\d{4}-\d\d-\d\d\.zip)"', "basic.zip"),
                                       ("psc", PAGE_PSC, r'href="(persons-with-significant-control-snapshot-\d{4}-\d\d-\d\d\.zip)"', "psc.zip")):
             try:
-                name = listing(page, pat)
+                name = f"{local}.archive-{fetch.FROM_ARCHIVE}" if fetch.FROM_ARCHIVE else listing(page, pat)   # --from-archive: no listing request
             except Exception as e:  # noqa: BLE001
                 _log(f"download: {key}: listing failed ({e}); skipped")
                 continue
@@ -208,16 +199,19 @@ def download(force: bool = False, psc_days: int = 25) -> int:
                 _log(f"download: {key}: no file on the listing page")
                 continue
             row = conn.execute("SELECT name, loaded FROM uk_companies.meta WHERE key = %s", ("file:" + key,)).fetchone()
-            if row and row[0] == name and not force:
+            if row and row[0] == name and not force and not fetch.FROM_ARCHIVE:
                 conn.execute("UPDATE uk_companies.meta SET checked = now() WHERE key = %s", ("file:" + key,))
                 conn.commit()
                 _log(f"download: {key}: {name} already downloaded")
                 continue
-            if key == "psc" and row and not force and row[1] and (dt.datetime.now(dt.timezone.utc) - row[1]).days < psc_days:
+            if key == "psc" and row and not force and not fetch.FROM_ARCHIVE and row[1] and (dt.datetime.now(dt.timezone.utc) - row[1]).days < psc_days:
                 _log(f"download: psc: loaded {row[1]:%Y-%m-%d}, next refresh after {psc_days} days")
                 continue
             _log(f"download: {key}: fetching {name}")
-            _fetch(name, RAW / local)
+            res = _fetch(name, RAW / local, _log)
+            if res.deferred:
+                _log(f"download: {key}: deferred to the quiet hours; nothing new this run")
+                continue
             conn.execute("""INSERT INTO uk_companies.meta (key, name, loaded, checked, note) VALUES (%s, %s, NULL, now(), 'downloaded')
                             ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, loaded = NULL, checked = now(), note = 'downloaded'""",
                          ("file:" + key, name))

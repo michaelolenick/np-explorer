@@ -1,6 +1,6 @@
 """State business-registry open data -> property.entities / property.entity_roles (owner, 2026-12-10).
 
-Free Socrata portals, one request every 2 s, fixed User-Agent, resumable by offset, idempotent upserts:
+Free Socrata portals, through loader.fetch (one request at a time, paced, shared User-Agent; pages kept in /bulk/property/registry/<state> and the raw archive), resumable by offset, idempotent upserts:
   CO  https://data.colorado.gov/Business/Business-Entities-in-Colorado/4ykn-tg5h  (public domain; registered agent, addresses)
   OR  https://data.oregon.gov  tckn-sxa6 Active Businesses - ALL (registered agent / authorized rep rows; license not stated)
   NY  https://data.ny.gov      n9v6-gdp6 Active Corporations (DOS process, registered agent, chairman; license not stated)
@@ -13,15 +13,16 @@ Iowa moved off Socrata (ez5t-3qay no longer resolves, 2026-12-10): not loaded, f
 from __future__ import annotations
 
 import argparse
-import time
+import json
+import tarfile
 from datetime import date
-
-import httpx
+from pathlib import Path
 
 from loader import db
+from loader import fetch as polite   # this module has its own fetch(client, host, rid, offset), so the helper is imported under another name
 from loader.property_common import DDL, ENTITY_DDL, addr_norm, kind_of, norm
 
-UA = "FURP-research (+https://furp.org; corrections@furp.org)"
+RAW = Path("/bulk/property/registry")
 PAGE = 50000
 SRC = {"CO": ("data.colorado.gov", "4ykn-tg5h"), "OR": ("data.oregon.gov", "tckn-sxa6"), "NY": ("data.ny.gov", "n9v6-gdp6")}
 ECOLS = ["state", "entity_id", "name", "name_norm", "kind", "etype", "status", "formed", "principal_addr", "principal_addr_norm", "agent", "agent_norm",
@@ -81,16 +82,33 @@ def map_ny(r, url):
 MAPS = {"CO": map_co, "OR": map_or, "NY": map_ny}
 
 
-def fetch(client, host, rid, offset):
-    for attempt in range(6):
-        try:
-            r = client.get(f"https://{host}/resource/{rid}.json", params={"$limit": PAGE, "$offset": offset, "$order": ":id"}, timeout=180)
-            if r.status_code == 200:
-                return r.json()
-        except httpx.HTTPError:
-            pass
-        time.sleep(10 * (attempt + 1))
-    raise RuntimeError("fetch failed")
+def fetch(client, host, rid, offset, state=None):
+    """One page of a Socrata dataset (client is unused, kept for the old signature). Live: the portal's SODA API through loader.fetch,
+    the page kept in RAW/<state>; with --from-archive: the same page read back from the restored bundle."""
+    f = RAW / (state or rid) / f"{offset:010d}.json"
+    if polite.FROM_ARCHIVE:
+        return json.loads(f.read_bytes()) if f.exists() else []
+    try:
+        r = polite.get(f"https://{host}/resource/{rid}.json", params={"$limit": PAGE, "$offset": offset, "$order": ":id"}, timeout=180, crawl=False)
+        r.raise_for_status()
+        rows = r.json()
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"fetch failed: {e}")
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(json.dumps(rows).encode())
+    return rows
+
+
+def _restore_pages(state):
+    from loader import rawarchive
+    d, tar = RAW / state, RAW / f"{state}.tar"
+    rawarchive.restore("property_registry", tar, name=f"{state}.tar", date=polite.FROM_ARCHIVE)
+    d.mkdir(parents=True, exist_ok=True)
+    for x in d.glob("*"):
+        x.unlink()
+    with tarfile.open(tar) as tf:
+        tf.extractall(d, filter="data")
+    tar.unlink()
 
 
 def merge(ents):
@@ -127,35 +145,38 @@ def run(state, max_pages):
     conn.execute("INSERT INTO property.registry_progress (state) VALUES (%s) ON CONFLICT DO NOTHING", (state,))
     conn.commit()
     off = conn.execute("SELECT next_offset FROM property.registry_progress WHERE state=%s", (state,)).fetchone()[0]
+    if polite.FROM_ARCHIVE:
+        _restore_pages(state)
+        off = 0
     url = f"https://{host}/resource/{rid}"
     pages = 0
-    with httpx.Client(headers={"User-Agent": UA}) as client:
-        while True:
-            rows = fetch(client, host, rid, off)
-            if not rows:
-                conn.execute("UPDATE property.registry_progress SET done=true, updated=now() WHERE state=%s", (state,))
-                conn.commit()
-                print(state, "done at", off)
-                return
-            ents, roles = [], []
-            for r in rows:
-                if not (r.get("entityid") or r.get("registry_number") or r.get("dos_id")):
-                    continue
-                e, ro = MAPS[state](r, url)
-                ents += e
-                roles += ro
-            with conn.cursor() as cur:
-                if state == "OR":      # OR has one row per associated name: roles first, entities merged by the upsert below
-                    cur.execute("DELETE FROM property.entity_roles WHERE state='OR' AND entity_id = ANY(%s)", ([e[1] for e in ents],))
-                load(cur, ents, roles)
-            off += len(rows)
-            conn.execute("UPDATE property.registry_progress SET next_offset=%s, updated=now() WHERE state=%s", (off, state))
+    client = None
+    while True:
+        rows = fetch(client, host, rid, off, state)
+        if not rows:
+            conn.execute("UPDATE property.registry_progress SET done=true, updated=now() WHERE state=%s", (state,))
             conn.commit()
-            pages += 1
-            print(state, off, flush=True)
-            if max_pages and pages >= max_pages:
-                return
-            time.sleep(2)
+            polite.archive_dir("property_registry", RAW / state, name=f"{state}.tar")
+            print(state, "done at", off)
+            return
+        ents, roles = [], []
+        for r in rows:
+            if not (r.get("entityid") or r.get("registry_number") or r.get("dos_id")):
+                continue
+            e, ro = MAPS[state](r, url)
+            ents += e
+            roles += ro
+        with conn.cursor() as cur:
+            if state == "OR":      # OR has one row per associated name: roles first, entities merged by the upsert below
+                cur.execute("DELETE FROM property.entity_roles WHERE state='OR' AND entity_id = ANY(%s)", ([e[1] for e in ents],))
+            load(cur, ents, roles)
+        off += len(rows)
+        conn.execute("UPDATE property.registry_progress SET next_offset=%s, updated=now() WHERE state=%s", (off, state))
+        conn.commit()
+        pages += 1
+        print(state, off, flush=True)
+        if max_pages and pages >= max_pages:
+            return
 
 
 def status():

@@ -18,16 +18,13 @@ import os
 import re
 import subprocess
 import sys
-import urllib.request
 from datetime import date, datetime
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 DIR = Path("/bulk/echo")
 BASE = "https://echo.epa.gov/files/echodownloads/"
-UA = "FURP research (+https://furp.org)"
 ZIPS = ["echo_exporter", "case_downloads", "frs_downloads"]
 csv.field_size_limit(1 << 28)
 
@@ -120,13 +117,12 @@ def download() -> bool:
     changed = False
     for z in ZIPS:
         path = DIR / f"{z}.zip"
-        req = urllib.request.Request(BASE + z + ".zip", method="HEAD", headers={"User-Agent": UA})
-        remote = parsedate_to_datetime(urllib.request.urlopen(req, timeout=60).headers["Last-Modified"]).timestamp()
-        if path.exists() and path.stat().st_mtime >= remote - 1:
+        r = fetch.download(BASE + z + ".zip", path, source="epa", heavy=True, status=print)
+        if r.deferred:
+            print("epa:", z, "download deferred to a quieter hour; nothing new this run", flush=True)
             continue
-        subprocess.run(["curl", "-sS", "-A", UA, "-o", str(path) + ".part", BASE + z + ".zip"], check=True)
-        os.replace(str(path) + ".part", path)
-        os.utime(path, (remote, remote))
+        if not r.changed:
+            continue
         (DIR / z).mkdir(exist_ok=True)
         subprocess.run(["unzip", "-q", "-o", str(path), "-d", str(DIR / z)], check=True)
         changed = True

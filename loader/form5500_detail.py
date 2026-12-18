@@ -26,14 +26,12 @@ import csv
 import datetime as dt
 import io
 import sys
-import time
-import urllib.request
 import zipfile
 from pathlib import Path
 
 from app.names import normalize_name
-from loader import db
-from loader.form5500 import BASE, FIRST_YEAR, RAW, UA, _ein, _s, _state, _year
+from loader import db, fetch
+from loader.form5500 import BASE, FIRST_YEAR, RAW, _ein, _s, _state, _year
 
 DETAIL = RAW / "detail"
 FILES = {"H": "F_SCH_H_{year}_Latest.zip", "I": "F_SCH_I_{year}_Latest.zip",
@@ -92,18 +90,18 @@ def download(years=None, status=print) -> None:
             path = DETAIL / name
             if path.exists() and path.stat().st_size > 1000:
                 continue
-            req = urllib.request.Request(BASE.format(year=year, name=name), headers={"User-Agent": UA})
             try:
-                with urllib.request.urlopen(req, timeout=600) as r, open(path.with_suffix(".part"), "wb") as out:
-                    while chunk := r.read(1 << 20):
-                        out.write(chunk)
+                r = fetch.download(BASE.format(year=year, name=name), path, source="form5500_detail", status=status)
+                if r.deferred:
+                    status(f"form5500_detail: {name}: deferred to a quieter hour; nothing new this run")
+                    continue
+                if r.path is None or not r.path.exists():
+                    status(f"form5500_detail: {name}: not available")
+                    continue
             except Exception as e:  # noqa: BLE001 - a year or file not published
                 status(f"form5500_detail: {name}: {type(e).__name__}")
-                path.with_suffix(".part").unlink(missing_ok=True)
                 continue
-            path.with_suffix(".part").rename(path)
-            status(f"form5500_detail: {name} {path.stat().st_size:,} bytes")
-            time.sleep(2)            # polite: a request every couple of seconds at most
+            status(f"form5500_detail: {name} {path.stat().st_size:,} bytes")   # host pacing (2 s) is done by fetch
 
 
 def _fin_row(kind, year, r):

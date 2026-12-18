@@ -47,7 +47,7 @@ import unicodedata
 import zipfile
 from pathlib import Path
 
-from loader import db, offpeak
+from loader import db, fetch, offpeak, rawarchive
 
 TIGER = Path(os.environ.get("TIGER_DIR", "/bulk/tiger"))
 CENSUS_DIR = Path(os.environ.get("CENSUS_DIR", "/bulk/census"))
@@ -60,7 +60,6 @@ ACS_B = "2020_2024_ACS5b"   # the companion dataset NHGIS splits the ACS into: h
                             # (nativity) and B08013 (commute minutes), which ACS5a does not (loaded 2026-11-13)
 DHC = "2020_DHCa"
 ACS_LABEL = "ACS 2020-2024 5-year"
-USER_AGENT = "FURP furp.org census loader (info@furp.org)"
 LEVELS = ("state", "county", "place", "tract")
 # Simplification tolerance in degrees (about 111 km per degree): fine enough to look right at page width, coarse
 # enough that a county's tracts stay a few hundred KB.
@@ -218,34 +217,38 @@ def _meta(conn, key: str, value: str) -> None:
                  "value = EXCLUDED.value, updated = now()", (key, value))
 
 
+class Deferred(Exception):
+    """A big download was put off to the quiet hours by loader.fetch: nothing new this run."""
+
+
 def _download(url: str, dest: Path, status=_status) -> Path:
-    """Fetch url to dest unless it is already there (a .part file while it downloads)."""
-    import httpx
+    """Fetch url to dest unless it is already there. Goes through loader.fetch (paced, one at a time per host, retried); the
+    file is archived only after it checks out as the real file."""
     if dest.exists() and dest.stat().st_size > 0:
         return dest
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix(dest.suffix + ".part")
+    if fetch.FROM_ARCHIVE:                                     # restore from the raw archive, no network
+        r = fetch.download(url, dest, source="census", status=status)
+        return r.path
     status(f"census: downloading {url}")
     # census.gov's front door answers a burst of requests with a 200 "Request Rejected" HTML page: check the file
-    # is what it should be, wait and try again (a few minutes at most), and pause between files.
+    # is what it should be, wait and try again (a few minutes at most). Not archived until it checks out.
     for attempt in range(5):
-        with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=300, follow_redirects=True) as c, \
-                c.stream("GET", url) as r, open(tmp, "wb") as f:
-            r.raise_for_status()
-            for chunk in r.iter_bytes(1 << 20):
-                f.write(chunk)
-        ok = zipfile.is_zipfile(tmp) if dest.suffix == ".zip" else tmp.stat().st_size > 1000
+        r = fetch.download(url, dest, source="census", archive=False, force=True, timeout=300, status=status)
+        if r.deferred:
+            raise Deferred(f"{url}: download deferred to a quieter hour")
+        ok = dest.exists() and (zipfile.is_zipfile(dest) if dest.suffix == ".zip" else dest.stat().st_size > 1000)
         if ok:
             break
-        tmp.unlink(missing_ok=True)
+        dest.unlink(missing_ok=True)
         pause = 30 * (attempt + 1)
         status(f"census: {url}: not the file expected (rejected?); retrying in {pause}s")
         time.sleep(pause)
     else:
         raise RuntimeError(f"census: could not download {url}")
-    tmp.rename(dest)
+    rawarchive.archive_file("census", dest, url=url, name=dest.name, dest_name=dest.name, etag=r.etag, last_modified=r.last_modified,
+                            sha256=r.sha256 or None, status=status)
     status(f"census: {dest} ({dest.stat().st_size / 1e6:.1f} MB)")
-    time.sleep(3)
     return dest
 
 
@@ -736,6 +739,14 @@ def build_stats(status=_status, state: str | None = None, min_pay: int = 50_000,
 # --- the command line ---------------------------------------------------------------------------------------------------
 
 def main(argv=None) -> int:
+    try:
+        return _main(argv)
+    except Deferred as d:
+        print(f"census: {d}; nothing new this run, run again later", flush=True)
+        return 0
+
+
+def _main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("xwalk")

@@ -1,6 +1,6 @@
 """GDELT 2.0 GKG download-and-filter (owner, 2026-11-14: news and events for people and organizations).
 
-No database here, so it runs on either server (python3 -I, no imports from the app). For each day it fetches the 96
+No database here, so it runs on either server (python -m loader.gdelt_parse, from the repo root; downloads go through loader.fetch). For each day it fetches the 96
 fifteen-minute GKG files (http://data.gdeltproject.org/gdeltv2/YYYYMMDDHHMMSS.gkg.csv.zip), streams them in memory (the
 zips are never kept: 170-400 GB a year), keeps only articles that name something FURP knows, and writes per day
   /bulk/gdelt/parsed/YYYYMMDD.a.tsv.gz   one row per kept article: aid, date, domain, url, title, lang, tone, themes
@@ -18,7 +18,7 @@ A name is "known" when its normalised form is in the dictionaries built from the
 GDELT terms (https://www.gdeltproject.org/about.html#termsofuse): free for any use; any use or redistribution must
 include a citation to the GDELT Project and a link to https://www.gdeltproject.org/. The pages say so.
 
-Usage: python3 -I gdelt_parse.py --dict /bulk/gdelt/dict --out /bulk/gdelt/parsed --from 20260101 --to 20260131
+Usage: python -m loader.gdelt_parse --dict /bulk/gdelt/dict --out /bulk/gdelt/parsed --from 20260101 --to 20260131
        [--procs 3] [--order desc]
 """
 from __future__ import annotations
@@ -38,14 +38,13 @@ import sys
 import threading
 import time
 import unicodedata
-import urllib.error
-import urllib.request
 import zipfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+from loader import fetch as polite
+
 BASE = "http://data.gdeltproject.org/gdeltv2/"
-UA = "furp.org data loader (info@furp.org)"
 FIRST_DAY = dt.date(2015, 2, 18)
 BITS = 30
 MASK = (1 << BITS) - 1
@@ -172,18 +171,20 @@ def parse_lines(lines, dic: Dict, stats: dict, a_out, m_out) -> None:
 
 
 def fetch(url: str, tries: int = 4) -> bytes | None:
+    """One GDELT 15-minute file, in memory (the zips are never kept: they are not archived either), through loader.fetch:
+    one request at a time per host, shared User-Agent, retries on 429/5xx. None for a 404 (a missing slot)."""
+    last = None
     for k in range(tries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=90) as r:
-                return r.read()
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
+            r = polite.get(url, timeout=90, crawl=False)   # a named public data file on the GDELT file server, not a crawl
+            if r.status_code == 404:
                 return None
-        except Exception:  # noqa: BLE001
-            pass
+            r.raise_for_status()
+            return r.content
+        except Exception as e:  # noqa: BLE001
+            last = e
         time.sleep(2 * (k + 1))
-    raise RuntimeError("download failed: " + url)
+    raise RuntimeError(f"download failed: {url}: {last}")
 
 
 def day_stamps(day: dt.date):

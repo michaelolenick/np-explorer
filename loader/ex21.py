@@ -2,7 +2,7 @@
 
 For every SEC filer whose latest 10-K was filed since 2020 (sec_fin_subs), fetch that filing's index page, find the EX-21 exhibit,
 and read its list of subsidiaries (name and, where listed, state or country of organization). Source: SEC EDGAR, public domain.
-SEC fair access: the User-Agent the other SEC loaders send (loader/sec.py), one request at a time, at most 4 requests a second.
+SEC fair access: every request goes through loader.fetch (declared User-Agent, one request at a time per host, paced under 10 requests a second).
 Exhibit 21 is free text: names are read by rule (table rows, or lines split on runs of spaces), so each list is a best reading of the
 exhibit, labeled as such on the page; the filing link is always shown.
 
@@ -17,17 +17,13 @@ from __future__ import annotations
 import re
 import sys
 import time
-import urllib.error
-import urllib.request
 
 import lxml.html
 
-from loader import db
+from loader import db, fetch
 from loader.recalls import core
-from loader.sec import USER_AGENT
 
 BASE = "https://www.sec.gov/Archives/edgar/data/"
-PAUSE = 0.28
 DDL = """
 CREATE SCHEMA IF NOT EXISTS ex21;
 CREATE TABLE IF NOT EXISTS ex21.filings (cik text NOT NULL, adsh text NOT NULL, filed date, exhibit text, url text, n integer, status text,
@@ -45,14 +41,13 @@ SPLIT = re.compile(r"\s{2,}|\t|\.{3,}|\s-{2,}\s")
 def get(url: str) -> bytes | None:
     for i in range(3):
         try:
-            time.sleep(PAUSE)
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                return r.read()
-        except urllib.error.HTTPError as e:
-            if e.code in (403, 404):
+            r = fetch.get(url, timeout=60, crawl=False)     # a named EDGAR filing file: robots does not apply
+            if r.status_code in (403, 404):
                 return None
-            time.sleep(5 * (i + 1))
+            if r.status_code >= 400:
+                time.sleep(5 * (i + 1))
+                continue
+            return r.content
         except Exception:  # noqa: BLE001
             time.sleep(5 * (i + 1))
     return None

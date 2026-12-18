@@ -19,17 +19,14 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-import subprocess
 import sys
-import urllib.request
 import zipfile
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 RAW = Path("/bulk/nhtsa")
 BASE = "https://static.nhtsa.gov/odi/ffdd/"
-UA = "furp.org research michael@furp.org"
 FILES = ("rcl/FLAT_RCL_POST_2010", "rcl/FLAT_RCL_PRE_2010", "inv/FLAT_INV", "cmpl/FLAT_CMPL")
 KIND = {"PE": "Preliminary evaluation", "EA": "Engineering analysis", "DP": "Defect petition", "RQ": "Recall query", "AQ": "Audit query",
         "CI": "Compliance investigation", "SQ": "Special query", "PI": "Preliminary investigation"}
@@ -106,24 +103,26 @@ def _lines(path: Path):
             yield line.rstrip("\r\n").split("\t")
 
 
-def _remote_stamp() -> str:
-    req = urllib.request.Request(BASE + "cmpl/FLAT_CMPL.zip", method="HEAD", headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return r.headers.get("Last-Modified", "")
-
-
 def download(status=print) -> dict:
     RAW.mkdir(parents=True, exist_ok=True)
     meta = RAW / "nhtsa.date"
-    stamp = _remote_stamp()
-    if meta.exists() and meta.read_text() == stamp and (RAW / "FLAT_CMPL.txt").exists():
-        return {}
+    stamps, got_any = [], False
     for f in FILES:
-        z = RAW / (f.split("/")[1] + ".zip")
-        subprocess.run(["curl", "-sfL", "-A", UA, "-o", str(z), BASE + f + ".zip"], check=True)
-        with zipfile.ZipFile(z) as zf:
-            zf.extractall(RAW)
-        z.unlink()
+        z = RAW / (f.split("/")[1] + ".zip")        # the zip is kept (the fetch layer checks it conditionally and archives it)
+        r = fetch.download(BASE + f + ".zip", z, source="nhtsa", heavy=f.endswith("FLAT_CMPL"), status=status)
+        if r.deferred:
+            status(f"nhtsa: {z.name} download deferred to a quieter hour; nothing new this run")
+            continue
+        if r.path is None or not r.path.exists():
+            continue
+        stamps.append(r.last_modified or r.sha256[:16])
+        if r.changed or not (RAW / (z.stem + ".txt")).exists():
+            with zipfile.ZipFile(r.path) as zf:
+                zf.extractall(RAW)
+            got_any = True
+    if not got_any:
+        return {}
+    stamp = stamps[-1] if stamps else ""
     meta.write_text(stamp)
     status(f"nhtsa: downloaded {stamp}")
     return {"nhtsa": stamp}

@@ -30,15 +30,14 @@ import io
 import json
 import re
 import sys
+import tempfile
 import time
-import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch, rawarchive
 
-UA = "furp.org research michael@furp.org"
 BD_PAGE = "https://www.sec.gov/foia/frequently-requested-documents/company-information-about-active-broker-dealers"
 IAPD = "https://reports.adviserinfo.sec.gov/reports/CompilationReports/"
 BD_DIR, IAPD_DIR, ADV_DIR = Path("/bulk/bd"), Path("/bulk/iapd"), Path("/bulk/adv")
@@ -47,20 +46,42 @@ DISCLOSURES = {"hasRegAction": "regulatory action", "hasCriminal": "criminal", "
                "hasBond": "bond", "hasJudgment": "judgment or lien", "hasInvstgn": "investigation"}
 
 
-def _get(url: str) -> bytes | None:
-    for attempt in range(4):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=600) as r:
-                data = r.read()
-            time.sleep(0.2)
-            return data
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
+def _get(url: str, name: str | None = None, source: str | None = None, crawl: bool = True) -> bytes | None:
+    """One page or API response through loader.fetch (polite, retried). None on 404 or repeated failure. With name and source the
+    response is the source file itself: it is archived as served, and with --from-archive it is read back from the archive."""
+    if fetch.FROM_ARCHIVE:
+        if not (name and source):
+            return None
+        with tempfile.TemporaryDirectory() as td:
+            try:
+                return rawarchive.restore(source, td + "/" + name, name=name, date=fetch.FROM_ARCHIVE).read_bytes()
+            except rawarchive.NotArchived:
                 return None
-            time.sleep(5 * (attempt + 1))
-        except Exception:  # noqa: BLE001
-            time.sleep(5 * (attempt + 1))
-    return None
+    try:
+        r = fetch.get(url, timeout=600, crawl=crawl)
+    except fetch.FetchError:
+        return None
+    if r.status_code >= 400:
+        return None
+    if name and source:
+        fetch.archive_bytes(source, name, r.content, url=url)
+    return r.content
+
+
+def _dl(url: str, path: Path, source: str, status=print) -> bool:
+    """A bulk file to path through loader.fetch (conditional, archived). False on 404 or when deferred to a later run."""
+    try:
+        r = fetch.download(url, path, source=source, status=status)
+    except fetch.FetchError as e:
+        if "HTTP 404" in str(e):
+            return False
+        raise
+    except rawarchive.NotArchived:
+        return False
+    if r.deferred:
+        status(f"registrations: {path.name} deferred to a later run (quiet hours are far away)")
+        return False
+    return path.exists()
 
 
 def _core(name):
@@ -87,8 +108,12 @@ def _bd_text(data: bytes) -> str:
 
 
 def bd(status=print) -> int:
-    html = (_get(BD_PAGE) or b"").decode("utf-8", "replace")
-    urls = sorted(set(re.findall(r'href="(/files/data/broker-dealers/[^"]+/bd(\d{6})\.txt)"', html)))
+    if fetch.FROM_ARCHIVE:         # no listing page request: the lists we hold
+        urls = sorted({(f"/files/data/broker-dealers/{r['dest_name']}", r["dest_name"][2:8])
+                       for r in rawarchive.index().find(source="bd") if re.fullmatch(r"bd\d{6}\.txt", r.get("dest_name") or "")})
+    else:
+        html = (_get(BD_PAGE) or b"").decode("utf-8", "replace")
+        urls = sorted(set(re.findall(r'href="(/files/data/broker-dealers/[^"]+/bd(\d{6})\.txt)"', html)))
     with db.connect() as conn:
         done = {r[0] for r in conn.execute("SELECT file FROM registration_runs").fetchall()}
     n = 0
@@ -99,11 +124,9 @@ def bd(status=print) -> int:
             continue
         month = dt.date(2000 + int(mmddyy[4:]), int(mmddyy[:2]), 1)
         f = BD_DIR / name
-        if not f.exists():
-            data = _get("https://www.sec.gov" + path)
-            if not data:
+        if fetch.FROM_ARCHIVE or not f.exists():
+            if not _dl("https://www.sec.gov" + path, f, "bd", status):
                 continue
-            f.write_bytes(data)
         rows = {}
         for line in _bd_text(f.read_bytes()).splitlines():
             c = [x.strip() for x in line.split("\t")]
@@ -145,7 +168,7 @@ def bd(status=print) -> int:
 # --- IAPD compilation reports ---------------------------------------------------------------------------------------
 
 def _feeds() -> dict[str, str]:
-    m = json.loads(_get(IAPD + "CompilationReports.manifest.json") or b"{}")
+    m = json.loads(_get(IAPD + "CompilationReports.manifest.json", "CompilationReports.manifest.json", "iapd", crawl=False) or b"{}")
     out = {}
     for f in m.get("files", []):
         for kind in ("IA_FIRM_SEC", "IA_FIRM_STATE", "IA_INDVL"):
@@ -157,11 +180,9 @@ def _feeds() -> dict[str, str]:
 def _fetch(name: str) -> Path:
     IAPD_DIR.mkdir(parents=True, exist_ok=True)
     p = IAPD_DIR / name
-    if not p.exists():
-        data = _get(IAPD + name)
-        if not data:
+    if fetch.FROM_ARCHIVE or not p.exists():
+        if not _dl(IAPD + name, p, "iapd"):
             raise RuntimeError(f"IAPD file missing: {name}")
-        p.write_bytes(data)
         for old in IAPD_DIR.glob(name.split("_Feed")[0] + "_Feed_*"):
             if old.name != name:
                 old.unlink()

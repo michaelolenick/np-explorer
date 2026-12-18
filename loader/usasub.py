@@ -4,7 +4,7 @@ Source: USAspending.gov custom award download API (https://api.usaspending.gov/a
 service behind "Download" on usaspending.gov, filtered to sub-award types only (procurement = subcontracts,
 grant = subgrants). Subawards come from the FFATA Subaward Reporting System (SAM.gov). One window (a calendar month of
 subaward action dates, split in halves if the API refuses it for size) is requested at a time, one request every few
-seconds with a fixed User-Agent; the zip holds All_Contracts_Subawards_*.csv and All_Assistance_Subawards_*.csv.
+seconds through loader.fetch (declared User-Agent); the zip holds All_Contracts_Subawards_*.csv and All_Assistance_Subawards_*.csv.
 The API blocks some cloud IP ranges (the dev server's among them), so the download is run on the production server.
 
 Schema usasub: awards (one row per subaward; officer names and pay are NOT stored), recipients (roll-up per subawardee),
@@ -20,18 +20,17 @@ import hashlib
 import io
 import json
 import re
-import subprocess
 import sys
 import time
 import zipfile
 from datetime import date, timedelta
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch, rawarchive
 
 RAW = Path("/bulk/usasub")
 API = "https://api.usaspending.gov/api/v2/"
-UA = "furp.org research (subaward reader)"
+SOURCE = "usasub"
 FIRST = (2007, 10)
 csv.field_size_limit(10_000_000)
 
@@ -134,37 +133,52 @@ def rows_of(fileobj, kind):
 
 # ---- download -----------------------------------------------------------------------------------
 
-def _curl_json(args, data=None, timeout=120):
-    cmd = ["curl", "-sS", "-m", str(timeout), "-A", UA, "-H", "content-type: application/json"] + args
-    if data is not None:
-        cmd += ["-X", "POST", "-d", json.dumps(data)]
-    out = subprocess.run(cmd, capture_output=True, text=True).stdout
+def _api_json(path, data=None, timeout=120):
+    """One USAspending API call through loader.fetch (the documented API: robots does not apply)."""
     try:
-        return json.loads(out)
+        r = fetch.post(API + path, json=data, timeout=timeout, crawl=False) if data is not None \
+            else fetch.get(API + path, timeout=timeout, crawl=False)
+    except fetch.FetchError as e:
+        raise RuntimeError("usaspending api: " + str(e)[:200])
+    try:
+        return r.json()
     except ValueError:
-        raise RuntimeError("usaspending api: " + out[:200].replace("\n", " "))
+        raise RuntimeError("usaspending api: " + r.text[:200].replace("\n", " "))
 
 
-def request_window(a: date, b: date) -> Path:
-    """Ask the API for the subawards with action dates a..b, wait for the zip, download it, return its path."""
+def request_window(a: date, b: date) -> Path | None:
+    """Ask the API for the subawards with action dates a..b, wait for the zip, download it, return its path (None when the
+    download was deferred to a later run). The zip is kept in the raw archive as subawards_<a>_<b>.zip; with --from-archive it
+    comes back from there and the API is not called."""
+    RAW.mkdir(parents=True, exist_ok=True)
+    dest = RAW / f"subawards_{a}_{b}.zip"
+    if fetch.FROM_ARCHIVE:
+        try:
+            return rawarchive.restore(SOURCE, dest, name=dest.name, date=fetch.FROM_ARCHIVE)
+        except rawarchive.NotArchived as e:
+            raise RuntimeError(str(e))
     body = {"filters": {"sub_award_types": ["procurement", "grant"], "date_type": "action_date",
                         "date_range": {"start_date": a.isoformat(), "end_date": b.isoformat()}}, "file_format": "csv"}
-    j = _curl_json([API + "bulk_download/awards/"], body)
+    j = _api_json("bulk_download/awards/", body)
     if "file_name" not in j:
         raise RuntimeError(f"request refused: {json.dumps(j)[:300]}")
     name = j["file_name"]
     for _ in range(360):                       # up to an hour
         time.sleep(10)
-        s = _curl_json([API + "download/status?file_name=" + name])
+        s = _api_json("download/status?file_name=" + name)
         if s.get("status") == "finished":
             break
         if s.get("status") == "failed":
             raise RuntimeError(f"download failed: {s.get('message')}")
     else:
         raise RuntimeError("download timed out")
-    RAW.mkdir(parents=True, exist_ok=True)
-    dest = RAW / name
-    subprocess.run(["curl", "-sSL", "--fail", "-m", "3600", "-A", UA, "-o", str(dest), j["file_url"]], check=True)
+    try:
+        res = fetch.download(j["file_url"], dest, source=SOURCE, name=dest.name, heavy=True, force=True, timeout=3600)
+    except fetch.FetchError as e:
+        raise RuntimeError(f"download failed: {e}")
+    if res.deferred:
+        print(f"usasub: {a}..{b} zip deferred to a later run (quiet hours are far away)")
+        return None
     return dest
 
 
@@ -209,6 +223,9 @@ def run_window(a: date, b: date, status=print, depth=0) -> int:
             mid = a + (b - a) // 2
             return run_window(a, mid, status, depth + 1) + run_window(mid + timedelta(days=1), b, status, depth + 1)
         raise
+    if p is None:
+        status(f"usasub: {win}: download deferred; nothing new this run")
+        return 0
     n = load_zip(p)
     p.unlink()
     with db.connect() as conn:

@@ -29,19 +29,18 @@ import io
 import json
 import re
 import sys
-import time
-import urllib.error
+import tarfile
 import urllib.parse
-import urllib.request
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable
 
 from app.names import normalize_name
-from loader import db
+from loader import db, fetch
 
-UA = "furp.org research michael@furp.org"
+RAW = Path("/bulk/gov_payroll")     # downloaded files and API pages, per source key (also kept in the raw archive, source "gov_payroll")
 HOURS = 2080
 MA_UNIVERSITY_CODES = {"UMS", "BSC", "FSC", "FRC", "SSA", "WSC", "WOR", "MCA", "NAC", "MMA", "BCC", "BRC", "BHC", "CCC",
                        "GCC", "HCC", "MAS", "MBC", "MCC", "MWC", "NEC", "NSC", "QCC", "RCC", "STC"}   # scripts/unipay (ma)
@@ -101,27 +100,38 @@ class Source:
 
 # --- fetching ---------------------------------------------------------------------------------------------------
 
-def _get(url: str, data: bytes | None = None, timeout: int = 900) -> bytes:
-    req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, "Accept": "*/*"})
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
-        except urllib.error.HTTPError as e:
-            if e.code == 403 and data is None:
-                # CKAN portals (Boston, Phoenix) redirect to a signed S3 URL that urllib's redirect mangles; curl follows it.
-                import subprocess
-                out = subprocess.run(["curl", "-sL", "-A", UA, "--max-time", str(timeout), url], capture_output=True, check=False).stdout
-                if out:
-                    return out
-            if attempt == 2:
-                raise
-            time.sleep(10)
-        except Exception:  # noqa: BLE001
-            if attempt == 2:
-                raise
-            time.sleep(10)
-    raise RuntimeError("unreachable")
+class _Deferred(Exception):
+    """A big download was put off to the quiet hours: nothing new this run for this source (its staged rows are left as they are)."""
+
+
+def _file(url: str, dest: Path, status=print) -> bytes:
+    """A named public file through loader.fetch (conditional, archived, paced, off-peak); the dest name is the archive key."""
+    r = fetch.download(url, dest, source="gov_payroll", timeout=900, status=status)
+    if r.deferred or r.path is None:
+        raise _Deferred(url)
+    return Path(r.path).read_bytes()
+
+
+def _api(url: str, data: bytes | None = None, timeout: int = 900) -> bytes:
+    """One request to a publisher's open-data API (documented endpoint, so robots.txt does not apply) through loader.fetch."""
+    r = fetch.post(url, data=data, headers={"Accept": "*/*"}, timeout=timeout, crawl=False) if data is not None \
+        else fetch.get(url, headers={"Accept": "*/*"}, timeout=timeout, crawl=False)
+    r.raise_for_status()
+    return r.content
+
+
+def _restore_tar(key: str) -> Path:
+    """--from-archive: unpack the archived page bundle of one source into RAW/<key>/ ."""
+    from loader import rawarchive
+    d, tar = RAW / key, RAW / f"{key}.tar"
+    rawarchive.restore("gov_payroll", tar, name=f"{key}.tar", date=fetch.FROM_ARCHIVE)
+    d.mkdir(parents=True, exist_ok=True)
+    for f in d.glob("*"):
+        f.unlink()
+    with tarfile.open(tar) as tf:
+        tf.extractall(d, filter="data")
+    tar.unlink()
+    return d
 
 
 def _csv_rows(data: bytes):
@@ -137,23 +147,37 @@ def rows_of(src: Source, status=print):
     if kind == "socrata":
         _, domain, dataset, where = src.fetch
         page, offset = 100000, 0
+        if fetch.FROM_ARCHIVE:
+            for f in sorted(_restore_tar(src.key).glob("*.csv")):
+                for r in _csv_rows(f.read_bytes()):
+                    yield r, f"https://{domain}/resource/{dataset}"
+            return
+        folder = RAW / src.key
+        folder.mkdir(parents=True, exist_ok=True)
+        for f in folder.glob("*"):
+            f.unlink()
+        n = 0
         while True:
             q = {"$limit": page, "$offset": offset, "$order": ":id"}
             if where:
                 q["$where"] = where
             url = f"https://{domain}/resource/{dataset}.csv?" + urllib.parse.urlencode(q)
-            rows = list(_csv_rows(_get(url)))
+            body = _api(url)
+            n += 1
+            (folder / f"{n:04d}.csv").write_bytes(body)
+            rows = list(_csv_rows(body))
             for r in rows:
                 yield r, f"https://{domain}/resource/{dataset}"
             status(f"{src.key}: {offset + len(rows):,} rows fetched")
             if len(rows) < page:
                 break
             offset += page
+        fetch.archive_dir("gov_payroll", folder, name=f"{src.key}.tar", status=status)
     elif kind == "get":
-        for r in _csv_rows(_get(src.fetch[1])):
+        for r in _csv_rows(_file(src.fetch[1], RAW / f"{src.key}.csv", status)):
             yield r, src.fetch[1]
     elif kind == "zip_csv":
-        data = _get(src.fetch[1])
+        data = _file(src.fetch[1], RAW / f"{src.key}.zip", status)
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             member = next(m for m in z.namelist() if m.lower().endswith(".csv"))
             for r in _csv_rows(z.read(member)):
@@ -161,7 +185,9 @@ def rows_of(src: Source, status=print):
     elif kind == "years":
         for year, url in src.fetch[1]:
             try:
-                data = _get(url)
+                data = _file(url, RAW / f"{src.key}-{year}.csv", status)
+            except _Deferred:
+                raise
             except Exception as e:  # noqa: BLE001
                 status(f"{src.key}: {year}: {type(e).__name__}; skipped")
                 continue
@@ -173,7 +199,13 @@ def rows_of(src: Source, status=print):
             status(f"{src.key}: {year}: {n:,} rows")
     elif kind == "post_json":
         _, url, data = src.fetch
-        payload = json.loads(_get(url, data=data.encode(), timeout=600))
+        if fetch.FROM_ARCHIVE:
+            from loader import rawarchive
+            raw = rawarchive.restore("gov_payroll", RAW / f"{src.key}.json", name=f"{src.key}.json", date=fetch.FROM_ARCHIVE).read_bytes()
+        else:
+            raw = _api(url, data=data.encode(), timeout=600)
+            fetch.archive_bytes("gov_payroll", f"{src.key}.json", raw, url=url, status=status)
+        payload = json.loads(raw)
         for r in payload["data"]:
             yield r, url
     else:
@@ -564,14 +596,19 @@ def stage(keys: list[str], status=print) -> dict:
                                   retrieved_at, notes) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
                                (key, src.state, src.title, src.home, now, src.note or src.basis)).fetchone()[0]
             n = 0
-            with conn.cursor() as cur, cur.copy(f"COPY unipay.public_payroll_records ({', '.join(COLS)}) FROM STDIN") as cp:
-                for rec in records(src, status):
-                    name = _s(rec["name"], 200)
-                    comp = {k: v for k, v in (rec.get("components") or {}).items() if v not in (None, "")}
-                    cp.write_row((sid, src.state, _s(rec["employer"], 200), name, normalize_name(name) or None, _s(rec.get("title")),
-                                  _s(rec.get("department")), rec.get("base"), rec.get("other"), rec.get("total"),
-                                  json.dumps(comp) if comp else None, rec.get("year"), rec["url"][:500], now, None))
-                    n += 1
+            try:
+                with conn.cursor() as cur, cur.copy(f"COPY unipay.public_payroll_records ({', '.join(COLS)}) FROM STDIN") as cp:
+                    for rec in records(src, status):
+                        name = _s(rec["name"], 200)
+                        comp = {k: v for k, v in (rec.get("components") or {}).items() if v not in (None, "")}
+                        cp.write_row((sid, src.state, _s(rec["employer"], 200), name, normalize_name(name) or None, _s(rec.get("title")),
+                                      _s(rec.get("department")), rec.get("base"), rec.get("other"), rec.get("total"),
+                                      json.dumps(comp) if comp else None, rec.get("year"), rec["url"][:500], now, None))
+                        n += 1
+            except _Deferred as e:
+                conn.rollback()     # the delete above is undone: the staged rows stay as they were
+                status(f"{key}: download deferred to the quiet hours ({e}); nothing new this run")
+                continue
             conn.commit()
             out[key] = n
             status(f"{key}: {n:,} rows staged")

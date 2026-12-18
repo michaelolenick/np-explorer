@@ -461,13 +461,13 @@ def daily() -> None:
     d0 = last + dt.timedelta(days=1)
     d1 = dt.date.today() - dt.timedelta(days=1)
     if d0 <= d1:
-        subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("gdelt_parse.py")), "--from", f"{d0:%Y%m%d}",
-                        "--to", f"{d1:%Y%m%d}", "--procs", "2", "--out", str(PARSED), "--dict", str(DICT)], check=False)
+        subprocess.run([sys.executable, "-m", "loader.gdelt_parse", "--from", f"{d0:%Y%m%d}",
+                        "--to", f"{d1:%Y%m%d}", "--procs", "2", "--out", str(PARSED), "--dict", str(DICT)], check=False, cwd=str(Path(__file__).resolve().parents[1]))
     last_e = max(event_days("asc") or [dt.date(2015, 2, 17)])
     e0 = last_e + dt.timedelta(days=1)
     if e0 <= d1:
-        subprocess.run([sys.executable, "-I", str(Path(__file__).with_name("gdelt_events.py")), "--from", f"{e0:%Y%m%d}",
-                        "--to", f"{d1:%Y%m%d}", "--procs", "2", "--out", str(PARSED), "--dict", str(DICT)], check=False)
+        subprocess.run([sys.executable, "-m", "loader.gdelt_events", "--from", f"{e0:%Y%m%d}",
+                        "--to", f"{d1:%Y%m%d}", "--procs", "2", "--out", str(PARSED), "--dict", str(DICT)], check=False, cwd=str(Path(__file__).resolve().parents[1]))
     load(wait=True)
     load_events(wait=True)
     summarize()

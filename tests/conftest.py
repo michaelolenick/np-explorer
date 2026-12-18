@@ -34,3 +34,14 @@ def _no_front_page_snapshot(monkeypatch, tmp_path):
     from app import homesnap
     monkeypatch.setattr(homesnap, "DIR", tmp_path / "snapshots")
     monkeypatch.setattr(homesnap, "_mem", {"key": None, "body": None})
+
+
+@pytest.fixture(autouse=True)
+def _no_real_raw_archive(monkeypatch):
+    """The .env on a server holds the real raw-archive credentials (loader/rawarchive.py); no test ever reaches Azure or its index table."""
+    from loader import rawarchive
+    monkeypatch.delenv("FURP_RAW_CONNECTION_STRING", raising=False)
+    monkeypatch.delenv("FURP_RAW_DIR", raising=False)
+    monkeypatch.setattr(rawarchive, "_store", None)
+    monkeypatch.setattr(rawarchive, "_store_set", True)
+    monkeypatch.setattr(rawarchive, "_index", rawarchive.MemoryIndex())

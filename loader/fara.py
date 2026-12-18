@@ -24,21 +24,19 @@ import csv
 import datetime as dt
 import io
 import re
-import urllib.request
 import zipfile
 from collections import defaultdict
 from pathlib import Path
 
 from app.config import RAW_DIR
 from app.names import normalize_name
-from loader import db
+from loader import db, fetch
 from loader.recalls import core
 
 BULK = "https://efile.fara.gov/bulk/zip/"
 FILES = {"registrants": "FARA_All_Registrants.csv.zip", "principals": "FARA_All_ForeignPrincipals.csv.zip",
          "short_forms": "FARA_All_ShortForms.csv.zip"}
 RAW = RAW_DIR / "fara"
-UA = "furp.org research michael@furp.org"
 
 DDL = """
 CREATE TABLE IF NOT EXISTS fara_registrants (
@@ -89,11 +87,14 @@ def _s(v: str | None, n: int = 300) -> str | None:
 def download(status=print) -> None:
     RAW.mkdir(parents=True, exist_ok=True)
     for key, name in FILES.items():
-        req = urllib.request.Request(BULK + name, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=120) as r:
-            data = r.read()
-        (RAW / name).write_bytes(data)
-        status(f"fara: {name} {len(data):,} bytes")
+        r = fetch.download(BULK + name, RAW / name, source="fara", status=status)
+        if r.deferred:
+            status(f"fara: {name} download deferred to a quieter hour; nothing new this run")
+            continue
+        if r.path is None or not r.path.exists():
+            status(f"fara: {name} not available")
+            continue
+        status(f"fara: {name} {r.path.stat().st_size:,} bytes ({r.status})")
 
 
 def rows(key: str) -> list[dict]:

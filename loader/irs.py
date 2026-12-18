@@ -17,12 +17,14 @@ import io
 import re
 import time
 import urllib.parse
-import urllib.request
 from datetime import date
 from pathlib import Path
 
 from app.config import MIN_FREE_GB, RAW_DIR
+from loader import fetch
 from loader.status import disk_free_gb
+
+SOURCE = "irs"          # raw-archive source name for every IRS / GivingTuesday file this module downloads
 
 IRS_PAGE = "https://www.irs.gov/charities-non-profits/form-990-series-downloads"
 IRS_BASE = "https://apps.irs.gov/pub/epostcard/990/xml"
@@ -31,7 +33,6 @@ BMF_FILES = ["eo1", "eo2", "eo3", "eo4", "eo_pr", "eo_xx"]
 BMF_URL = "https://www.irs.gov/pub/irs-soi/{name}.csv"
 FIRST_IRS_YEAR = 2017       # earliest year the IRS itself still hosts
 FIRST_YEAR = 2011           # earliest e-file XML year anywhere
-UA = "np-explorer/1.0 (+https://furp.org; nonprofit people search)"
 FORMS = {"990", "990EZ", "990PF"}
 
 
@@ -45,13 +46,20 @@ def is_wanted_type(return_type: str) -> bool:
     return t.startswith("990") and not t.startswith("990T")
 
 
+class Deferred(RuntimeError):
+    """A big download was put off to the download window (loader/fetch.py) and there is no local copy to use meanwhile."""
+
+
 class DiskFull(RuntimeError):
     pass
 
 
-def _open(url: str, method: str = "GET", timeout: int = 60):
-    req = urllib.request.Request(url, method=method, headers={"User-Agent": UA})
-    return urllib.request.urlopen(req, timeout=timeout)
+def _page(url: str, timeout: int = 60) -> bytes:
+    """One polite GET of a page / API listing (a named official file or documented endpoint, so robots does not apply)."""
+    r = fetch.get(url, timeout=timeout, crawl=False)
+    if r.status_code >= 400:
+        raise IOError(f"{url}: HTTP {r.status_code}")
+    return r.content
 
 
 def check_disk() -> None:
@@ -63,8 +71,7 @@ def check_disk() -> None:
 
 def discover() -> dict[int, dict]:
     """Scrape the IRS downloads page: {year: {"index": url, "zips": [url, ...]}}."""
-    with _open(IRS_PAGE) as r:
-        html = r.read().decode("utf-8", "replace")
+    html = _page(IRS_PAGE).decode("utf-8", "replace")
     years: dict[int, dict] = {}
     for url in sorted(set(re.findall(r'href="(https://apps\.irs\.gov/pub/epostcard/990/xml/[^"]+)"', html))):
         m = re.search(r"/xml/(\d{4})/([^/]+)$", url)
@@ -90,9 +97,11 @@ def discover() -> dict[int, dict]:
 
 
 def _exists(url: str) -> bool:
+    if fetch.FROM_ARCHIVE:
+        return False
     try:
-        with _open(url, method="HEAD", timeout=30) as r:
-            return r.status == 200 and "irs.gov/404" not in r.geturl()
+        r = fetch._do("HEAD", url, timeout=30, allow_redirects=True)   # polite HEAD; we need the status code and final URL
+        return r.status_code == 200 and "irs.gov/404" not in r.url
     except Exception:
         return False
 
@@ -112,20 +121,22 @@ def probe_year(year: int) -> dict | None:
 
 
 def remote_size(url: str) -> int | None:
+    if fetch.FROM_ARCHIVE:
+        return None
     try:
-        with _open(url, method="HEAD") as r:
-            n = r.headers.get("Content-Length")
-            return int(n) if n else None
+        n = fetch.head(url).get("content-length")
+        return int(n) if n else None
     except Exception:
         return None
 
 
 def remote_mtime(url: str) -> float | None:
     """The file's Last-Modified time as a Unix timestamp, or None if the server doesn't say."""
+    if fetch.FROM_ARCHIVE:
+        return None
     try:
-        with _open(url, method="HEAD") as r:
-            lm = r.headers.get("Last-Modified")
-            return email.utils.parsedate_to_datetime(lm).timestamp() if lm else None
+        lm = fetch.head(url).get("last-modified")
+        return email.utils.parsedate_to_datetime(lm).timestamp() if lm else None
     except Exception:
         return None
 
@@ -133,40 +144,25 @@ def remote_mtime(url: str) -> float | None:
 def download(url: str, dest: Path, retries: int = 4) -> Path:
     """Download url to dest unless a complete copy is already there."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    size = remote_size(url)
-    if dest.exists() and (size is None or dest.stat().st_size == size):
+    size = None if fetch.FROM_ARCHIVE else remote_size(url)     # --from-archive never touches the network
+    if dest.exists() and not fetch.FROM_ARCHIVE and (size is None or dest.stat().st_size == size):
         return dest
     check_disk()
     if size and disk_free_gb() - size / 2**30 < MIN_FREE_GB:
         raise DiskFull(f"STOPPED: downloading {dest.name} ({size / 2**30:.1f} GB) would leave less than "
                        f"{MIN_FREE_GB:.0f} GB free. Free up space, then rerun.")
-    part = dest.with_suffix(dest.suffix + ".part")
-    for attempt in range(retries):
-        try:
-            with _open(url, timeout=120) as r, open(part, "wb") as f:
-                while chunk := r.read(1 << 20):
-                    f.write(chunk)
-            if size and part.stat().st_size != size:
-                raise IOError(f"short download {part.stat().st_size} of {size}")
-            part.rename(dest)
-            return dest
-        except Exception:
-            if attempt == retries - 1:
-                raise
-            time.sleep(10 * (attempt + 1))
+    # fetch.download: conditional GET, one request at a time per host, retries/backoff, off-peak for big files, archived to Azure.
+    r = fetch.download(url, dest, source=SOURCE, heavy=not size, status=print)
+    if r.deferred:
+        print(f"irs: {dest.name} deferred to a later run (big file, the download window is far away)")
+        if not dest.exists():
+            raise Deferred(f"{dest.name} deferred to a later run; nothing local to use yet")
     return dest
 
 
 def fetch_bytes(url: str, retries: int = 4) -> bytes:
-    for attempt in range(retries):
-        try:
-            with _open(url, timeout=60) as r:
-                return r.read()
-        except Exception:
-            if attempt == retries - 1:
-                raise
-            time.sleep(3 * (attempt + 1))
-    raise AssertionError("unreachable")
+    """One small file/page as bytes (fetch does its own retry and backoff; retries is kept for old callers)."""
+    return _page(url, timeout=60)
 
 
 def year_dir(year: int) -> Path:
@@ -206,6 +202,8 @@ def index_object_ids(year: int) -> set[str]:
 # --- GivingTuesday mirror (2011-2016) -----------------------------------------
 
 def gt_latest_index_url() -> str:
+    if fetch.FROM_ARCHIVE:      # restored by file name (gt_index_all_years.csv), no listing request
+        return f"{GT_BUCKET}/Indices/990xmls/gt_index_all_years.csv"
     keys = []
     token = None
     while True:
@@ -240,7 +238,11 @@ def build_gt_indexes(years=range(FIRST_YEAR, FIRST_IRS_YEAR)) -> dict[int, int]:
         writers[y].writerow(["OBJECT_ID", "EIN", "RETURN_TYPE", "TAX_PERIOD", "URL"])
         counts[y] = 0
     seen = set()
-    with _open(url, timeout=600) as r:
+    gt_csv = year_dir(FIRST_YEAR).parent / "gt_index_all_years.csv"
+    res = fetch.download(url, gt_csv, source=SOURCE, status=print)
+    if res.deferred or not gt_csv.exists():
+        raise IOError("GivingTuesday all-years index not downloaded this run (deferred); rerun later")
+    with open(gt_csv, "rb") as r:
         reader = csv.DictReader(io.TextIOWrapper(r, encoding="utf-8", errors="replace", newline=""))
         for row in reader:
             oid = (row.get("ObjectId") or "").strip()

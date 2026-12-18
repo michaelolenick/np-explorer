@@ -35,9 +35,7 @@ import time
 import zipfile
 from pathlib import Path
 
-import httpx
-
-from loader import db, offpeak
+from loader import db, fetch, offpeak
 
 API = "https://api.ipums.org"
 VERSION = "2"
@@ -64,9 +62,36 @@ def _key() -> str:
     return key
 
 
-def _client() -> httpx.Client:
-    return httpx.Client(base_url=API, headers={"Authorization": _key(), "User-Agent": "FURP furp.org nhgis loader"},
-                        timeout=120, follow_redirects=True)
+class _Api:
+    """The IPUMS API through loader.fetch (polite: paced, retried, one request at a time per host). The key goes in the
+    Authorization header as before; the IPUMS API is an official documented API, so no robots.txt check."""
+
+    def __init__(self):
+        self.headers = {"Authorization": _key()}
+
+    def get(self, url: str, params: dict | None = None):
+        return fetch.get(API + url, params=params, headers=self.headers, crawl=False, timeout=120)
+
+    def post(self, url: str, params: dict | None = None, json=None):
+        return fetch.post(API + url, params=params, headers=self.headers, json=json, crawl=False, timeout=120)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _client() -> _Api:
+    return _Api()
+
+
+class ApiError(RuntimeError):
+    """The IPUMS API answered with an error status."""
+
+
+class Deferred(Exception):
+    """The extract download was put off to the quiet hours (loader.fetch); the extract stays in state.json for the next run."""
 
 
 class NotRegistered(Exception):
@@ -77,7 +102,7 @@ class TooWide(Exception):
     """NHGIS refused the extract: too many columns for one file (400 "Excessive file width")."""
 
 
-def _detail(r: httpx.Response) -> str:
+def _detail(r) -> str:
     try:
         d = r.json().get("detail", "")
         return " ".join(d) if isinstance(d, list) else str(d)
@@ -85,17 +110,17 @@ def _detail(r: httpx.Response) -> str:
         return r.text[:200]
 
 
-def _check(r: httpx.Response) -> dict:
+def _check(r) -> dict:
     if r.status_code == 401:
         raise NotRegistered(_detail(r) or "401 from the IPUMS API")
     if r.status_code == 400 and "file width" in _detail(r).lower():
         raise TooWide(_detail(r))
     if r.status_code != 200:
-        raise httpx.HTTPStatusError(f"{r.status_code} from {r.url}: {_detail(r)[:300]}", request=r.request, response=r)
+        raise ApiError(f"{r.status_code} from {r.url}: {_detail(r)[:300]}")
     return r.json()
 
 
-def _get(client: httpx.Client, url: str, **params) -> dict:
+def _get(client, url: str, **params) -> dict:
     """GET with a pause on 429 (the metadata endpoints are rate limited)."""
     for attempt in range(6):
         r = client.get(url, params=params)
@@ -120,7 +145,7 @@ def _save(state: dict) -> None:
 
 # --- the IPUMS API ------------------------------------------------------------------------------------------------
 
-def dataset_meta(client: httpx.Client, name: str) -> dict:
+def dataset_meta(client, name: str) -> dict:
     return _get(client, f"/metadata/nhgis/datasets/{name}", version=VERSION)
 
 
@@ -137,11 +162,11 @@ def extract_definition(meta: dict, geog_levels: list[str], tables: list[str] | N
                            f"{', '.join(levels)}"}
 
 
-def submit(client: httpx.Client, definition: dict) -> dict:
+def submit(client, definition: dict) -> dict:
     return _check(client.post("/extracts", params={"collection": "nhgis", "version": VERSION}, json=definition))
 
 
-def extract_status(client: httpx.Client, number: int) -> dict:
+def extract_status(client, number: int) -> dict:
     return _get(client, f"/extracts/{number}", collection="nhgis", version=VERSION)
 
 
@@ -152,18 +177,12 @@ def _link(links: dict, key: str) -> str | None:
     return v
 
 
-def download(client: httpx.Client, url: str, dest: Path, status=print) -> Path:
-    tmp = dest.with_suffix(".part")
-    with client.stream("GET", url) as r, open(tmp, "wb") as f:
-        r.raise_for_status()
-        n = 0
-        for chunk in r.iter_bytes(1 << 20):
-            f.write(chunk)
-            n += len(chunk)
-            if n % (256 << 20) < (1 << 20):
-                status(f"  {n / 1e9:.2f} GB")
-    tmp.rename(dest)
-    status(f"downloaded {dest} ({dest.stat().st_size / 1e9:.2f} GB)")
+def download(client, url: str, dest: Path, status=print) -> Path:
+    """The extract zip (kept in the raw archive). Raises Deferred when loader.fetch puts it off to the quiet hours."""
+    r = fetch.download(url, dest, source="nhgis", heavy=True, headers=getattr(client, "headers", None), timeout=3600, status=status)
+    if r.deferred:
+        raise Deferred(dest.name)
+    status(f"downloaded {dest} ({dest.stat().st_size / 1e9:.2f} GB, {r.status})")
     return dest
 
 
@@ -406,7 +425,7 @@ def load_zip(path: Path, dataset: str, extract_number: int | None, status=print,
     return totals
 
 
-def describe_dataset(client: httpx.Client, dataset: str, status=print) -> None:
+def describe_dataset(client, dataset: str, status=print) -> None:
     """Group and description from the metadata API into nhgis.datasets (after a load)."""
     try:
         meta = dataset_meta(client, dataset)
@@ -458,6 +477,8 @@ def _wait_and_fetch(client, ds: str, ex: dict, state: dict, status) -> Path | No
     dest = BULK / f"{ds}_extract{ex['number']}.zip"
     if dest.exists():
         return dest
+    if fetch.FROM_ARCHIVE:                                # restore the file; no extract polling, no network
+        return download(client, f"archive://nhgis/{dest.name}", dest, status)
     t0 = time.time()
     while True:
         st = extract_status(client, ex["number"])
@@ -560,7 +581,12 @@ def run(datasets: list[str], wait_for_registration: bool, tables: list[str] | No
                 if not inflight:
                     break
                 for ex in inflight:
-                    if _wait_and_fetch(client, ds, ex, state, status) is None:
+                    try:
+                        got = _wait_and_fetch(client, ds, ex, state, status)
+                    except Deferred as d:
+                        status(f"{ds}: download of {d} deferred to the quiet hours; nothing new this run, run again later")
+                        return 0
+                    if got is None:
                         return 3
                     r, lv = _load_ready(ds, state, made[ds], status)
                     rows[ds], levels[ds] = max(rows[ds], r), lv or levels[ds]

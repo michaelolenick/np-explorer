@@ -18,7 +18,7 @@ loaded; reruns fetch only observations after it, so the nightly refresh is cheap
 
 The API needs FRED_API_KEY (.env). `run --wait-for-key` polls for it every ten minutes; until it is there the
 national, state and FIPS-pattern county series load from FRED's public CSV endpoint (fredgraph.csv), which needs no key.
-Every request carries a descriptive User-Agent, every raw response is kept under /bulk/fred, and the client stays under
+Every request goes through loader.fetch (declared User-Agent, host pacing), every raw response is kept under /bulk/fred, and the client stays under
 RATE_PER_MIN requests a minute (FRED allows 120) with backoff on 429.
 
 Terms: https://fred.stlouisfed.org/docs/api/terms_of_use.html. Attribution shown on the pages (app/fred.py):
@@ -37,17 +37,13 @@ import re
 import sys
 import time
 import unicodedata
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
-from loader import db, offpeak
+from loader import db, fetch, offpeak
 
 RAW = Path(os.environ.get("FRED_RAW_DIR", "/bulk/fred"))
 API = "https://api.stlouisfed.org/fred/"
 CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
-UA = "FURP furp.org mfolenick@furp.org"
 RATE_PER_MIN = 90                 # FRED's limit is 120 a minute; stay well under it
 KEY_POLL_SECONDS = 600            # --wait-for-key: look for FRED_API_KEY every ten minutes
 SEARCH_CAP = 5000                 # FRED's limit on offset + limit for series/search
@@ -187,7 +183,8 @@ class Client:
             time.sleep(wait)
         self.last = time.monotonic()
 
-    def fetch(self, url: str, cache: Path | None = None, max_age: float | None = None) -> bytes:
+    def fetch(self, url: str, cache: Path | None = None, max_age: float | None = None, params: dict | None = None) -> bytes:
+        """One FRED response through loader.fetch (params= carries the api_key, so it never appears in a logged URL)."""
         if cache and cache.exists() and (max_age is None or time.time() - cache.stat().st_mtime < max_age):
             return cache.read_bytes()
         delay = 30
@@ -195,24 +192,28 @@ class Client:
             self._throttle()
             self.requests += 1
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": UA})
-                with urllib.request.urlopen(req, timeout=90) as r:
-                    data = r.read()
-                if cache:
-                    cache.parent.mkdir(parents=True, exist_ok=True)
-                    cache.write_bytes(data)
-                return data
-            except urllib.error.HTTPError as e:
-                body = e.read()[:300].decode("utf-8", "replace") if e.fp else ""
-                if e.code == 400 and ("does not exist" in body or "Bad Request" in body):
-                    raise NotFound(url.split("?")[0] + " " + body[:120]) from None
-                if e.code == 404:
-                    raise NotFound(url) from None
-                if e.code not in (429, 500, 502, 503, 504):
-                    raise
-                log(f"HTTP {e.code}; waiting {delay}s ({url.split('?')[0]})")
-            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
-                log(f"network error {e}; waiting {delay}s")
+                r = fetch.get(url, params=params, timeout=90, crawl=False)     # documented API / named CSV: robots does not apply
+                body = r.text[:300] if r.status_code >= 400 else ""
+                if r.status_code == 400 and ("does not exist" in body or "Bad Request" in body):
+                    raise NotFound(url.split("?")[0] + " " + body[:120])
+                if r.status_code == 404:
+                    raise NotFound(url)
+                if r.status_code in (429, 500, 502, 503, 504):
+                    log(f"HTTP {r.status_code}; waiting {delay}s ({url.split('?')[0]})")
+                elif r.status_code >= 400:
+                    r.raise_for_status()
+                else:
+                    data = r.content
+                    if cache:
+                        cache.parent.mkdir(parents=True, exist_ok=True)
+                        cache.write_bytes(data)
+                    return data
+            except NotFound:
+                raise
+            except fetch.FetchError as e:
+                log(f"{e}; waiting {delay}s")
+            except OSError as e:
+                log(f"network error {type(e).__name__}; waiting {delay}s")
             time.sleep(delay)
             delay = min(delay * 2, 600)
         raise RuntimeError("FRED: giving up on " + url.split("?")[0])
@@ -222,7 +223,7 @@ class Client:
             raise RuntimeError("FRED_API_KEY needed for " + path)
         q = {k: v for k, v in params.items() if v is not None}
         q.update(api_key=self.key, file_type="json")
-        data = self.fetch(API + path + "?" + urllib.parse.urlencode(q), cache, max_age)
+        data = self.fetch(API + path, cache, max_age, params=q)
         return json.loads(data)
 
     def csv(self, series_id: str, start: str | None = None) -> str:
@@ -230,7 +231,7 @@ class Client:
         if start:
             q["cosd"] = start
         cache = RAW / "csv" / series_id[:2] / f"{series_id}.csv"
-        data = self.fetch(CSV_URL + "?" + urllib.parse.urlencode(q), cache)
+        data = self.fetch(CSV_URL, cache, params=q)
         text = data.decode("utf-8", "replace")
         if not re.match(r"^(DATE|observation_date)\b", text.lstrip("﻿")):
             raise NotFound(series_id + " (no CSV)")
@@ -754,6 +755,16 @@ def status(conn) -> None:
 
 # --- main --------------------------------------------------------------------------------------------------------------------
 
+def archive_raw() -> None:
+    """Bundle each cached raw folder (obs/xx, series/xx, csv/xx, search, tags) into the raw archive: one tar per folder,
+    unchanged bundles are not uploaded again. Never stops the load."""
+    try:
+        for d in sorted({f.parent for f in RAW.rglob("*.json")} | {f.parent for f in RAW.rglob("*.csv")}):
+            fetch.archive_dir("fred", d, name="_".join(d.relative_to(RAW).parts) + ".tar", status=log)
+    except Exception as e:  # noqa: BLE001
+        log(f"fred: raw archive step failed: {e}")
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -807,6 +818,7 @@ def main(argv=None) -> int:
             summarize(conn, boards=not getattr(args, "no_boards", False))
         if not getattr(args, "wait_for_key", False):
             log("done without the key; rerun with the key (or --wait-for-key) for the rest")
+            archive_raw()
             return 0
         key = wait_for_key()
         client.key = key
@@ -822,6 +834,7 @@ def main(argv=None) -> int:
     fill_metadata(conn, client)
     if "summarize" in phases:
         summarize(conn, boards=not getattr(args, "no_boards", False))
+    archive_raw()
     log(f"fred {args.command} done: {ld.done} series loaded, {ld.skipped} already current, {ld.missing} missing, "
         f"{ld.rows:,} observation rows, {client.requests} requests")
     return 0

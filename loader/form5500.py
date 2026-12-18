@@ -36,17 +36,15 @@ import io
 import json
 import re
 import sys
-import urllib.request
 import zipfile
 from pathlib import Path
 
 from app.names import normalize_name
-from loader import db
+from loader import db, fetch
 
 RAW = Path("/bulk/form5500")
 BASE = "https://www.askebsa.dol.gov/FOIA%20Files/{year}/Latest/{name}"
 FIRST_YEAR = 2009
-UA = "furp.org research michael@furp.org"
 FORMS = {"5500": "F_5500_{year}_Latest.zip", "5500-SF": "F_5500_SF_{year}_Latest.zip"}
 
 DDL = """
@@ -184,16 +182,17 @@ def download(years=None, status=print) -> None:
             path = RAW / name
             if path.exists() and path.stat().st_size > 10000:
                 continue
-            req = urllib.request.Request(BASE.format(year=year, name=name), headers={"User-Agent": UA})
             try:
-                with urllib.request.urlopen(req, timeout=600) as r, open(path.with_suffix(".part"), "wb") as out:
-                    while chunk := r.read(1 << 20):
-                        out.write(chunk)
+                r = fetch.download(BASE.format(year=year, name=name), path, source="form5500", status=status)
+                if r.deferred:
+                    status(f"form5500: {name}: deferred to a quieter hour; nothing new this run")
+                    continue
+                if r.path is None or not r.path.exists():
+                    status(f"form5500: {name}: not available")
+                    continue
             except Exception as e:  # noqa: BLE001 - a year not published yet
                 status(f"form5500: {name}: {type(e).__name__}")
-                path.with_suffix(".part").unlink(missing_ok=True)
                 continue
-            path.with_suffix(".part").rename(path)
             status(f"form5500: {name} {path.stat().st_size:,} bytes")
 
 

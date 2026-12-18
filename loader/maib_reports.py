@@ -4,7 +4,7 @@
 Source: GOV.UK search and content APIs (organisation marine-accident-investigation-branch), Open Government Licence v3.0.
 Tables (schema maib): documents (one row per GOV.UK page), document_files (each attachment, with the local copy), document_text
 (plain text of each PDF or page), entities (vessels, companies, people and places named in each report, read by Claude Haiku).
-Files go to /bulk/maib/reports/<slug>/. Polite: one request at a time with a short pause, a User-Agent that names us.
+Files go to /bulk/maib/reports/<slug>/. Polite: every request goes through loader.fetch (one at a time per host, paced, retried, archived).
 
   python -m loader.maib_reports list        every MAIB document on GOV.UK -> maib.documents (+ attachments list)
   python -m loader.maib_reports download    the PDFs (and only PDFs) -> /bulk/maib/reports
@@ -21,16 +21,14 @@ import subprocess
 import sys
 import time
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 ORG = "marine-accident-investigation-branch"
 API = "https://www.gov.uk/api/"
-UA = "FURP data loader (furp.org)"
 DIR = Path("/bulk/maib/reports")
-PAUSE = 0.35
+API_DIR = DIR / "_api"        # the GOV.UK API responses as served (bundled into the raw archive after `list`)
 DDL = [
     "CREATE SCHEMA IF NOT EXISTS maib",
     """CREATE TABLE IF NOT EXISTS maib.documents (
@@ -48,11 +46,16 @@ DDL = [
 ]
 
 
-def get_json(url: str) -> dict:
+def get_json(url: str, save_as: str | None = None) -> dict:
+    """One GOV.UK Search/Content API request (an official documented API, so no robots check). save_as: keep the response as served."""
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=90) as r:
-                return json.load(r)
+            r = fetch.get(url, crawl=False, timeout=90)
+            r.raise_for_status()
+            if save_as:
+                API_DIR.mkdir(parents=True, exist_ok=True)
+                (API_DIR / save_as).write_bytes(r.content)
+            return r.json()
         except Exception:  # noqa: BLE001
             time.sleep(3 * (attempt + 1))
     return {}
@@ -69,19 +72,18 @@ def list_docs() -> None:
         conn.commit()
         found, start = [], 0
         while True:
-            d = get_json(f"{API}search.json?filter_organisations={ORG}&count=100&start={start}&order=-public_timestamp")
+            d = get_json(f"{API}search.json?filter_organisations={ORG}&count=100&start={start}&order=-public_timestamp", f"search-{start}.json")
             rs = d.get("results") or []
             found += rs
             start += 100
             if not rs or start >= (d.get("total") or 0):
                 break
-            time.sleep(PAUSE)
         print(f"maib_reports: {len(found)} documents listed", flush=True)
         for i, r in enumerate(found, 1):
             link = r["link"]
             if not link.startswith("/"):
                 continue
-            c = get_json(API + "content" + link)
+            c = get_json(API + "content" + link, "content-" + slug_of(link) + ".json")
             det = c.get("details") or {}
             meta = det.get("metadata") or {}
             body = det.get("body")
@@ -102,7 +104,7 @@ def list_docs() -> None:
             conn.commit()
             if i % 100 == 0:
                 print(f"  {i}/{len(found)}", flush=True)
-            time.sleep(PAUSE)
+    fetch.archive_dir("maib_reports_api", API_DIR)
     slugs()
 
 
@@ -118,21 +120,24 @@ def download() -> None:
             d.mkdir(exist_ok=True)
             dest = d / re.sub(r"[^A-Za-z0-9._-]+", "_", urllib.parse.unquote(url.rsplit("/", 1)[-1]))[:150]
             try:
-                req = urllib.request.Request(url, headers={"User-Agent": UA})
-                with urllib.request.urlopen(req, timeout=180) as r, open(dest, "wb") as f:
-                    data = r.read()
-                    f.write(data)
+                # one source per report folder: PDFs in different reports can share a file name
+                r = fetch.download(url, dest, source=f"maib_reports/{slug_of(link)}", timeout=180)
+                if r.deferred:
+                    print(f"  deferred {url}; nothing new this run", flush=True)
+                    continue
+                if r.path is None or not r.path.exists():
+                    print(f"  skip {url}: not available", flush=True)
+                    continue
+                size = r.path.stat().st_size
             except Exception as e:  # noqa: BLE001
                 print(f"  skip {url}: {type(e).__name__}", flush=True)
-                time.sleep(2)
                 continue
-            total += len(data)
+            total += size
             conn.execute("UPDATE maib.document_files SET bytes = %s, path = %s WHERE link = %s AND url = %s",
-                         (len(data), str(dest), link, url))
+                         (size, str(dest), link, url))
             conn.commit()
             if i % 50 == 0:
                 print(f"  {i}/{len(rows)} {total / 1e9:.2f} GB", flush=True)
-            time.sleep(PAUSE)
         print(f"maib_reports: downloaded {total / 1e9:.2f} GB", flush=True)
 
 

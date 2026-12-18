@@ -23,8 +23,11 @@ import zipfile
 from datetime import datetime, timezone
 from xml.etree.ElementTree import iterparse
 
-from loader import db, sec
+from pathlib import Path
 
+from loader import db, fetch
+
+RAW = Path("/bulk/cohort_default")   # the FSA workbook, kept as cohort_default_rates.xlsx (also in the raw archive)
 URL = "https://fsapartners.ed.gov/sites/default/files/2026-09/EligibleSchoolFileFY2023OfficialFinal.xlsx"
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
@@ -74,7 +77,10 @@ def _num(v: str):
 
 
 def load(source: str = URL, status=print) -> int:
-    data = open(source, "rb").read() if not source.startswith("http") else _download(source)
+    data = open(source, "rb").read() if not source.startswith("http") else _download(source, status)
+    if data is None:
+        status("cohort default rates: download deferred to the quiet hours; nothing new this run")
+        return 0
     it = rows(data)
     header = None
     for r in it:                       # the header row names OPEID
@@ -124,11 +130,10 @@ def load(source: str = URL, status=print) -> int:
     return n
 
 
-def _download(url: str) -> bytes:
-    import httpx
-    r = httpx.get(url, headers={"User-Agent": sec.USER_AGENT}, timeout=120, follow_redirects=True)
-    r.raise_for_status()
-    return r.content
+def _download(url: str, status=print) -> bytes | None:
+    """The FSA workbook through loader.fetch (conditional, archived, paced). None when the download was deferred."""
+    r = fetch.download(url, RAW / "cohort_default_rates.xlsx", source="cohort_default", status=status)
+    return None if r.deferred or r.path is None else Path(r.path).read_bytes()
 
 
 if __name__ == "__main__":

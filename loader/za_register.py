@@ -19,11 +19,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-import httpx
-
 from loader import db
+from loader import fetch as polite   # this module has its own fetch(year), so the helper is imported under another name
 
-UA = "FURP-research (+https://furp.org; corrections@furp.org)"
 ROOT = Path("/bulk/za/register")
 EDITIONS = {
     "2026": ("June 2026", "https://static.pmg.org.za/Register_of_members_interests_june_2026.pdf"),
@@ -146,15 +144,16 @@ def parse(text: str):
     return out
 
 
-def fetch(year: str) -> Path:
+def fetch(year: str) -> Path | None:
+    """The edition's PDF: kept when already on disk, otherwise through loader.fetch (archived, paced, off-peak; --from-archive restores it).
+    None when the download was deferred to the quiet hours."""
     label, url = EDITIONS[year]
     ROOT.mkdir(parents=True, exist_ok=True)
     pdf = ROOT / f"register_{year}.pdf"
-    if not pdf.exists():
-        with httpx.Client(headers={"User-Agent": UA}, follow_redirects=True, timeout=180) as c:
-            r = c.get(url)
-            r.raise_for_status()
-            pdf.write_bytes(r.content)
+    if polite.FROM_ARCHIVE or not pdf.exists():
+        r = polite.download(url, pdf, source="za_register", status=print)
+        if r.deferred or r.path is None:
+            return None
     return pdf
 
 
@@ -168,6 +167,9 @@ def run(editions: list[str]) -> None:
     for year in editions:
         label, url = EDITIONS[year]
         pdf = fetch(year)
+        if pdf is None:
+            print(f"{year}: download deferred to the quiet hours; nothing new this run", flush=True)
+            continue
         txt = subprocess.run(["pdftotext", "-layout", str(pdf), "-"], capture_output=True, text=True, check=True).stdout
         rows = parse(txt)
         conn.execute("DELETE FROM za.register_entries WHERE edition = %s", (year,))

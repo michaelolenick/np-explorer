@@ -29,11 +29,10 @@ import re
 import sys
 import time
 import urllib.parse
-import urllib.request
 
-from loader import db
+from loader import db, fetch
 
-UA = "Mozilla/5.0 (furp.org research michael@furp.org)"
+SOURCE = "pensions"
 CALPERS_URLS = ["https://www.calpers.ca.gov/investments/about-investment-office/investment-organization/pep-fund-performance",
                 "https://www.calpers.ca.gov/page/investments/about-investment-office/investment-organization/pep-fund-performance",
                 "https://www.calpers.ca.gov/page/investments/asset-classes/private-equity/pep-fund-performance"]
@@ -45,17 +44,36 @@ CALSTRS_HISTORY = [
 ]
 
 
-def _get(url: str, tries: int = 3, timeout: int = 120) -> bytes | None:
+def _get(url: str, tries: int = 3, timeout: int = 120, name: str | None = None) -> bytes | None:
+    """One page / PDF / API response through loader.fetch (polite, paced, retried); None for 403/404 or repeated failure.
+    With name, the response is kept in the raw archive as served. web.archive.org (the CDX API and the id_ raw captures)
+    is not robots-checked; the pension sites' own pages are."""
+    if fetch.FROM_ARCHIVE:          # --from-archive: only what we kept (named responses); no network
+        if not name:
+            return None
+        import tempfile
+        from loader import rawarchive
+        with tempfile.TemporaryDirectory() as td:
+            try:
+                return rawarchive.restore(SOURCE, td + "/" + name, name=name, date=fetch.FROM_ARCHIVE).read_bytes()
+            except rawarchive.NotArchived:
+                return None
+    crawl = urllib.parse.urlparse(url).netloc.lower() != "web.archive.org"
     for attempt in range(tries):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=timeout) as r:
-                return r.read()
-        except urllib.error.HTTPError as e:
-            if e.code in (403, 404):
-                return None
+            r = fetch.get(url, timeout=timeout, crawl=crawl)
+        except fetch.RobotsDisallowed:
+            return None
+        except Exception:  # noqa: BLE001 - FetchError after its own retries, or a network error
             time.sleep(5 * (attempt + 1))
-        except Exception:  # noqa: BLE001
-            time.sleep(5 * (attempt + 1))
+            continue
+        if r.status_code in (403, 404):
+            return None
+        if r.status_code < 400:
+            if name:
+                fetch.archive_bytes(SOURCE, name, r.content, url=url)
+            return r.content
+        time.sleep(5 * (attempt + 1))
     return None
 
 
@@ -133,7 +151,7 @@ def calpers(status=print) -> int:
         tried = {r[0] for r in conn.execute("SELECT url FROM pension_sources WHERE pension = 'CalPERS'").fetchall()}
     n = 0
     pages = []
-    live = _get(CALPERS_URLS[0])
+    live = _get(CALPERS_URLS[0], name="calpers_pep_fund_performance.html")
     if live:
         pages.append((CALPERS_URLS[0], live.decode("utf-8", "replace")))
     for url in CALPERS_URLS:
@@ -147,8 +165,7 @@ def calpers(status=print) -> int:
             arch = f"https://web.archive.org/web/{cap[1]}id_/{cap[2]}"
             if arch in tried:
                 continue
-            data = _get(arch, timeout=180)
-            time.sleep(1)
+            data = _get(arch, timeout=180, name=f"calpers_wayback_{cap[1]}.html")
             if data:
                 pages.append((arch, data.decode("utf-8", "replace")))
     for url, page in pages:
@@ -233,7 +250,7 @@ def _asof_from_url(url: str) -> dt.date | None:
 
 
 def calstrs(status=print) -> int:
-    page = (_get(CALSTRS_PAGE) or b"").decode("utf-8", "replace")
+    page = (_get(CALSTRS_PAGE, name="calstrs_private_equity_portfolio_performance.html") or b"").decode("utf-8", "replace")
     urls = [urllib.parse.urljoin(CALSTRS_PAGE, u) for u in re.findall(r'href="([^"]+\.pdf)"', page)
             if re.search(r"private.?equity", u, re.I)]
     with db.connect() as conn:
@@ -242,7 +259,8 @@ def calstrs(status=print) -> int:
     for url in dict.fromkeys(urls + CALSTRS_HISTORY):
         if url in done:
             continue
-        data = _get(url) or _get(f"https://web.archive.org/web/2026id_/{url}")
+        base = url.rsplit("/", 1)[-1] or "calstrs.pdf"
+        data = _get(url, name=base) or _get(f"https://web.archive.org/web/2026id_/{url}", name=base)
         if not data or not data.startswith(b"%PDF"):
             continue
         as_of, rows = parse_calstrs(data)

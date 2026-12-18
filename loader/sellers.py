@@ -4,7 +4,7 @@ Every "Selling Stockholders / Securityholders / Shareholders" table in S-1, S-3,
 424B filings is read by deterministic code (lxml + regular expressions) into sellers.holders: the name as written, shares owned
 before, shares offered, shares after, percent, footnote text, issuer, CIK, form, filing date, accession and the sec.gov URL.
 People named in the footnotes (managing member, general partner, voting and dispositive power ...) go to sellers.footnote_people.
-No AI. SEC fair access: shared limiter in loader.sec (SEC_RATE requests a second, default 4; the SEC allows 10), the User-Agent in loader.sec.
+No AI. SEC fair access: filing documents come through loader.fetch (one request at a time per host, paced to the SEC's 10 a second, shared User-Agent); index and submissions files still use loader.sec.
 
   python -m loader.sellers cik 1946573            one issuer (submissions API), all resale forms
   python -m loader.sellers index [--from 2026Q4] [--to 2001Q1] [--workers 2]   quarterly form indexes, newest first, resumable
@@ -24,9 +24,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import httpx
-
-from loader import db, sec
+from loader import db, fetch, sec
 from loader.property_common import norm
 
 FORMS = {"S-1", "S-1/A", "S-3", "S-3/A", "S-3ASR", "POSASR", "POS AM", "424B1", "424B3", "424B4", "424B7",
@@ -414,25 +412,28 @@ def _get(url, first_doc=False):
     if p.exists():
         return gzip.decompress(p.read_bytes())
     for attempt in range(4):
-        sec._wait()
+        r = None
         try:
-            with sec._http().stream("GET", url) as r:
-                if r.status_code == 404:
-                    raise sec.NotFound(url)
-                if r.status_code in (403, 429, 503):
-                    time.sleep(10 * (attempt + 1)); continue
-                r.raise_for_status()
-                buf = bytearray()
-                for chunk in r.iter_bytes(1 << 16):
-                    buf += chunk
-                    if len(buf) > MAX_BYTES:
-                        break
-                    if first_doc and b"</DOCUMENT>" in buf:
-                        break
+            r = fetch.get(url, stream=True, timeout=120, crawl=False)   # a named filing document under /Archives, not a crawl
+            if r.status_code == 404:
+                raise sec.NotFound(url)
+            if r.status_code in (403, 429, 503):
+                time.sleep(10 * (attempt + 1)); continue
+            r.raise_for_status()
+            buf = bytearray()
+            for chunk in r.iter_content(1 << 16):
+                buf += chunk
+                if len(buf) > MAX_BYTES:
+                    break
+                if first_doc and b"</DOCUMENT>" in buf:
+                    break
         except sec.NotFound:
             raise
-        except httpx.HTTPError:
+        except Exception:  # noqa: BLE001 - FetchError (retries exhausted) or a network/HTTP error
             time.sleep(2 ** attempt * 2); continue
+        finally:
+            if r is not None:
+                r.close()
         data = bytes(buf)
         if first_doc:
             data = data.split(b"</DOCUMENT>")[0]

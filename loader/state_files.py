@@ -7,7 +7,7 @@
   AK  Alaska Division of Corporations, CorporationsDownload.CSV (commerce.alaska.gov/cbp/DBDownloads): entities in
       good standing or non-compliant, with registered agent; name reservations are skipped.
 
-None of these files lists officers. Files go to /bulk/registry/<state>/ with the server's publish date kept (curl -R),
+None of these files lists officers. Files go to /bulk/registry/<state>/ with the server's publish date kept (file time = Last-Modified),
 and every row records the file, its date and the load date (provenance). A full run of a state removes that state's
 entities the new file no longer lists. Virginia has its own loader (loader/virginia_registry.py).
 
@@ -21,16 +21,15 @@ import csv
 import datetime as dt
 import io
 import json
-import subprocess
 import time
 import zipfile
 from pathlib import Path
 
 from loader import db
+from loader import fetch as polite   # this module has its own fetch(src) command, so the helper is imported under another name
 from loader.uspto import STATES
 from loader.virginia_registry import COLS, clean
 
-UA = "furp.org research michael@furp.org"
 ROOT = Path("/bulk/registry")
 csv.field_size_limit(1 << 30)
 
@@ -122,19 +121,20 @@ class DownloadFailed(RuntimeError):
 
 
 def fetch(src: str, status=print) -> None:
-    """Download to a temp name and move into place only on HTTP 200, so a block page never replaces a good file.
-    On failure raises DownloadFailed with the curl exit code and HTTP status (403 = the state's bot protection)."""
+    """Download through loader.fetch (conditional, paced, archived, moved into place only on success, so a block page never replaces a
+    good file). On failure raises DownloadFailed (a 403 = the state's bot protection)."""
     p = path(src)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".part")
-    r = subprocess.run(["curl", "-sSLR", "-A", UA, "-o", str(tmp), "-w", "%{http_code}", SOURCES[src][1]],
-                       capture_output=True, text=True)
-    code = (r.stdout or "").strip()[-3:]
-    if r.returncode != 0 or code != "200":
-        tmp.unlink(missing_ok=True)
-        raise DownloadFailed(f"{src} download failed: curl exit {r.returncode}, HTTP {code or 'none'}"
-                             + (f", {r.stderr.strip()[:150]}" if r.stderr.strip() else "") + f" ({SOURCES[src][1]})")
-    tmp.replace(p)
+    try:
+        r = polite.download(SOURCES[src][1], p, source="state_files", status=status)
+    except Exception as e:  # noqa: BLE001 - FetchError / HTTP status / network
+        raise DownloadFailed(f"{src} download failed: {e} ({SOURCES[src][1]})")
+    if r.deferred or r.path is None:
+        status(f"{src}: download deferred to the quiet hours; nothing new this run")
+        return
+    if r.status == "unchanged":
+        status(f"{src}: unchanged at the source (file published {dt.date.fromtimestamp(p.stat().st_mtime)})")
+        return
     status(f"{src}: {p.stat().st_size:,} bytes, published {dt.date.fromtimestamp(p.stat().st_mtime)}")
 
 

@@ -5,7 +5,7 @@ listings and file downloads, the API request tally, file readers, date parsers, 
   requests and 5M metadata retrievals in all (owner, 2026-10-24), so FURP only uses bulk files: one request lists a
   product's files, one request downloads a file. Every call is counted in uspto_api_usage (kind 'request', plus
   'metadata' for the file records a listing returns). Never loop per-patent or per-trademark API calls.
-- Files go to ~/data/uspto/<PRODUCT>/ (a link to /bulk/uspto on the dev box), downloaded with curl -L, resumable.
+- Files go to ~/data/uspto/<PRODUCT>/ (a link to /bulk/uspto on the dev box), downloaded through loader.fetch (conditional, archived; not resumable).
 - How far back: newest first, at most 20 years (CUTOFF): patents filed in the last 20 years (a utility patent
   expires 20 years after filing), the same window for assignments and security interests, and trademarks filed
   in the last 20 years plus older marks still registered (owner, 2026-10-24).
@@ -37,11 +37,9 @@ import re
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 API = "https://api.uspto.gov/api/v1/datasets/products"
 DATA = Path(os.environ.get("USPTO_DATA", Path.home() / "data" / "uspto"))
@@ -160,28 +158,30 @@ def count(kind: str, product: str | None, url: str | None, n: int = 1) -> None:
 
 
 def listing(product: str) -> dict:
-    """The product's file listing (one API request), saved as product_<ID>.json; 429s back off and retry."""
+    """The product's file listing (one API request), saved as product_<ID>.json (and kept in the raw archive). loader.fetch backs
+    off on 429/5xx; if it still gives up, or the quota is spent, the load stops cleanly (QuotaStop)."""
     url = f"{API}/{product}"
-    for attempt in range(6):
-        count("request", product, url)
-        try:
-            req = urllib.request.Request(url, headers={"X-API-KEY": os.environ["USPTO_API_KEY"],
-                                                       "Accept": "application/json"})
-            with urllib.request.urlopen(req, timeout=120) as r:
-                d = json.loads(r.read())
-            files = d["bulkDataProductBag"][0]["productFileBag"]["fileDataBag"]
-            count("metadata", product, url, len(files))
-            DATA.mkdir(parents=True, exist_ok=True)
-            (DATA / f"product_{product}.json").write_text(json.dumps(d, indent=1))
-            return d
-        except urllib.error.HTTPError as e:
-            body = e.read()[:2000].decode("utf-8", "replace").lower()
-            if "quota" in body:
-                raise QuotaStop(f"listing {product}: quota ({e.code})") from None
-            if e.code != 429 and "rate limit" not in body and e.code < 500:
-                raise
-            time.sleep(60 * 2 ** attempt)               # 1, 2, 4, 8, 16, 32 minutes
-    raise QuotaStop(f"listing {product}: still rate-limited after backoff")
+    count("request", product, url)
+    if fetch.FROM_ARCHIVE:            # the saved listing comes back from the archive, no API request
+        from loader import rawarchive
+        rawarchive.restore("uspto", DATA / f"product_{product}.json", name=f"product_{product}.json", date=fetch.FROM_ARCHIVE)
+        return json.loads((DATA / f"product_{product}.json").read_text())
+    try:
+        r = fetch.get(url, headers={"X-API-KEY": os.environ["USPTO_API_KEY"], "Accept": "application/json"}, timeout=120,
+                      crawl=False)           # the documented ODP API: robots does not apply
+    except fetch.FetchError as e:
+        raise QuotaStop(f"listing {product}: still rate-limited after backoff ({e})") from None
+    if r.status_code >= 400:
+        if "quota" in r.text[:2000].lower():
+            raise QuotaStop(f"listing {product}: quota ({r.status_code})")
+        r.raise_for_status()
+    d = json.loads(r.content)
+    files = d["bulkDataProductBag"][0]["productFileBag"]["fileDataBag"]
+    count("metadata", product, url, len(files))
+    DATA.mkdir(parents=True, exist_ok=True)
+    (DATA / f"product_{product}.json").write_text(json.dumps(d, indent=1))
+    fetch.archive_bytes("uspto", f"product_{product}.json", r.content, url=url)
+    return d
 
 
 def newest(product: str, name: str) -> dict | None:
@@ -190,38 +190,38 @@ def newest(product: str, name: str) -> dict | None:
     return max(fs, key=lambda f: f["fileReleaseDate"]) if fs else None
 
 
-def download(product: str, name: str, force: bool = False) -> Path:
-    """One file of a product (one API request per attempt), resumable; checked with unzip -t."""
+def download(product: str, name: str, force: bool = False) -> Path | None:
+    """One file of a product (one API request per attempt) through loader.fetch; checked with unzip -t. None when the download
+    was deferred to a later (off-peak) run: the caller treats that as nothing new this run."""
     f = newest(product, name)
     if not f:
         raise RuntimeError(f"{product} has no file {name}")
     out = DATA / product / name
     out.parent.mkdir(parents=True, exist_ok=True)
     done = out.with_name(name + ".done")
-    if done.exists() and not force and done.read_text().strip() == f["fileReleaseDate"]:
+    if done.exists() and not force and done.read_text().strip() == f["fileReleaseDate"] and not fetch.FROM_ARCHIVE:
         return out
     if force or (done.exists() and done.read_text().strip() != f["fileReleaseDate"]):
         out.unlink(missing_ok=True)
         done.unlink(missing_ok=True)
-    last429 = False
-    for attempt in range(6):
-        count("request", product, f["fileDownloadURI"])
-        cfg = f'header = "X-API-KEY: {os.environ["USPTO_API_KEY"]}"\n'
-        res = subprocess.run(["curl", "-sS", "-L", "-C", "-", "--fail", "--retry", "3", "-K", "-", "-o", str(out),
-                              "-w", "%{http_code}", f["fileDownloadURI"]], input=cfg.encode(), capture_output=True)
-        code = res.stdout.decode()[-3:]
-        if res.returncode == 0 and subprocess.run(["unzip", "-tq", str(out)], capture_output=True).returncode == 0:
-            done.write_text(f["fileReleaseDate"])
-            return out
-        head = out.read_bytes()[:4000].lower() if out.exists() else b""
-        if b"html" in head[:100] or b"quota" in head or b"rate limit" in head:
-            out.unlink()                    # an error page, not the file
-        if b"quota" in head:
-            raise QuotaStop(f"download {product}/{name}: quota")
-        last429 = code == "429" or b"rate limit" in head
-        time.sleep(60 * 2 ** attempt)
-    if last429:
-        raise QuotaStop(f"download {product}/{name}: still rate-limited after backoff")
+    count("request", product, f["fileDownloadURI"])
+    try:
+        r = fetch.download(f["fileDownloadURI"], out, source="uspto", name=name, headers={"X-API-KEY": os.environ["USPTO_API_KEY"]},
+                           heavy=True, force=force, status=log)
+    except fetch.FetchError as e:
+        if "HTTP 429" in str(e) or "gave up" in str(e):
+            raise QuotaStop(f"download {product}/{name}: still rate-limited after backoff") from None
+        raise RuntimeError(f"download failed: {product}/{name}: {e}") from None
+    if r.deferred:
+        log(f"uspto {product}/{name}: deferred to a later run (quiet hours are far away)")
+        return None
+    if out.exists() and subprocess.run(["unzip", "-tq", str(out)], capture_output=True).returncode == 0:
+        done.write_text(f["fileReleaseDate"])
+        return out
+    head = out.read_bytes()[:4000].lower() if out.exists() else b""
+    out.unlink(missing_ok=True)             # an error page or a damaged file, not the data
+    if b"quota" in head:
+        raise QuotaStop(f"download {product}/{name}: quota")
     raise RuntimeError(f"download failed: {product}/{name}")
 
 
@@ -519,8 +519,9 @@ def refresh(status=log) -> None:
             if all(last_run(product, f) == file_date(product, f) for f in files):
                 status(f"uspto {product}: no new release")
                 continue
-            for f in files:
-                download(product, f)
+            if any(download(product, f) is None for f in files):
+                status(f"uspto {product}: download deferred to a later run; nothing new this run")
+                continue
             loader_fn(status=status)
             changed = True
         except QuotaStop as e:

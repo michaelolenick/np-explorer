@@ -21,15 +21,10 @@ import re
 import sys
 import time
 import json
-import urllib.error
-import urllib.parse
-import urllib.request
-
-from loader import db
+from loader import db, fetch
 
 KEY = os.environ.get("REGULATIONS_API_KEY", "")
 BASE = "https://api.regulations.gov/v4/"
-UA = "FURP research (+https://furp.org)"
 AGENCIES = ["EPA", "FERC", "DOE", "DOI", "NRC", "PHMSA", "USDA", "FWS", "NOAA", "BLM", "BOEM", "BSEE", "OSM", "USFS", "EERE"]
 PAUSE = 3.8                                   # about 950 requests an hour
 DDL = """
@@ -67,20 +62,25 @@ def commenter(title: str | None) -> str | None:
 
 
 def api(path: str, params: dict) -> dict:
-    q = urllib.parse.urlencode({**params, "api_key": KEY})
+    """One regulations.gov API call through loader.fetch (declared User-Agent, host pacing, 429/5xx back-off). The key goes in
+    the query (params=), never into a URL that is logged. PAUSE keeps us under the key's 1,000 requests an hour."""
     last = None
-    for i in range(5):
+    for i in range(3):
         try:
-            with urllib.request.urlopen(urllib.request.Request(BASE + path + "?" + q, headers={"User-Agent": UA}), timeout=120) as r:
-                remaining = r.headers.get("X-RateLimit-Remaining")
-                data = json.load(r)
+            r = fetch.get(BASE + path, params={**params, "api_key": KEY}, timeout=120, crawl=False)
+            if r.status_code >= 400:
+                last = f"HTTP {r.status_code}"
+                time.sleep(900 if r.status_code == 429 else 10 * (i + 1))
+                continue
+            remaining = r.headers.get("X-RateLimit-Remaining")
+            data = r.json()
             if remaining is not None and int(remaining) < 5:
                 time.sleep(600)
             time.sleep(PAUSE)
             return data
-        except urllib.error.HTTPError as e:
+        except fetch.FetchError as e:
             last = e
-            time.sleep(900 if e.code == 429 else 10 * (i + 1))
+            time.sleep(10 * (i + 1))
         except Exception as e:  # noqa: BLE001
             last = e
             time.sleep(10 * (i + 1))

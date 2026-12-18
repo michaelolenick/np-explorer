@@ -131,7 +131,7 @@ def filings(cik: str) -> list[dict]:
         return out
     try:
         from loader import s1_terms as T
-        body = T._get(f"https://data.sec.gov/submissions/CIK{cik.zfill(10)}.json", 16 << 20)
+        body = T._get(f"https://data.sec.gov/submissions/CIK{cik.zfill(10)}.json", 16 << 20, interactive=True)
         rec = (json.loads(body) if body else {}).get("filings", {}).get("recent", {})
         import datetime as dt
         for acc, form, d in zip(rec.get("accessionNumber", []), rec.get("form", []), rec.get("filingDate", [])):
@@ -156,7 +156,7 @@ def annual_filings(cik: str, n: int = 5) -> list[dict]:
     try:
         import datetime as dt
         from loader import s1_terms as T
-        body = T._get(f"https://data.sec.gov/submissions/CIK{cik.zfill(10)}.json", 16 << 20)
+        body = T._get(f"https://data.sec.gov/submissions/CIK{cik.zfill(10)}.json", 16 << 20, interactive=True)
         rec = (json.loads(body) if body else {}).get("filings", {}).get("recent", {})
         for acc, form, d in zip(rec.get("accessionNumber", []), rec.get("form", []), rec.get("filingDate", [])):
             if form in ANNUAL:

@@ -24,16 +24,12 @@ from __future__ import annotations
 import json
 import re
 import sys
-import time
-import urllib.request
 from datetime import date, datetime, timedelta
 
-from loader import db
+from loader import db, fetch
 
 URL = "https://elibrary.ferc.gov/eLibrarywebapi/api/Search/AdvancedSearch"
-UA = "FURP research (+https://furp.org)"
 START = date(2012, 1, 1)
-PAUSE = 1.5
 DDL = """
 CREATE SCHEMA IF NOT EXISTS ferc;
 CREATE TABLE IF NOT EXISTS ferc.documents (
@@ -81,16 +77,12 @@ def call(start: str, end: str, per: int, page: int) -> dict:
             "affiliations": [], "categories": [], "libraries": [], "accessionNumber": None, "eFiling": False,
             "docketSearches": [], "resultsPerPage": per, "curPage": page, "classTypes": [], "documentClass": [],
             "sortBy": "", "groupBy": "NONE", "idolResultID": "", "allDates": False}
-    last = None
-    for attempt in range(5):
-        try:
-            req = urllib.request.Request(URL, json.dumps(body).encode(), {
-                "Content-Type": "application/json", "Accept": "application/json", "User-Agent": UA})
-            return json.load(urllib.request.urlopen(req, timeout=120))
-        except Exception as e:  # network or 5xx: back off and retry
-            last = e
-            time.sleep(10 * (attempt + 1))
-    raise RuntimeError(f"FERC request failed for {start}: {last}")
+    try:   # fetch.post paces to the host (elibrary.ferc.gov, HOSTS), retries 429/5xx with backoff and sends the shared User-Agent
+        r = fetch.post(URL, json=body, headers={"Accept": "application/json"}, timeout=120, crawl=False)   # documented JSON search API
+        r.raise_for_status()
+        return r.json()
+    except Exception as e:  # network or 5xx after the retries
+        raise RuntimeError(f"FERC request failed for {start}: {e}")
 
 
 def day_hits(day: date) -> list[dict]:
@@ -101,11 +93,12 @@ def day_hits(day: date) -> list[dict]:
     if len(hits) < total:  # a page cap applied: walk pages of 100
         hits, seen = [], set()
         for page in range(0, total // 100 + 2):
-            time.sleep(PAUSE)
             for h in (call(s, s, 100, page).get("searchHits") or []):
                 if h["acesssionNumber"] + h["documentId"] not in seen:
                     seen.add(h["acesssionNumber"] + h["documentId"])
                     hits.append(h)
+    if hits:   # the day's response is the source file: keep it in the raw archive
+        fetch.archive_bytes("ferc", f"filed-{day.isoformat()}.json", json.dumps(hits).encode(), url=URL)
     return hits
 
 
@@ -177,7 +170,6 @@ def run(frm: date, to: date, force_days: int = 0, max_days: int = 0) -> None:
         if max_days and fetched >= max_days:
             break
         print(day, n, flush=True)
-        time.sleep(PAUSE)
         day -= timedelta(days=1)
     print("loaded", total, "documents", flush=True)
     conn.close()

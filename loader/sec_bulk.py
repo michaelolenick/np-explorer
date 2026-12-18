@@ -17,19 +17,16 @@ Every row keeps its accession number, so pages link to the filing on EDGAR (fili
 from __future__ import annotations
 
 import csv
-import gzip
 import io
 import json
-import time
-import urllib.error
-import urllib.request
+import tempfile
 import zipfile
 from datetime import date, datetime
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch, rawarchive
 
-UA = "furp.org info@furp.org"
+SOURCE = "sec_bulk"
 BASE = "https://www.sec.gov/files/structureddata/data/"
 RAW = Path("/data/raw/sec_bulk")
 csv.field_size_limit(10_000_000)
@@ -41,23 +38,53 @@ def filing_url(cik: str | int | None, accession: str) -> str:
     return f"https://www.sec.gov/Archives/edgar/data/{int(cik or 0)}/{acc}/{accession}-index.htm"
 
 
-def _get(url: str) -> bytes | None:
-    for attempt in range(5):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Encoding": "gzip"})
-            with urllib.request.urlopen(req, timeout=120) as r:
-                data = r.read()
-                if r.headers.get("Content-Encoding") == "gzip":
-                    data = gzip.decompress(data)
-                time.sleep(0.3)
-                return data
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
+def _get(url: str, crawl: bool = True) -> bytes | None:
+    """One SEC page or API response (polite: host pacing, retries, robots for pages). None for a 404."""
+    r = fetch.get(url, timeout=120, crawl=crawl)
+    if r.status_code == 404:
+        return None
+    if r.status_code >= 400:
+        raise RuntimeError(f"SEC kept failing: {url} (HTTP {r.status_code})")
+    return r.content
+
+
+def _archived_names() -> list[str]:
+    """--from-archive: file names held for this source (no listing page request)."""
+    return sorted({r["dest_name"] for r in rawarchive.index().find(source=SOURCE) if r.get("dest_name")})
+
+
+def _api(url: str, name: str) -> bytes | None:
+    """One API response that IS the source file: fetched politely and archived as served; from the archive with --from-archive."""
+    if fetch.FROM_ARCHIVE:
+        with tempfile.TemporaryDirectory() as td:
+            try:
+                return rawarchive.restore(SOURCE, td + "/" + name, name=name, date=fetch.FROM_ARCHIVE).read_bytes()
+            except rawarchive.NotArchived:
                 return None
-            time.sleep(10 * (attempt + 1))
-        except (urllib.error.URLError, TimeoutError):
-            time.sleep(10 * (attempt + 1))
-    raise RuntimeError(f"SEC kept failing: {url}")
+    data = _get(url, crawl=False)          # documented API endpoint: robots does not apply
+    if data is not None:
+        fetch.archive_bytes(SOURCE, name, data, url=url)
+    return data
+
+
+def _zip(url: str, name: str, status=print) -> bytes | None:
+    """A quarterly data-set zip through the polite fetcher (kept in RAW and the raw archive). None when the SEC has not
+    published it (404), or when the download was deferred to a later run."""
+    RAW.mkdir(parents=True, exist_ok=True)
+    dest = RAW / name
+    try:
+        r = fetch.download(url, dest, source=SOURCE, status=status)
+    except fetch.FetchError as e:
+        if "HTTP 404" in str(e):
+            return None
+        raise
+    except rawarchive.NotArchived:
+        return None
+    if r.deferred:
+        status(f"sec_bulk: {name} deferred to a later run (quiet hours are far away)")
+        return None
+    data = dest.read_bytes() if dest.exists() else None
+    return data if data and data[:2] == b"PK" else None       # an HTML "not found" page is not a data set
 
 
 def quarters(first: int) -> list[str]:
@@ -124,13 +151,15 @@ def form345_files() -> dict[str, str]:
     """{quarter: url} for every insider data set the SEC lists. From 2026q2 they live under a different path
     (/files/datastandardsinnovation/...), so take the links from the page."""
     import re as _re
+    if fetch.FROM_ARCHIVE:
+        return {n[:6]: f"{BASE}insider-transactions-data-sets/{n}" for n in _archived_names() if n.endswith("_form345.zip")}
     html = (_get(FORM345_PAGE) or b"").decode("utf-8", "replace")
     return {q: (h if h.startswith("http") else "https://www.sec.gov" + h)
             for h, q in sorted(set(_re.findall(r'href="([^"]*/(\d{4}q[1-4])_form345\.zip)"', html)))}
 
 
 def load_insider_quarter(q: str, status=print, url: str | None = None) -> int:
-    data = _get(url or f"{BASE}insider-transactions-data-sets/{q}_form345.zip")
+    data = _zip(url or f"{BASE}insider-transactions-data-sets/{q}_form345.zip", f"{q}_form345.zip", status)
     if not data:
         return 0
     z = zipfile.ZipFile(io.BytesIO(data))
@@ -173,6 +202,8 @@ def formd_files() -> dict[str, str]:
     """{name: url} for every Form D data set the SEC lists (2008q1_d covers 2008 to 2011 and 2012q1_d 2012 to
     2013; quarterly after that). The newest live under a different path, so take the links from the page."""
     import re as _re
+    if fetch.FROM_ARCHIVE:
+        return {n[:6]: f"{BASE}form-d-data-sets/{n}" for n in _archived_names() if n.endswith("_d.zip")}
     html = (_get(FORMD_PAGE) or b"").decode("utf-8", "replace")
     out = {}
     for href in sorted(set(_re.findall(r'href="([^"]*/(\d{4}q[1-4])_d\.zip)"', html))):
@@ -181,7 +212,7 @@ def formd_files() -> dict[str, str]:
 
 
 def load_formd_quarter(q: str, status=print, url: str | None = None) -> int:
-    data = _get(url or formd_files().get(q) or f"{BASE}form-d-data-sets/{q}_d.zip")
+    data = _zip(url or formd_files().get(q) or f"{BASE}form-d-data-sets/{q}_d.zip", f"{q}_d.zip", status)
     if not data or not data[:2] == b"PK":
         return 0
     z = zipfile.ZipFile(io.BytesIO(data))
@@ -239,7 +270,7 @@ def load_exec_pay(status=print) -> int:
     vals: dict[tuple, dict] = {}
     for year in range(2019, date.today().year + 1):
         for tag, col in (("PeoTotalCompAmt", "peo_total"), ("NonPeoNeoAvgTotalCompAmt", "neo_avg_total")):
-            data = _get(f"https://data.sec.gov/api/xbrl/frames/ecd/{tag}/USD/CY{year}.json")
+            data = _api(f"https://data.sec.gov/api/xbrl/frames/ecd/{tag}/USD/CY{year}.json", f"ecd_{tag}_CY{year}.json")
             if not data:
                 continue
             for d in json.loads(data).get("data", []):

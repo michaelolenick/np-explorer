@@ -1,10 +1,10 @@
 """GDELT 2.0 Events download-and-filter (owner, 2026-11-14), the events half of "news and events". Standalone like
-gdelt_parse.py (python3 -I, no database): per day, the 96 files http://data.gdeltproject.org/gdeltv2/<stamp>.export.CSV.zip are
+gdelt_parse.py (python -m loader.gdelt_events, no database): per day, the 96 files http://data.gdeltproject.org/gdeltv2/<stamp>.export.CSV.zip are
 streamed in memory; events whose Actor1Name or Actor2Name is an organization name FURP knows (same dictionaries as the GKG
 filter) are written to /bulk/gdelt/parsed/<day>.e.tsv.gz with an .edone marker. Event metadata only: id, date, actors, CAMEO code,
 Goldstein scale, mention and article counts, tone, place, and the source URL. Terms and attribution as gdelt_parse.py.
 
-Usage: python3 -I gdelt_events.py --from 20260101 --to 20260131 [--procs 2] [--order desc]
+Usage: python -m loader.gdelt_events --from 20260101 --to 20260131 [--procs 2] [--order desc]
 """
 from __future__ import annotations
 
@@ -21,8 +21,7 @@ import zipfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gdelt_parse as gp  # noqa: E402
+from loader import gdelt_parse as gp  # noqa: E402
 
 BASE_X = gp.BASE
 

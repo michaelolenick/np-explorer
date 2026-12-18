@@ -1,7 +1,7 @@
 """SEC EDGAR downloads for the student loan ABS loader: polite, throttled, cached.
 
-Every request sends the User-Agent the SEC asks for and waits so that this process
-makes at most RATE requests per second (the SEC allows 10; we stay well under).
+Every request goes through loader.fetch (the SEC-declared User-Agent, one request at a time per host across
+processes at <= 10 requests per second, retries and back-off).
 Raw responses are cached gzipped under SLA_DATA (default ~/sla-data, not in git),
 keyed by URL path, so re-running a parse never re-downloads.
 """
@@ -16,8 +16,10 @@ from pathlib import Path
 
 import httpx
 
-USER_AGENT = "furp.org research michael@furp.org"
-RATE = float(os.environ.get("SEC_RATE", "4"))   # requests per second, at most (the weekly student loan refresh uses 8)
+from loader import fetch as polite       # (this module has its own fetch(url) function)
+
+USER_AGENT = polite.user_agent()        # other loaders import this constant; fetch builds it (declared UA + contact)
+RATE = float(os.environ.get("SEC_RATE", "4"))   # kept for old callers; pacing is now loader.fetch.HOSTS (per host, across processes)
 CACHE = Path(os.environ.get("SLA_DATA", Path.home() / "sla-data"))
 WWW = "https://www.sec.gov"
 DATA = "https://data.sec.gov"
@@ -35,7 +37,8 @@ _client_lock = threading.Lock()
 
 
 def _http() -> httpx.Client:
-    """One shared client (thread-safe), made on first use."""
+    """One shared client (thread-safe), made on first use. Kept for loader.sellers, which streams through it; fetch() below
+    goes through loader.fetch instead."""
     global _client
     with _client_lock:
         if _client is None:
@@ -68,18 +71,13 @@ def fetch(url: str, refresh: bool = False, retries: int = 4) -> bytes:
         if missing.exists():
             raise NotFound(url)
     for attempt in range(retries):
-        _wait()
-        try:
-            r = _http().get(url)
-        except httpx.HTTPError:
-            time.sleep(2 ** attempt * 2)
-            continue
+        r = polite.get(url, timeout=60, crawl=False)      # a named EDGAR file or the data.sec.gov API: robots does not apply
         if r.status_code == 404:
             missing.parent.mkdir(parents=True, exist_ok=True)
             missing.touch()
             raise NotFound(url)
-        if r.status_code in (429, 403, 500, 502, 503, 504):
-            time.sleep(2 ** attempt * 5)     # the SEC's throttle answers 403/429: back off hard
+        if r.status_code == 403:                          # the SEC's throttle answers 403 as well as 429 (429 is handled by fetch)
+            time.sleep(2 ** attempt * 5)
             continue
         r.raise_for_status()
         p.parent.mkdir(parents=True, exist_ok=True)

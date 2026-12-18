@@ -2,7 +2,7 @@
 
 Source: https://api.pmg.org.za (documented at https://github.com/OpenUpSA/pmg-cms-2/blob/master/API.md; read-only; content CC BY 3.0 ZA,
 credit PMG). Members (with party, province, committee memberships), committees, committee meetings, and per-meeting attendance.
-No MP voting endpoint exists in the API (checked 2026-12-10), so votes are not loaded. One request a second, a fixed User-Agent,
+No MP voting endpoint exists in the API (checked 2026-12-10), so votes are not loaded. Requests go through loader.fetch (one at a time, paced, shared User-Agent; pages kept in /bulk/za_pmg/<endpoint> and the raw archive),
 resumable (za.pmg_progress), idempotent upserts. Every row keeps its source URL and retrieval time. No AI.
 
     python -m loader.za_pmg run [--only members,committees,meetings,attendance] [--max-pages N]
@@ -13,15 +13,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import time
+import tarfile
+from pathlib import Path
 
-import httpx
-
-from loader import db
+from loader import db, fetch
 
 API = "https://api.pmg.org.za"
-UA = "FURP-research (+https://furp.org; corrections@furp.org)"
-DELAY = 1.0
+RAW = Path("/bulk/za_pmg")
 
 DDL = """
 CREATE SCHEMA IF NOT EXISTS za;
@@ -52,19 +50,39 @@ def norm(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
 
-def get(client: httpx.Client, url: str, params: dict | None = None) -> dict:
-    for attempt in range(6):
-        try:
-            r = client.get(url, params=params, timeout=60)
-            if r.status_code == 200:
-                return r.json()
-            if r.status_code in (429, 500, 502, 503, 504):
-                time.sleep(10 * (attempt + 1))
-                continue
-            r.raise_for_status()
-        except httpx.HTTPError:
-            time.sleep(5 * (attempt + 1))
-    raise RuntimeError(f"giving up on {url}")
+def get(client, url: str, params: dict | None = None) -> dict:
+    """One page of the documented PMG API through loader.fetch (client is unused, kept for the old signature)."""
+    try:
+        r = fetch.get(url, params=params, timeout=60, crawl=False)
+        r.raise_for_status()
+        return r.json()
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"giving up on {url}: {e}")
+
+
+def get_page(name: str, ep: str, page: int) -> dict:
+    """Live: the API page, kept as RAW/<name>/NNNNN.json; with --from-archive: the same page read back from the restored bundle."""
+    f = RAW / name / f"{page:05d}.json"
+    if fetch.FROM_ARCHIVE:
+        if not f.exists():
+            raise RuntimeError(f"{name} page {page} is not in the raw archive bundle")
+        return json.loads(f.read_bytes())
+    data = get(None, f"{API}/{ep}/", {"page": page})
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(json.dumps(data).encode())
+    return data
+
+
+def _restore(name: str) -> None:
+    from loader import rawarchive
+    d, tar = RAW / name, RAW / f"{name}.tar"
+    rawarchive.restore("za_pmg", tar, name=f"{name}.tar", date=fetch.FROM_ARCHIVE)
+    d.mkdir(parents=True, exist_ok=True)
+    for x in d.glob("*"):
+        x.unlink()
+    with tarfile.open(tar) as tf:
+        tf.extractall(d, filter="data")
+    tar.unlink()
 
 
 def d(v):
@@ -123,31 +141,34 @@ def run(only: list[str], max_pages: int | None) -> None:
     conn = db.connect()
     conn.execute(DDL)
     conn.commit()
-    with httpx.Client(headers={"User-Agent": UA}, follow_redirects=True) as client:
-        for name in only:
-            ep = ENDPOINTS[name]
-            row = conn.execute("SELECT next_page, done FROM za.pmg_progress WHERE endpoint = %s", (name,)).fetchone()
-            page = row[0] if row else 0
-            if row and row[1]:
-                page = 0                                           # a finished endpoint is refreshed from the start
-            n = 0
-            while True:
-                data = get(client, f"{API}/{ep}/", {"page": page})
-                for item in data.get("results", []):
-                    LOADERS[name](conn, item)
-                nxt = data.get("next")
-                conn.execute("""INSERT INTO za.pmg_progress (endpoint, next_page, total, done, updated) VALUES (%s,%s,%s,%s,now())
-                                ON CONFLICT (endpoint) DO UPDATE SET next_page = excluded.next_page, total = excluded.total, done = excluded.done, updated = now()""",
-                             (name, page + 1, data.get("count"), not nxt))
-                conn.commit()
-                page += 1
-                n += 1
-                if n % 20 == 0:
-                    print(f"{name}: page {page} of ~{(data.get('count') or 0) // 50 + 1}", flush=True)
-                if not nxt or (max_pages and n >= max_pages):
-                    break
-                time.sleep(DELAY)
-            print(f"{name}: finished at page {page}", flush=True)
+    for name in only:
+        ep = ENDPOINTS[name]
+        row = conn.execute("SELECT next_page, done FROM za.pmg_progress WHERE endpoint = %s", (name,)).fetchone()
+        page = row[0] if row else 0
+        if row and row[1]:
+            page = 0                                           # a finished endpoint is refreshed from the start
+        n = 0
+        if fetch.FROM_ARCHIVE:
+            _restore(name)
+            page = 0
+        while True:
+            data = get_page(name, ep, page)
+            for item in data.get("results", []):
+                LOADERS[name](conn, item)
+            nxt = data.get("next")
+            conn.execute("""INSERT INTO za.pmg_progress (endpoint, next_page, total, done, updated) VALUES (%s,%s,%s,%s,now())
+                            ON CONFLICT (endpoint) DO UPDATE SET next_page = excluded.next_page, total = excluded.total, done = excluded.done, updated = now()""",
+                         (name, page + 1, data.get("count"), not nxt))
+            conn.commit()
+            page += 1
+            n += 1
+            if n % 20 == 0:
+                print(f"{name}: page {page} of ~{(data.get('count') or 0) // 50 + 1}", flush=True)
+            if not nxt or (max_pages and n >= max_pages):
+                break
+        if not nxt:
+            fetch.archive_dir("za_pmg", RAW / name, name=f"{name}.tar")
+        print(f"{name}: finished at page {page}", flush=True)
 
 
 def status() -> None:

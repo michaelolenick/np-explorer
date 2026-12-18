@@ -17,7 +17,6 @@ from __future__ import annotations
 import io
 import re
 import time
-import urllib.request
 import zipfile
 from datetime import date, datetime
 from email.utils import parsedate_to_datetime
@@ -25,7 +24,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from app.names import normalize_name
-from loader import db
+from loader import db, fetch
 
 BASE = "https://www.fec.gov/files/bulk-downloads"
 RAW = Path("/data/raw/fec")
@@ -50,16 +49,16 @@ def cycles(today: date | None = None) -> list[int]:
     return list(range(FIRST_CYCLE, last + 1, 2))
 
 
-def _download(name: str, cycle: int) -> Path:
+def _download(name: str, cycle: int) -> Path | None:
+    """One bulk zip through loader.fetch (conditional GET, archived; the loader deletes the zip after loading, so an unchanged
+    file comes back from the archive). None when the download was deferred to a later, off-peak run."""
     RAW.mkdir(parents=True, exist_ok=True)
     yy = str(cycle)[2:]
     dest = RAW / f"{name}{yy}.zip"
-    tmp = dest.with_suffix(".part")
-    req = urllib.request.Request(f"{BASE}/{cycle}/{name}{yy}.zip", headers={"User-Agent": "furp.org"})
-    with urllib.request.urlopen(req, timeout=120) as r, open(tmp, "wb") as f:
-        while chunk := r.read(1 << 22):
-            f.write(chunk)
-    tmp.rename(dest)
+    r = fetch.download(f"{BASE}/{cycle}/{name}{yy}.zip", dest, source="fec", heavy=(name == "indiv"), status=print)
+    if r.deferred:
+        print(f"fec {cycle}: {dest.name} deferred to a later run (quiet hours are far away); nothing new this run")
+        return None
     return dest
 
 
@@ -128,16 +127,20 @@ def _master(conn, table: str, cols: list[str], cycle: int, path: Path) -> int:
 def load_cycle(cycle: int, status=print, keep_zip: bool = False) -> int:
     """Committees, candidates and individual contributions for one cycle, swapped in when complete."""
     t0 = time.time()
+    p = _download("indiv", cycle)          # the big file first: if it is deferred to a quiet hour, nothing changes this run
+    if p is None:
+        return 0
     with db.connect() as conn:
         run = conn.execute("INSERT INTO fec_runs (cycle) VALUES (%s) RETURNING id", (cycle,)).fetchone()[0]
         conn.commit()
         try:
             for name, table, cols in (("cm", "fec_committees", CM_COLS), ("cn", "fec_candidates", CN_COLS)):
-                p = _download(name, cycle)
-                status(f"fec {cycle}: {table} {_master(conn, table, cols, cycle, p):,}")
+                pm = _download(name, cycle)
+                if pm is None:
+                    raise RuntimeError(f"fec {cycle}: {name}{str(cycle)[2:]}.zip deferred; try again later")
+                status(f"fec {cycle}: {table} {_master(conn, table, cols, cycle, pm):,}")
                 conn.commit()
-                p.unlink()
-            p = _download("indiv", cycle)
+                pm.unlink()
             status(f"fec {cycle}: downloaded {p.stat().st_size / 1e9:.1f} GB in {time.time() - t0:.0f}s")
             new = f"fec_contributions_{cycle}_new"
             conn.execute(f"DROP TABLE IF EXISTS {new}")
@@ -215,10 +218,7 @@ def load_all(status=print, only: list[int] | None = None) -> None:
 
 def posted(cycle: int) -> datetime:
     """When the FEC last rewrote the cycle's indivYY.zip (Last-Modified)."""
-    req = urllib.request.Request(f"{BASE}/{cycle}/indiv{str(cycle)[2:]}.zip", method="HEAD",
-                                 headers={"User-Agent": "furp.org"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return parsedate_to_datetime(r.headers["Last-Modified"])
+    return parsedate_to_datetime(fetch.head(f"{BASE}/{cycle}/indiv{str(cycle)[2:]}.zip")["last-modified"])
 
 
 def stale(status=print) -> list[int]:

@@ -15,7 +15,10 @@ def test_state_file_403_reports_exit_code_and_status(tmp_path, monkeypatch):
     def fake_run(cmd, **kw):
         return subprocess.CompletedProcess(cmd, 0, stdout="403", stderr="")
 
-    monkeypatch.setattr(state_files.subprocess, "run", fake_run)
+    from loader import fetch
+    monkeypatch.setattr(fetch.subprocess, "run", fake_run)        # Alaska is fetched with curl (loader/fetch.py HOSTS)
+    monkeypatch.setattr(fetch, "_sleep", lambda s: None)
+    monkeypatch.setattr(fetch, "STATE_DIR", tmp_path / "fetchstate")
     with pytest.raises(state_files.DownloadFailed) as e:
         state_files.fetch("ak")
     assert "curl exit 0" in str(e.value) and "HTTP 403" in str(e.value)

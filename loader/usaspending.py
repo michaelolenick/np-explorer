@@ -16,16 +16,16 @@ import csv
 import io
 import re
 import time
-import urllib.request
 import zipfile
 from datetime import date
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch, rawarchive
 
 ARCHIVE = "https://files.usaspending.gov/award_data_archive/"
 RAW = Path("/data/raw/usaspending")
 FIRST_FY = 2007
+SOURCE = "usaspending"
 KINDS = {"Assistance": "assistance", "Contracts": "contract"}
 csv.field_size_limit(10_000_000)
 
@@ -37,26 +37,30 @@ STAGE_COLS = ["award_key", "kind", "fiscal_year", "obligation", "action_date", "
 
 def _files(fy: int) -> dict[str, str]:
     """{kind: latest archive file name} for one fiscal year."""
-    with urllib.request.urlopen(f"{ARCHIVE}?prefix=FY{fy}_All_", timeout=60) as r:
-        xml = r.read().decode()
+    if fetch.FROM_ARCHIVE:             # no listing request: the files we hold
+        keys = [r["dest_name"] for r in rawarchive.index().find(source=SOURCE) if r.get("dest_name")]
+    else:
+        r = fetch.get(f"{ARCHIVE}?prefix=FY{fy}_All_", timeout=60, crawl=False)     # the bucket listing: a documented endpoint
+        r.raise_for_status()
+        keys = re.findall(r"<Key>([^<]+\.zip)</Key>", r.text)
     out = {}
-    for key in sorted(re.findall(r"<Key>([^<]+\.zip)</Key>", xml)):
+    for key in sorted(set(keys)):
         m = re.match(rf"FY{fy}_All_(Assistance|Contracts)_Full_\d+\.zip$", key)
         if m:
             out[KINDS[m.group(1)]] = key          # sorted: the latest date wins
     return out
 
 
-def _download(name: str) -> Path:
+def _download(name: str) -> Path | None:
+    """The archive zip through loader.fetch (kept in RAW and the raw archive); None when deferred to a later, off-peak run."""
     RAW.mkdir(parents=True, exist_ok=True)
     dest = RAW / name
-    if dest.exists():
+    if dest.exists() and not fetch.FROM_ARCHIVE:
         return dest
-    tmp = dest.with_suffix(".part")
-    with urllib.request.urlopen(ARCHIVE + name, timeout=300) as r, open(tmp, "wb") as f:
-        while chunk := r.read(1 << 22):
-            f.write(chunk)
-    tmp.rename(dest)
+    r = fetch.download(ARCHIVE + name, dest, source=SOURCE, heavy=True, status=print)
+    if r.deferred or not dest.exists():
+        print(f"usaspending: {name} deferred to a later run (quiet hours are far away); nothing new this run")
+        return None
     return dest
 
 
@@ -165,6 +169,8 @@ def _gate(status=print) -> None:
 def load_file(fy: int, kind: str, name: str, status=print) -> int:
     t0 = time.time()
     p = _download(name)
+    if p is None:
+        return 0
     status(f"usaspending FY{fy} {kind}: downloaded {p.stat().st_size / 1e9:.2f} GB in {time.time() - t0:.0f}s")
     with db.connect() as conn:
         conn.execute("TRUNCATE usa_stage")

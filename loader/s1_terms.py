@@ -22,8 +22,8 @@ Tables:
                              roll-up runs again at the end of every loader.s1 load, which truncates the table.
 
 EDGAR: two requests per document (the filing index, then the primary document; old filings have only the full
-submission .txt, whose first <DOCUMENT> is read), the SEC's User-Agent rule, a shared limiter of 5 requests a
-second across the worker threads (the SEC allows 10), retries on 5xx. Priority: registrants that priced first,
+submission .txt, whose first <DOCUMENT> is read), every request through loader.fetch (declared User-Agent,
+one request at a time per host across the worker threads and processes, paced under the SEC's 10 a second, retries on 429/5xx). Priority: registrants that priced first,
 newest first, then the rest by latest filing. Progress goes to the status callback (the log file when run with
 nohup) and to loader_progress (s1:terms).
 
@@ -41,13 +41,11 @@ import queue
 import re
 import threading
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 from loader.recalls import core
-from loader.s1 import REG_FORMS, UA
+from loader.s1 import REG_FORMS
 
 FINAL_FORMS = ("424B4", "424B1")
 INTERVAL = 0.2                 # seconds between request starts, all threads together: 5 a second
@@ -111,24 +109,42 @@ class Limiter:
 LIMITER = Limiter()
 
 
-def _get(url: str, limit: int = MAX_BYTES) -> bytes | None:
-    """One EDGAR request; None on 404 or when the body is over the limit; retried on other failures."""
-    for attempt in range(5):
-        LIMITER.wait()
+def _get(url: str, limit: int = MAX_BYTES, interactive: bool = False) -> bytes | None:
+    """One request through loader.fetch (polite, paced, retried); None on 404 or when the body is over the limit.
+    Named EDGAR files and the data.sec.gov API are fetched without a robots check (crawl=False); other hosts are robots-checked.
+    (Also used at page time by app/s1profile.py and app/company_route.py with interactive=True: one try, never queued behind a bulk
+    transfer, never backs off; and by loader/major_companies.py.)"""
+    from urllib.parse import urlparse
+    crawl = not urlparse(url).netloc.lower().endswith("sec.gov")
+    for attempt in range(1 if interactive else 5):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Encoding": "identity"})
-            with urllib.request.urlopen(req, timeout=120) as r:
-                n = r.headers.get("Content-Length")
-                if n and int(n) > limit:
-                    return None
-                data = r.read(limit + 1)
-                return None if len(data) > limit else data
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
+            r = fetch.get(url, timeout=120, crawl=crawl, stream=True, interactive=interactive)
+        except fetch.RobotsDisallowed:
+            return None
+        except fetch.FetchError:
+            raise RuntimeError(f"SEC kept failing: {url}")
+        except OSError:
+            time.sleep(5 * (attempt + 1))
+            continue
+        try:
+            if r.status_code == 404:
                 return None
+            if r.status_code >= 400:
+                time.sleep(5 * (attempt + 1))
+                continue
+            n = r.headers.get("Content-Length")
+            if n and n.isdigit() and int(n) > limit:
+                return None
+            data = bytearray()
+            for chunk in r.iter_content(1 << 20):
+                data += chunk
+                if len(data) > limit:
+                    return None
+            return bytes(data)
+        except OSError:
             time.sleep(5 * (attempt + 1))
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
-            time.sleep(5 * (attempt + 1))
+        finally:
+            r.close()
     raise RuntimeError(f"SEC kept failing: {url}")
 
 

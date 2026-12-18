@@ -193,6 +193,10 @@ src "reclass bots" .venv/bin/python scripts/reclass_bots.py --days 1
 src "signup e2e" .venv/bin/python scripts/signup_e2e.py
 # Press-release repository (loader/press.py, owner 2026-12-08): crawl due feeds and press rooms, read new releases, link them.
 src "press" .venv/bin/python -m loader.press nightly
+# Raw intake archive (loader/rawarchive.py, owner 2026-12-18): re-upload any download whose upload failed earlier (the files are still on disk), then one
+# stderr line per upload failure of the last 24 hours so the report shows it. Never affects the loaders above (they already parsed from their local copy).
+src "raw archive retry" .venv/bin/python -m loader.rawarchive retry
+src "raw archive check" .venv/bin/python -m loader.rawarchive check
 # The closing mark: app/report.py reads it (a night that ends without it did not finish).
 echo "=== nightly done (exit $rc) $(date -u '+%Y-%m-%d %H:%M') UTC ==="
 exit "$rc"

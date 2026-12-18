@@ -27,15 +27,17 @@ import hashlib
 import io
 import json
 import re
+import os
+import tempfile
 import time
 import zipfile
+from pathlib import Path
 
-import httpx
-
-from loader import db
+from loader import db, fetch, rawarchive
 
 LISTING = "https://api.fda.gov/download.json"
-UA = "furp.org research michael@furp.org"
+SOURCE = "recalls_fda"
+RAW = Path(os.environ.get("FURP_RECALLS_RAW", "/bulk/recalls_fda"))
 EVENT_URL = "https://www.accessdata.fda.gov/scripts/ires/index.cfm?Event={}"
 DATA_URL = 'https://api.fda.gov/food/enforcement.json?search=recall_number:"{}"'
 FSIS_NOTE = "USDA FSIS meat, poultry and egg recalls are loaded by loader/fsis_recalls.py (since 2026-11-02)."
@@ -75,14 +77,29 @@ def _clean(v):
     return None if v in ("", "N/A") else v
 
 
-def fetch_fda(status=print) -> list[dict]:
-    with httpx.Client(timeout=300, headers={"User-Agent": UA}, follow_redirects=True) as c:
-        parts = c.get(LISTING).json()["results"]["food"]["enforcement"]["partitions"]
-        rows = []
-        for p in parts:
-            z = zipfile.ZipFile(io.BytesIO(c.get(p["file"]).content))
-            for n in z.namelist():
-                rows += json.loads(z.read(n))["results"]
+def fetch_fda(status=print) -> list[dict] | None:
+    """Every FDA food enforcement report: the openFDA download listing, then each partition zip, through loader.fetch (kept in
+    RAW and the raw archive; with --from-archive restored from the archive). None when a download was deferred to a later run."""
+    RAW.mkdir(parents=True, exist_ok=True)
+    if fetch.FROM_ARCHIVE:
+        with tempfile.TemporaryDirectory() as td:
+            listing = json.loads(rawarchive.restore(SOURCE, td + "/download.json", name="download.json", date=fetch.FROM_ARCHIVE).read_bytes())
+    else:
+        r = fetch.get(LISTING, timeout=300, crawl=False)          # the documented openFDA download listing
+        r.raise_for_status()
+        fetch.archive_bytes(SOURCE, "download.json", r.content, url=LISTING)
+        listing = r.json()
+    parts = listing["results"]["food"]["enforcement"]["partitions"]
+    rows = []
+    for p in parts:
+        dest = RAW / (p["file"].rsplit("/", 1)[-1] or "food-enforcement.json.zip")
+        res = fetch.download(p["file"], dest, source=SOURCE, status=status)
+        if res.deferred or not dest.exists():
+            status(f"recalls: {dest.name} deferred to a later run; nothing new this run")
+            return None
+        z = zipfile.ZipFile(dest)
+        for n in z.namelist():
+            rows += json.loads(z.read(n))["results"]
     status(f"recalls: {len(rows):,} FDA food enforcement reports downloaded")
     return rows
 
@@ -103,7 +120,10 @@ def _row(r: dict) -> tuple:
 
 
 def load(status=print) -> int:
-    rows = [_row(r) for r in fetch_fda(status) if r.get("recall_number") and r.get("recalling_firm")]
+    got = fetch_fda(status)
+    if got is None:                      # deferred: keep what is loaded
+        return 0
+    rows = [_row(r) for r in got if r.get("recall_number") and r.get("recalling_firm")]
     with db.connect() as conn:
         conn.execute("DELETE FROM food_recalls WHERE source = 'fda'")
         with conn.cursor() as cur, cur.copy(f"COPY food_recalls ({', '.join(COLS)}) FROM STDIN") as cp:

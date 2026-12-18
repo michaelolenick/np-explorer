@@ -25,14 +25,13 @@ import datetime as dt
 import json
 import re
 import sys
+import tempfile
 import time
-import urllib.parse
-import urllib.request
 
-from loader import db
+from loader import db, fetch, rawarchive
 
 API = "https://api.fdic.gov/banks/"
-UA = "furp.org research michael@furp.org"
+SOURCE = "fdic"
 PAGE = 10000
 GAP = 1.0                      # seconds between requests: polite, the API is public and free
 
@@ -78,13 +77,24 @@ CREATE TABLE IF NOT EXISTS fdic.loads (name text PRIMARY KEY, rows integer, api_
 
 
 def _get(endpoint: str, **params) -> dict:
-    url = API + endpoint + "?" + urllib.parse.urlencode(params)
+    """One page of the FDIC API through loader.fetch (declared User-Agent, host pacing, retries). Each page is the source file:
+    it is kept in the raw archive as served (fdic_<endpoint>_<filter>_<offset>.json); with --from-archive it is read back."""
+    name = "fdic_" + re.sub(r"[^A-Za-z0-9]+", "-", f"{endpoint}_{params.get('filters') or 'all'}_{params.get('offset', 0)}").strip("-") + ".json"
+    if fetch.FROM_ARCHIVE:
+        with tempfile.TemporaryDirectory() as td:
+            try:
+                return json.loads(rawarchive.restore(SOURCE, td + "/" + name, name=name, date=fetch.FROM_ARCHIVE).read_bytes())
+            except rawarchive.NotArchived:
+                return {"data": [], "meta": {}, "totals": {}}
+    url = API + endpoint
     last = None
-    for attempt in range(5):
+    for attempt in range(3):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=120) as r:
-                return json.load(r)
+            r = fetch.get(url, params=params, timeout=120, crawl=False)      # documented public API: robots does not apply
+            r.raise_for_status()
+            d = r.json()
+            fetch.archive_bytes(SOURCE, name, r.content, url=r.url)
+            return d
         except Exception as e:  # noqa: BLE001
             last = e
             time.sleep(5 * (attempt + 1))

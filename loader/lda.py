@@ -17,11 +17,9 @@ from __future__ import annotations
 import json
 import os
 import time
-import urllib.error
-import urllib.request
 from datetime import date
 
-from loader import db
+from loader import db, fetch
 
 API = "https://lda.gov/api/v1/filings/"
 FIRST_YEAR = 1999
@@ -72,24 +70,21 @@ def _rate() -> str:
 
 
 def _get(url: str, status=print) -> dict:
-    headers = {"User-Agent": "furp.org (public data explorer)", "Accept": "application/json"}
+    """One LDA API page through loader.fetch (declared User-Agent, host pacing, 429/5xx back-off with Retry-After). The raw
+    filings are kept as JSON in lda_filings_raw. The documented API: robots does not apply."""
+    headers = {"Accept": "application/json"}
     if _key():
         headers["Authorization"] = f"Token {_key()}"
-    for attempt in range(8):
+    for attempt in range(3):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
-                return json.load(r)
-        except urllib.error.HTTPError as e:
-            if e.code == 429:
-                wait = int(e.headers.get("Retry-After") or 60)
-                time.sleep(min(max(wait, 10), 300))
-                continue
-            if e.code >= 500 and attempt < 7:
-                time.sleep(30 * (attempt + 1))
-                continue
-            raise
-        except (urllib.error.URLError, TimeoutError):
+            r = fetch.get(url, headers=headers, timeout=60, crawl=False)
+        except fetch.FetchError as e:
+            raise RuntimeError(f"LDA API kept failing: {url} ({e})") from None
+        except OSError:
             time.sleep(30 * (attempt + 1))
+            continue
+        r.raise_for_status()
+        return r.json()
     raise RuntimeError(f"LDA API kept failing: {url}")
 
 

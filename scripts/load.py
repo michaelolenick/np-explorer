@@ -44,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.config import RAW_DIR  # noqa: E402
 from loader import boards, bmf, cluster, db, finalize, indexes, indexnow, irs, sitemap  # noqa: E402
 from loader.status import Status  # noqa: E402
+from loader import fetch  # noqa: E402,F401  (strips --from-archive <date|latest> from argv: downloads then come from the raw archive)
 
 
 CLUSTER_EVERY = 2 * 3600

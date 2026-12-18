@@ -18,16 +18,14 @@ import csv
 import datetime as dt
 import hashlib
 import re
-import subprocess
 import sys
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 RAW = Path("/bulk/sbir")
 URL = "https://data.www.sbir.gov/mod_awarddatapublic_no_abstract/award_data_no_abstract.csv"
 FILE = RAW / "award_data_no_abstract.csv"
-UA = "Mozilla/5.0 (X11; Linux x86_64) furp.org research"
 SOURCE_URL = "https://www.sbir.gov/data-resources"
 csv.field_size_limit(10_000_000)
 
@@ -110,21 +108,16 @@ def _uei(v):
     return v if re.fullmatch(r"[A-Z0-9]{12}", v) else None
 
 
-def _head():
-    out = subprocess.run(["curl", "-sIL", "-A", UA, URL], capture_output=True, text=True, timeout=180).stdout
-    m = re.findall(r"(?im)^last-modified:\s*(.+?)\s*$", out)
-    return m[-1] if m else ""
-
-
 def download(status=print, force=False) -> bool:
     RAW.mkdir(parents=True, exist_ok=True)
     stamp = RAW / "award_data_no_abstract.stamp"
-    lm = _head()
-    if not force and FILE.exists() and stamp.exists() and lm and stamp.read_text() == lm:
+    r = fetch.download(URL, FILE, source="sbir", force=force, status=status)
+    if r.deferred:
+        status("sbir: download deferred to a quieter hour; nothing new this run")
         return False
-    tmp = FILE.with_suffix(".part")
-    subprocess.run(["curl", "-sSL", "--fail", "-A", UA, "-o", str(tmp), URL], check=True, timeout=3600)
-    tmp.rename(FILE)
+    if not r.changed:
+        return False
+    lm = r.last_modified or r.sha256[:16]
     stamp.write_text(lm)
     status(f"sbir: downloaded ({lm}) {FILE.stat().st_size / 1e6:.0f} MB")
     return True

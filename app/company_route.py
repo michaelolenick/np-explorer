@@ -93,7 +93,7 @@ def _load() -> None:
         if body is None:
             try:
                 from loader import s1_terms as T
-                body = T._get("https://www.sec.gov/files/company_tickers.json", 8 << 20)
+                body = T._get("https://www.sec.gov/files/company_tickers.json", 8 << 20, interactive=True)
                 if body:
                     try:
                         with open(_CACHE + ".tmp", "wb") as f:
@@ -460,7 +460,7 @@ def _edgar_sic_listing(sic: str) -> list[dict]:
         if r:
             return r["data"]
         from loader import s1_terms as T
-        body = T._get(f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&SIC={urllib.parse.quote(sic)}&type=10-K&owner=include&count=100&output=atom", 4 << 20)
+        body = T._get(f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&SIC={urllib.parse.quote(sic)}&type=10-K&owner=include&count=100&output=atom", 4 << 20, interactive=True)
         txt = (body or b"").decode("latin-1", "replace")
         out, seen = [], set()
         cut = (time.strftime("%Y", time.gmtime(time.time() - 2 * 365 * 86400)))
@@ -485,7 +485,7 @@ def _sic_of(cik: str) -> tuple[str, str]:
     """(sic, description) from the SEC submissions data for a company that is not on the major list."""
     try:
         from loader import s1_terms as T
-        body = T._get(f"https://data.sec.gov/submissions/CIK{int(cik):010d}.json", 16 << 20)
+        body = T._get(f"https://data.sec.gov/submissions/CIK{int(cik):010d}.json", 16 << 20, interactive=True)
         d = json.loads(body) if body else {}
         return str(d.get("sic") or ""), d.get("sicDescription") or ""
     except Exception:  # noqa: BLE001

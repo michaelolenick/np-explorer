@@ -18,17 +18,16 @@ import argparse
 import csv
 import datetime as dt
 import json
-import subprocess
 import time
 from pathlib import Path
 
 from loader import db
+from loader import fetch as polite   # this module has its own fetch(status), so the helper is imported under another name
 from loader.uspto import STATES
 
 DIR = Path("/bulk/registry/va")
 STATE = "VA"
 SOURCE = "va"
-UA = "furp.org research michael@furp.org"
 BASE = "https://data.virginia.gov/dataset/"
 FILES = {"llc.csv": "cdb25eb3-b177-42c6-97e9-be2b170fd778/resource/6d55efe1-1784-414a-a38e-ce1f6b4be5fe/download/llc.csv",
          "corp.xlsx": "3c73d9b4-a544-4cd5-a25f-f522d32815f1/resource/9d79f14f-86cd-4ce2-b2da-2df005958e0d/download/corp.xlsx",
@@ -37,10 +36,13 @@ EXCEL_ROWS = 1048576
 
 
 def fetch(status=print) -> None:
-    """Download the three files; -R keeps the server's Last-Modified as the file date."""
+    """Download the three files through loader.fetch (conditional, archived, paced); the file time is the server's Last-Modified."""
     DIR.mkdir(parents=True, exist_ok=True)
     for name, path in FILES.items():
-        subprocess.run(["curl", "-sSfLR", "-A", UA, "-o", str(DIR / name), BASE + path], check=True)
+        r = polite.download(BASE + path, DIR / name, source="virginia_registry", heavy=name == "llc.csv", status=status)
+        if r.deferred or r.path is None:
+            status(f"virginia: {name} download deferred to the quiet hours; nothing new this run")
+            continue
         status(f"virginia: {name} {(DIR / name).stat().st_size:,} bytes, published {published(DIR / name)}")
 
 

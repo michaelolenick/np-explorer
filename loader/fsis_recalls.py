@@ -180,6 +180,11 @@ def fetch(status=print) -> list[dict]:
         raise RuntimeError(f"fsis recalls: unexpected response shape {type(data).__name__}")
     RAW.mkdir(parents=True, exist_ok=True)
     (RAW / "latest.json").write_bytes(resp.content)
+    try:      # the raw response goes into the raw archive (no extra request; an upload problem never stops the load)
+        from loader import fetch
+        fetch.archive_bytes("fsis", "recalls.json", resp.content, url=API, status=status)
+    except Exception as e:  # noqa: BLE001
+        status(f"fsis recalls: raw archive skipped ({type(e).__name__}: {e})")
     return data
 
 

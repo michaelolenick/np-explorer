@@ -43,10 +43,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 API = "https://api.company-information.service.gov.uk"
-UA = "furp.org data loader (info@furp.org)"
+UA = fetch.user_agent()    # the shared FURP User-Agent (contact from app.config); the request loop and its own 575/5-min limiter stay as they are
 WINDOW = 300.0
 LIMIT = int(os.environ.get("CH_REQUESTS_PER_WINDOW", "575"))
 WORKERS = 3

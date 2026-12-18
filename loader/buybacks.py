@@ -31,19 +31,16 @@ import json
 import re
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import zipfile
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch, rawarchive
 
 FSDS = Path("/bulk/fsds")
 FORM345 = Path("/bulk/form345")
 FSDS_URL = "https://www.sec.gov/files/dera/data/financial-statement-data-sets/{q}.zip"
 F345_URL = "https://www.sec.gov/files/structureddata/data/insider-transactions-data-sets/{q}_form345.zip"
-UA = "furp.org research michael@furp.org"
 FORMS = {"10-K", "10-Q", "10-K/A", "10-Q/A", "10-KT", "10-KT/A", "20-F", "20-F/A", "40-F", "40-F/A"}
 TAGS = {"PaymentsForRepurchaseOfCommonStock", "PaymentsForRepurchaseOfEquity", "NetIncomeLoss", "ProfitLoss",
         "StockRepurchaseProgramAuthorizedAmount1", "StockRepurchaseProgramRemainingAuthorizedRepurchaseAmount1"}
@@ -55,20 +52,35 @@ csv.field_size_limit(50_000_000)
 
 
 def _get(url: str, tries: int = 5) -> bytes | None:
+    """One SEC page / filing / API response through loader.fetch (named EDGAR files and the EFTS API: robots does not apply).
+    None on 404 or after repeated failures."""
     for attempt in range(tries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Encoding": "identity"})
-            with urllib.request.urlopen(req, timeout=120) as r:
-                data = r.read()
-            time.sleep(0.15)
-            return data
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
-                return None
-            time.sleep(5 * (attempt + 1))
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
-            time.sleep(5 * (attempt + 1))
+            r = fetch.get(url, timeout=120, crawl=False)
+        except fetch.FetchError:
+            return None
+        if r.status_code == 404:
+            return None
+        if r.status_code < 400:
+            return r.content
+        time.sleep(5 * (attempt + 1))
     return None
+
+
+def _zip(url: str, path: Path, source: str, status=print) -> bool:
+    """A bulk zip to path through loader.fetch (conditional, archived). False when the SEC has none (404) or it was deferred."""
+    try:
+        r = fetch.download(url, path, source=source, status=status)
+    except fetch.FetchError as e:
+        if "HTTP 404" in str(e):
+            return False
+        raise
+    except rawarchive.NotArchived:
+        return False
+    if r.deferred:
+        status(f"buybacks: {path.name} deferred to a later run (quiet hours are far away)")
+        return False
+    return path.exists() and path.stat().st_size > 0
 
 
 def quarters(first: int = 2009) -> list[str]:
@@ -97,12 +109,9 @@ def _tsv(z: zipfile.ZipFile, name: str):
 
 def load_fsds_quarter(q: str, status=print) -> int:
     path = FSDS / f"{q}.zip"
-    if not path.exists() or path.stat().st_size == 0:
-        data = _get(FSDS_URL.format(q=q))
-        if not data:
+    if fetch.FROM_ARCHIVE or not path.exists() or path.stat().st_size == 0:
+        if not _zip(FSDS_URL.format(q=q), path, "fsds", status):
             return 0
-        FSDS.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
     z = zipfile.ZipFile(path)
     subs = {}
     for s in _tsv(z, "sub.txt"):
@@ -504,12 +513,9 @@ def plans(status=print, only_new: bool = True) -> int:
         if only_new and f"plans {q}" in done and q not in qs[-2:]:
             continue
         path = FORM345 / f"{q}_form345.zip"
-        if not path.exists() or q in qs[-2:]:
-            data = _get(listed.get(q) or F345_URL.format(q=q))
-            if not data:
+        if fetch.FROM_ARCHIVE or not path.exists() or q in qs[-2:]:
+            if not _zip(listed.get(q) or F345_URL.format(q=q), path, "sec_bulk", status) and not path.exists():
                 continue
-            FORM345.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
         z = zipfile.ZipFile(path)
         flags: dict[str, list] = {}
         for s in _tsv(z, "SUBMISSION.tsv"):

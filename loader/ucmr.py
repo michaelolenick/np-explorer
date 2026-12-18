@@ -16,14 +16,12 @@ import datetime as dt
 import re
 import subprocess
 import sys
-import urllib.request
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 RAW = Path("/bulk/ucmr")
-UA = "furp.org research michael@furp.org"
 ZIPS = {3: "https://www.epa.gov/system/files/other-files/2024-04/ucmr3-occurrence-data.zip",
         4: "https://www.epa.gov/system/files/other-files/2024-04/ucmr4-occurrence-data.zip",
         5: "https://www.epa.gov/system/files/other-files/2023-08/ucmr5-occurrence-data.zip"}
@@ -68,27 +66,20 @@ def org_norm(name):
     return c[:200] if c and len(c) >= 3 else None
 
 
-def _head(url):
-    out = subprocess.run(["curl", "-sI", "-A", UA, url], capture_output=True, text=True, timeout=180).stdout
-    m = re.search(r"(?im)^last-modified:\s*(.+?)\s*$", out)
-    return m.group(1) if m else ""
-
-
-def _fetch(url, dest):
-    subprocess.run(["curl", "-sSL", "--fail", "-A", UA, "-o", str(dest), url], check=True, timeout=3600)
-
-
 def download(status=print, force=False) -> dict:
     RAW.mkdir(parents=True, exist_ok=True)
     got = {}
     for n, url in ZIPS.items():
         z = RAW / f"ucmr{n}-occurrence-data.zip"
         stamp = RAW / f"ucmr{n}.stamp"
-        lm = _head(url)
-        if not force and z.exists() and stamp.exists() and stamp.read_text() == lm:
+        r = fetch.download(url, z, source="ucmr", force=force, status=status)
+        if r.deferred:
+            status(f"ucmr: UCMR {n} download deferred to a quieter hour; nothing new this run")
             continue
-        _fetch(url, z)
+        if not r.changed:
+            continue
         subprocess.run(["unzip", "-oq", str(z), "-d", str(RAW / f"ucmr{n}-occurrence-data")], check=True)
+        lm = r.last_modified or r.sha256[:16]
         stamp.write_text(lm)
         got[n] = lm
         status(f"ucmr: UCMR {n} downloaded ({lm})")

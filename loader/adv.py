@@ -35,11 +35,11 @@ import io
 import re
 import sys
 import time
-import urllib.request
 import zipfile
 from pathlib import Path
 
-from loader import db
+from loader import db, rawarchive
+from loader import fetch as polite       # (this module has its own fetch(name) function)
 
 PAGE = "https://www.sec.gov/foia-services/frequently-requested-documents/form-adv-data"
 MONTHLY_PAGE = ("https://www.sec.gov/data-research/sec-markets-data/"
@@ -47,30 +47,48 @@ MONTHLY_PAGE = ("https://www.sec.gov/data-research/sec-markets-data/"
 MONTHLY_FROM = dt.date(2025, 1, 1)       # the bulk filing-data files run through December 2024
 MONTHLY_ID = 10**12
 RAW = Path("/bulk/adv")
-UA = "furp.org research michael@furp.org"
+SOURCE = "adv"
 csv.field_size_limit(10_000_000)
 
 
 def _get(url: str) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=600) as r:
-        return r.read()
+    """A SEC listing page (one polite request; the SEC's own published page, robots-checked)."""
+    r = polite.get(url, timeout=600)
+    if r.status_code >= 400:
+        raise IOError(f"{url}: HTTP {r.status_code}")
+    return r.content
+
+
+def _archived_names() -> list[str]:
+    """--from-archive: the file names we hold for this source (no listing page request)."""
+    return sorted({r["dest_name"] for r in rawarchive.index().find(source=SOURCE) if r.get("dest_name")})
+
+
+def _download(url: str, dest: Path, status=print):
+    """Bulk zip/xlsx via the polite fetcher; the caller treats a deferred result as nothing new."""
+    r = polite.download(url, dest, source=SOURCE, status=status)
+    if r.deferred:
+        status(f"adv: {dest.name} deferred to a later run (quiet hours are far away)")
+    return r
 
 
 def files() -> list[str]:
     """Filing-data zips the SEC lists, oldest first."""
+    if polite.FROM_ARCHIVE:
+        return [n for n in _archived_names() if re.match(r"adv[-_]filing[-_]data", n)]
     html = _get(PAGE).decode("utf-8", "replace")
     names = sorted(set(re.findall(r'href="[^"]*/(adv[-_]filing[-_]data[^"/]*\.zip)"', html)))
     return names
 
 
-def fetch(name: str) -> Path:
+def fetch(name: str) -> Path | None:
+    """The local path of a filing-data zip, downloading it if needed; None when the download was deferred to a later run."""
     dest = RAW / name
-    if not dest.exists() or dest.stat().st_size == 0:
+    if polite.FROM_ARCHIVE or not dest.exists() or dest.stat().st_size == 0:
         RAW.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(".part")
-        tmp.write_bytes(_get(f"https://www.sec.gov/files/{name}"))
-        tmp.rename(dest)
+        _download(f"https://www.sec.gov/files/{name}", dest)
+        if not dest.exists():
+            return None
     return dest
 
 
@@ -270,7 +288,11 @@ def run(status=print, only_new: bool = True) -> None:
         done = {r[0] for r in conn.execute("SELECT file FROM adv_runs").fetchall()}
     new = [n for n in files() if not (only_new and n in done)]
     for name in new:
-        load_file(fetch(name), status)
+        p = fetch(name)
+        if p is None:
+            status(f"adv: {name} not downloaded this run (deferred); skipped")
+            continue
+        load_file(p, status)
     if new:
         link(status)
     else:
@@ -282,6 +304,18 @@ def run(status=print, only_new: bool = True) -> None:
 def monthly_files() -> list[tuple[dt.date, str, str]]:
     """(report date, file name, url) for each monthly report from MONTHLY_FROM on, oldest first. Names carry the
     date as mmddyy ("ia100226.zip", "ia100226-exempt.zip", "ia010225_0.xlsx")."""
+    if polite.FROM_ARCHIVE:
+        out = set()
+        for n in _archived_names():
+            m = re.match(r"ia(\d\d)(\d\d)(\d\d)", n, re.I)
+            if m and n.lower().endswith((".zip", ".xlsx")):
+                try:
+                    d = dt.date(2000 + int(m.group(3)), int(m.group(1)), int(m.group(2)))
+                except ValueError:
+                    continue
+                if d >= MONTHLY_FROM:
+                    out.add((d, n, f"https://www.sec.gov/files/{n}"))
+        return sorted(out)
     html = _get(MONTHLY_PAGE).decode("utf-8", "replace")
     out = set()
     for href in re.findall(r'href="([^"]*/(ia\d{6}[^"/]*\.(?:zip|xlsx)))"', html, re.I):
@@ -389,11 +423,12 @@ def monthly(status=print, links: bool = True) -> int:
     new = [f for f in monthly_files() if f[1] not in done]
     for report, name, url in new:
         dest = RAW / "monthly" / name
-        if not dest.exists() or dest.stat().st_size == 0:
+        if polite.FROM_ARCHIVE or not dest.exists() or dest.stat().st_size == 0:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dest.with_suffix(".part")
-            tmp.write_bytes(_get(url))
-            tmp.rename(dest)
+            _download(url, dest, status)
+            if not dest.exists():
+                status(f"adv: {name} not downloaded this run (deferred); skipped")
+                continue
         n += load_monthly(dest, report, status)
     if new and links:
         link(status)

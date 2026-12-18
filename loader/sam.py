@@ -17,17 +17,14 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-import subprocess
 import sys
 import urllib.parse
-import urllib.request
 import zipfile
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 RAW = Path("/bulk/sam")
-UA = "furp.org research"
 LIST = "https://sam.gov/api/prod/fileextractservices/v1/api/listfiles?domain=Entity%20Registration%2FPublic%20V2&privacy=Public"
 DL = "https://sam.gov/api/prod/fileextractservices/v1/api/download/Entity%20Registration/Public%20V2/{name}?privacy=Public"
 SOURCE_URL = "https://sam.gov/data-services/Entity%20Registration/Public%20V2"
@@ -83,25 +80,33 @@ def _s(v, n=300):
     return v[:n] or None
 
 
-def latest() -> str | None:
-    """Newest monthly UTF-8 extract on SAM.gov's public file listing (no key)."""
-    req = urllib.request.Request(LIST, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        items = json.load(r)["_embedded"]["customS3ObjectSummaryList"]
+def latest(status=print) -> str | None:
+    """Newest monthly UTF-8 extract on SAM.gov's public file listing (no key). The listing is kept in the raw archive too."""
+    r = fetch.download(LIST, RAW / "listfiles.json", source="sam", status=status)
+    if r.path is None or not r.path.exists():
+        return None
+    items = json.loads(r.path.read_text())["_embedded"]["customS3ObjectSummaryList"]
     names = sorted(i["displayKey"] for i in items if re.fullmatch(r"SAM_PUBLIC_UTF-8_MONTHLY_V2_\d{8}\.ZIP", i["displayKey"]))
     return names[-1] if names else None
 
 
 def download(status=print, force=False) -> bool:
     RAW.mkdir(parents=True, exist_ok=True)
-    name = latest()
+    RAW.mkdir(parents=True, exist_ok=True)
+    name = latest(status)
     if not name:
         raise RuntimeError("sam: no extract in the SAM.gov listing")
     dat = RAW / name.replace(".ZIP", ".dat")
     if dat.exists() and not force:
         return False
     z = RAW / name
-    subprocess.run(["curl", "-sSL", "--fail", "-A", UA, "-o", str(z), DL.format(name=urllib.parse.quote(name))], check=True, timeout=3600)
+    r = fetch.download(DL.format(name=urllib.parse.quote(name)), z, source="sam", heavy=True, name=name, status=status)
+    if r.deferred:
+        status("sam: download deferred to a quieter hour; nothing new this run")
+        return False
+    if r.path is None or not r.path.exists():
+        status("sam: no file available; nothing new this run")
+        return False
     with zipfile.ZipFile(z) as outer:
         inner = outer.namelist()[0]
         outer.extract(inner, RAW / "tmp")

@@ -16,15 +16,13 @@ import json
 import os
 import subprocess
 import sys
-import urllib.request
 from datetime import date
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 DIR = Path("/bulk/gleif")
 API = "https://goldencopy.gleif.org/api/v2/golden-copies/publishes/{}/latest"
-UA = "FURP research (+https://furp.org)"
 csv.field_size_limit(1 << 28)
 ENT = [("LEI", "lei"), ("Entity.LegalName", "name"), ("Entity.OtherEntityNames.OtherEntityName.1", "other_name"),
        ("Entity.LegalAddress.FirstAddressLine", "street"), ("Entity.LegalAddress.City", "city"), ("Entity.LegalAddress.Region", "region"),
@@ -40,8 +38,11 @@ REL = [("Relationship.StartNode.NodeID", "child"), ("Relationship.EndNode.NodeID
 
 
 def published(kind: str) -> tuple[str, str]:
-    req = urllib.request.Request(API.format(kind), headers={"User-Agent": UA})
-    d = json.load(urllib.request.urlopen(req, timeout=60))["data"]
+    # the publish listing is a small JSON file; fetched through fetch.download so --from-archive can read it back without the network
+    r = fetch.download(API.format(kind), DIR / f"{kind}.publish.json", source="gleif", timeout=60)
+    if r.path is None or not r.path.exists():
+        raise RuntimeError(f"gleif: no publish listing for {kind}")
+    d = json.loads(r.path.read_text())["data"]
     return d["publish_date"], d["full_file"]["csv"]["url"]
 
 
@@ -54,11 +55,17 @@ def download() -> bool:
         when, url = published(kind)
         if seen.get(kind) == when and (DIR / kind).exists():
             continue
-        subprocess.run(["curl", "-sS", "-A", UA, "-o", str(DIR / f"{kind}.csv.zip"), url], check=True)
+        zpath = DIR / f"{kind}.csv.zip"
+        r = fetch.download(url, zpath, source="gleif", heavy=True, status=print)
+        if r.deferred:
+            print("gleif:", kind, "download deferred to a quieter hour; nothing new this run", flush=True)
+            continue
+        if r.path is None or not r.path.exists():
+            continue
         (DIR / kind).mkdir(exist_ok=True)
         for old in (DIR / kind).glob("*.csv"):
             old.unlink()
-        subprocess.run(["unzip", "-q", "-o", str(DIR / f"{kind}.csv.zip"), "-d", str(DIR / kind)], check=True)
+        subprocess.run(["unzip", "-q", "-o", str(zpath), "-d", str(DIR / kind)], check=True)
         seen[kind] = when
         changed = True
         print("downloaded", kind, when, flush=True)

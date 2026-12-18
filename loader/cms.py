@@ -29,14 +29,12 @@ import io
 import json
 import re
 import sys
-import urllib.request
 from pathlib import Path
 
 from app.names import normalize_name
-from loader import db
+from loader import db, fetch
 
 RAW = Path("/bulk/cms")
-UA = "furp.org research michael@furp.org"
 CATALOG = "https://data.cms.gov/provider-data/api/1/metastore/schemas/dataset/items/{id}"
 DATASETS = {"nh_providers": "4pq5-n9py", "nh_owners": "y2hd-n93e", "nh_penalties": "g6vv-u9sr", "nh_deficiencies": "r5ix-sfxw",
             "hospitals": "xubh-q36u", "hvbp": "ypbt-wvdk", "hrrp": "9n3s-kdb3", "hac": "yq43-i98g"}
@@ -153,20 +151,27 @@ def _rows(path: Path):
         yield from csv.DictReader(f)
 
 
-def _get(url: str, timeout=120) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+def _file(url: str, dest: Path, timeout=120, heavy=False, status=print):
+    """One named file through the polite fetcher (kept in the raw archive). Returns the Result, or None when deferred/unavailable."""
+    r = fetch.download(url, dest, source="cms", timeout=timeout, heavy=heavy, status=status)
+    if r.deferred:
+        status(f"cms: {dest.name} download deferred to a quieter hour; nothing new this run")
+        return None
+    if r.path is None or not r.path.exists():
+        raise RuntimeError(f"cms: {url} not available")
+    return r
 
 
 def catalog_url(ds_id: str) -> tuple[str, str]:
-    d = json.loads(_get(CATALOG.format(id=ds_id)))
+    r = _file(CATALOG.format(id=ds_id), RAW / f"catalog_{ds_id}.json")
+    d = json.loads(r.path.read_text())
     return d["distribution"][0]["downloadURL"], d.get("modified", "")
 
 
 def enrollment_urls() -> dict[str, tuple[str, str]]:
     """The newest Hospital Enrollments and Hospital All Owners CSVs from the data.cms.gov catalog."""
-    d = json.loads(_get(ENROLL_CATALOG, 300))
+    RAW.mkdir(parents=True, exist_ok=True)
+    d = json.loads(_file(ENROLL_CATALOG, RAW / "data.json", 300).path.read_text())
     best: dict[str, tuple[str, str]] = {}
     for x in d["dataset"]:
         t = x.get("title", "")
@@ -190,7 +195,8 @@ def download(status=print) -> dict:
         meta = RAW / f"{key}.date"
         if path.exists() and meta.exists() and meta.read_text() == modified:
             continue
-        path.write_bytes(_get(url, 900))
+        if _file(url, path, 900, heavy=key in ("nh_deficiencies", "nh_owners"), status=status) is None:
+            continue
         meta.write_text(modified)
         got[key] = modified
         status(f"cms: {key} {modified} {path.stat().st_size:,} bytes")
@@ -199,7 +205,8 @@ def download(status=print) -> dict:
         meta = RAW / f"{key}.date"
         if path.exists() and meta.exists() and meta.read_text() == d:
             continue
-        path.write_bytes(_get(url, 900))
+        if _file(url, path, 900, heavy=key == "hosp_owners", status=status) is None:
+            continue
         meta.write_text(d)
         got[key] = d
         status(f"cms: {key} {d} {path.stat().st_size:,} bytes")

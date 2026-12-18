@@ -21,16 +21,13 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-import subprocess
 import sys
-import urllib.request
 import zipfile
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 RAW = Path("/bulk/fda_device")
-UA = "furp.org research michael@furp.org"
 INDEX = "https://api.fda.gov/download.json"
 SETS = ("510k", "recall", "enforcement", "classification")
 
@@ -125,23 +122,28 @@ def stream(path):
                 buf.append(line)
 
 
-def _get(url, timeout=120):
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=timeout) as r:
-        return r.read()
-
-
 def download(status=print) -> dict:
     RAW.mkdir(parents=True, exist_ok=True)
-    idx = json.loads(_get(INDEX, 300))["results"]["device"]
+    # the openFDA download index is a plain file too: kept in the archive, so a --from-archive run needs no network
+    ri = fetch.download(INDEX, RAW / "download.json", source="fdadevice", timeout=300, status=status)
+    if ri.path is None or not ri.path.exists():
+        status("fdadevice: download index not available; nothing new this run")
+        return {}
+    idx = json.loads(ri.path.read_text())["results"]["device"]
     got = {}
     for s in SETS:
         d = idx[s]["export_date"]
         meta, js = RAW / f"{s}.date", RAW / f"device-{s}-0001-of-0001.json"
-        if meta.exists() and meta.read_text() == d and js.exists():
+        if not fetch.FROM_ARCHIVE and meta.exists() and meta.read_text() == d and js.exists():
             continue
         z = RAW / f"device-{s}.zip"
-        subprocess.run(["curl", "-sf", "-A", UA, "-o", str(z), idx[s]["partitions"][0]["file"]], check=True)
-        with zipfile.ZipFile(z) as zf:
+        r = fetch.download(idx[s]["partitions"][0]["file"], z, source="fdadevice", status=status)
+        if r.deferred:
+            status(f"fdadevice: {s} download deferred to a quieter hour; nothing new this run")
+            continue
+        if r.path is None or not r.path.exists():
+            continue
+        with zipfile.ZipFile(r.path) as zf:
             zf.extractall(RAW)
         z.unlink()
         meta.write_text(d)

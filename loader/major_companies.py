@@ -20,12 +20,31 @@ import json
 import logging
 import re
 import sys
+import tempfile
 import time
 
+from loader import fetch, rawarchive
+
+SOURCE = "major_companies"
 log = logging.getLogger("np.major")
 TOP_N = 1000
 CONCEPTS = ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax",
             "SalesRevenueNet", "SalesRevenueGoodsNet")
+
+
+def _src(url: str, name: str, limit: int) -> bytes | None:
+    """One source response (loader.fetch via s1_terms._get), archived as served; with --from-archive read back from the archive."""
+    if fetch.FROM_ARCHIVE:
+        with tempfile.TemporaryDirectory() as td:
+            try:
+                return rawarchive.restore(SOURCE, td + "/" + name, name=name, date=fetch.FROM_ARCHIVE).read_bytes()
+            except rawarchive.NotArchived:
+                return None
+    from loader import s1_terms as T
+    body = T._get(url, limit)
+    if body:
+        fetch.archive_bytes(SOURCE, name, body, url=url)
+    return body
 
 
 def _db():
@@ -51,8 +70,7 @@ def ensure_tables(conn) -> None:
 
 
 def _tickers() -> dict[str, dict]:
-    from loader import s1_terms as T
-    body = T._get("https://www.sec.gov/files/company_tickers.json", 8 << 20)
+    body = _src("https://www.sec.gov/files/company_tickers.json", "company_tickers.json", 8 << 20)
     out: dict[str, dict] = {}
     for v in (json.loads(body) if body else {}).values():
         out.setdefault(str(int(v["cik_str"])), {"ticker": v["ticker"], "title": v["title"]})   # market-value order: first wins
@@ -60,10 +78,9 @@ def _tickers() -> dict[str, dict]:
 
 
 def _revenues(year: int) -> dict[str, tuple[float, str]]:
-    from loader import s1_terms as T
     best: dict[str, tuple[float, str]] = {}
     for c in CONCEPTS:
-        body = T._get(f"https://data.sec.gov/api/xbrl/frames/us-gaap/{c}/USD/CY{year}.json", 96 << 20)
+        body = _src(f"https://data.sec.gov/api/xbrl/frames/us-gaap/{c}/USD/CY{year}.json", f"frames_{c}_CY{year}.json", 96 << 20)
         for r in (json.loads(body) if body else {}).get("data", []):
             if not str(r.get("loc") or "").startswith("US"):
                 continue
@@ -75,9 +92,8 @@ def _revenues(year: int) -> dict[str, tuple[float, str]]:
 
 def _sp500() -> dict[str, dict]:
     """{cik: {symbol, name}} from Wikipedia's constituents table."""
-    from loader import s1_terms as T
     import lxml.html
-    body = T._get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", 8 << 20)
+    body = _src("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies", "sp500_constituents.html", 8 << 20)
     out: dict[str, dict] = {}
     if not body:
         return out
@@ -146,7 +162,7 @@ def build_list(top: int = TOP_N) -> dict:
 def fill_sic(limit: int | None = None) -> dict:
     """The SIC code of every company still without one (SEC submissions API), so peers can be matched by industry."""
     db = _db()
-    from loader import s1_terms as T
+    from loader import s1_terms as T       # per-company submissions JSON: one polite request each, not archived one by one
     with db.pool.connection() as conn:
         ensure_tables(conn)
         rows = conn.execute("SELECT cik FROM major_companies WHERE sic IS NULL ORDER BY rev_rank NULLS LAST").fetchall()

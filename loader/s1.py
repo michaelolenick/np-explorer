@@ -37,17 +37,15 @@ import io
 import json
 import re
 import time
-import urllib.error
-import urllib.request
 import zipfile
 from collections import defaultdict
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch, rawarchive
 from loader.recalls import core
 from loader.sec_bulk import filing_url
 
-UA = "FURP furp.org mfolenick@furp.org"
+SOURCE = "s1"
 INDEX = "https://www.sec.gov/Archives/edgar/full-index/{year}/QTR{q}/master.gz"
 SUBMISSIONS = "https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submissions.zip"
 RAW = Path("/bulk/s1")
@@ -56,7 +54,6 @@ REG_FORMS = {"S-1", "S-1/A", "F-1", "F-1/A"}
 EXTRA_FORMS = {"424B4", "424B1", "EFFECT", "S-1MEF", "F-1MEF", "RW"}
 FORMS = REG_FORMS | EXTRA_FORMS
 EXTRA_WINDOW = dt.timedelta(days=730)      # an extra form counts when filed within two years of the last S-1/F-1
-_SLEEP = 0.25                               # between requests: 4 a second, well under the SEC's 10
 
 DDL = """
 CREATE TABLE IF NOT EXISTS ipo_filings (
@@ -85,33 +82,28 @@ CREATE INDEX IF NOT EXISTS ipo_links_dst ON ipo_links (dst_kind, dst_key);
 
 # --- fetching -------------------------------------------------------------------------------------------
 
-def _get(url: str, dest: Path | None = None) -> bytes | None:
-    """One EDGAR request, streamed to dest when given; None on 404; retried on other failures."""
-    for attempt in range(5):
+def _get(url: str, dest: Path | None = None, heavy: bool = False, status=print) -> bytes | None:
+    """One EDGAR request through loader.fetch: a file to dest (conditional, archived), or the bytes when dest is None.
+    None on 404 (and when a big download was deferred to a later run; the caller then keeps what it has)."""
+    if dest is not None:
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Encoding": "identity"})
-            with urllib.request.urlopen(req, timeout=300) as r:
-                if dest is None:
-                    data = r.read()
-                    time.sleep(_SLEEP)
-                    return data
-                tmp = dest.with_suffix(dest.suffix + ".part")
-                with open(tmp, "wb") as f:
-                    while True:
-                        chunk = r.read(1 << 20)
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                tmp.replace(dest)
-                time.sleep(_SLEEP)
-                return b"ok"
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
+            r = fetch.download(url, dest, source=SOURCE, heavy=heavy, status=status)
+        except fetch.FetchError as e:
+            if "HTTP 404" in str(e):
                 return None
-            time.sleep(10 * (attempt + 1))
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
-            time.sleep(10 * (attempt + 1))
-    raise RuntimeError(f"SEC kept failing: {url}")
+            raise
+        except rawarchive.NotArchived:
+            return None
+        if r.deferred:
+            status(f"s1: {dest.name} deferred to a later run (quiet hours are far away)")
+            return None
+        return b"ok" if dest.exists() else None
+    r = fetch.get(url, timeout=300, crawl=False)      # a named EDGAR file: robots does not apply
+    if r.status_code == 404:
+        return None
+    if r.status_code >= 400:
+        raise RuntimeError(f"SEC kept failing: {url} (HTTP {r.status_code})")
+    return r.content
 
 
 def quarters(first: int = FIRST_YEAR, today: dt.date | None = None) -> list[tuple[int, int]]:
@@ -135,7 +127,7 @@ def download(status=print, companies: bool = True) -> None:
     qs = quarters()
     for y, q in qs:
         p = index_path(y, q)
-        if p.exists() and (y, q) != qs[-1]:
+        if p.exists() and (y, q) != qs[-1] and not fetch.FROM_ARCHIVE:
             continue
         if _get(INDEX.format(year=y, q=q), p) is None:
             status(f"s1: {y} QTR{q}: no index yet")
@@ -144,10 +136,11 @@ def download(status=print, companies: bool = True) -> None:
     if companies:
         z = RAW / "submissions.zip"
         age = (time.time() - z.stat().st_mtime) / 86400 if z.exists() else None
-        if age is None or age > 6:
+        if age is None or age > 6 or fetch.FROM_ARCHIVE:
             status("s1: submissions.zip (about 1.5 GB)")
-            _get(SUBMISSIONS, z)
-            status(f"s1: submissions.zip {z.stat().st_size:,} bytes")
+            _get(SUBMISSIONS, z, heavy=True, status=status)
+            if z.exists():
+                status(f"s1: submissions.zip {z.stat().st_size:,} bytes")
 
 
 # --- parsing --------------------------------------------------------------------------------------------

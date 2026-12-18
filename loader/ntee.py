@@ -98,9 +98,10 @@ def _download(url: str, dest: Path, refresh: bool = False) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists() and not refresh:
         return dest
-    req = urllib.request.Request(url, headers={"User-Agent": "furp.org loader (contact@furp.org)"})
-    with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:
-        f.write(r.read())
+    from loader import fetch       # polite, paced, archived (raw intake archive); the taxonomy files are small named downloads
+    r = fetch.download(url, dest, source="ntee", force=refresh)
+    if r.path is None:
+        raise FileNotFoundError(f"{dest.name}: download deferred ({r.status})")
     return dest
 
 

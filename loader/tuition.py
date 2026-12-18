@@ -14,15 +14,12 @@ import hashlib
 import io
 import re
 import sys
-import time
-import urllib.robotparser
+from pathlib import Path
 
-import httpx
-
-from loader import db
+from loader import db, fetch
 
 URL = "https://nces.ed.gov/programs/digest/d{yy:02d}/tables/xls/tabn330.10.xlsx"
-USER_AGENT = "furp.org public data loader (+https://furp.org; info@furp.org)"
+RAW = Path("/bulk/tuition")   # the Digest workbook, kept as tabn330.10-dYY.xlsx (also in the raw archive, source "tuition")
 FIRST_EDITION = 22          # oldest edition checked (d22)
 
 SECTIONS = {"all institutions": "all", "public institutions": "public", "private institutions": "private",
@@ -81,32 +78,41 @@ def parse_rows(rows) -> tuple[list[dict], str]:
     return out, base
 
 
-def _robots_ok(client: httpx.Client) -> bool:
-    rp = urllib.robotparser.RobotFileParser()
-    r = client.get("https://nces.ed.gov/robots.txt")
-    rp.parse(r.text.splitlines() if r.status_code == 200 else [])
-    return rp.can_fetch(USER_AGENT, URL.format(yy=FIRST_EDITION))
+def _robots_ok() -> bool:
+    return fetch.robots_allowed(URL.format(yy=FIRST_EDITION))
 
 
-def latest(client: httpx.Client) -> tuple[int, str, bytes] | None:
-    """(edition year, url, file bytes) of the newest edition found, newest first."""
+def latest(status=print) -> tuple[int, str, bytes] | None:
+    """(edition year, url, file bytes) of the newest edition found, newest first. A header probe finds the edition (a missing
+    one answers 404 or a page that is not a spreadsheet); the file itself comes through loader.fetch.download (archived)."""
     for yy in range(dt.date.today().year % 100 + 1, FIRST_EDITION - 1, -1):
         url = URL.format(yy=yy)
-        r = client.get(url)
-        time.sleep(1)                       # one request a second to nces.ed.gov
-        if r.status_code == 200 and "spreadsheet" in r.headers.get("content-type", ""):
-            return 2000 + yy, url, r.content
+        dest = RAW / f"tabn330.10-d{yy:02d}.xlsx"      # one dest name per edition: also the archive key
+        if fetch.FROM_ARCHIVE:                           # no probing: the newest archived edition
+            try:
+                r = fetch.download(url, dest, source="tuition", status=status)
+            except Exception:  # noqa: BLE001 - this edition is not in the archive
+                continue
+            return 2000 + yy, url, Path(r.path).read_bytes()
+        try:
+            h = fetch.head(url)
+        except fetch.FetchError:
+            continue
+        if "spreadsheet" in h.get("content-type", ""):
+            r = fetch.download(url, dest, source="tuition", status=status)
+            if r.deferred or r.path is None:
+                return None
+            return 2000 + yy, url, Path(r.path).read_bytes()
     return None
 
 
 def refresh(status=print) -> bool:
     """True when the table is current (loaded or unchanged); False when nothing could be fetched or parsed."""
     import openpyxl
-    with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=60, follow_redirects=True) as client:
-        if not _robots_ok(client):
-            status("tuition: robots.txt disallows the Digest tables; not fetched")
-            return False
-        found = latest(client)
+    if not fetch.FROM_ARCHIVE and not _robots_ok():
+        status("tuition: robots.txt disallows the Digest tables; not fetched")
+        return False
+    found = latest(status)
     if not found:
         status("tuition: no Table 330.10 edition found")
         return False

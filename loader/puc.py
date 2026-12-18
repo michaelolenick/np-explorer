@@ -21,18 +21,15 @@ import io
 import json
 import re
 import sys
-import time
 import urllib.parse
-import urllib.request
 from datetime import date, datetime, timedelta
-from http.cookiejar import CookieJar
+from pathlib import Path
 
 import openpyxl
 
-from loader import db
+from loader import db, fetch
 
-UA = "FURP research (+https://furp.org)"
-PAUSE = 1.5
+RAW = Path("/bulk/puc")   # the California workbook is kept here (and in the raw archive)
 # state -> (commission, home page, docket search page, how it is read, status, note)
 SOURCES = [
     ("TX", "Public Utility Commission of Texas", "https://www.puc.texas.gov", "https://interchange.puc.texas.gov/search/dockets/",
@@ -71,16 +68,16 @@ def norm(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
 
 
-def get(url: str, *, opener=None, headers=None, retries=4) -> bytes:
-    last = None
-    for i in range(retries):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA, **(headers or {})})
-            return (opener.open(req, timeout=180) if opener else urllib.request.urlopen(req, timeout=180)).read()
-        except Exception as e:  # noqa: BLE001 - retry network and server errors
-            last = e
-            time.sleep(8 * (i + 1))
-    raise RuntimeError(f"{url}: {last}")
+def get(url: str, *, headers=None, cookies=None) -> bytes:
+    """One polite request through loader.fetch (host pacing, retries, shared User-Agent, robots.txt check)."""
+    if fetch.FROM_ARCHIVE:
+        raise RuntimeError(f"{url}: --from-archive replays only the California workbook; TX/FL/NY are live API queries")
+    try:
+        r = fetch.get(url, headers=headers, cookies=cookies, timeout=180)
+        r.raise_for_status()
+        return r.content
+    except Exception as e:  # noqa: BLE001 - FetchError (retries exhausted), RobotsDisallowed, HTTP errors
+        raise RuntimeError(f"{url}: {e}")
 
 
 def pdate(s):
@@ -122,10 +119,10 @@ def load_tx(conn) -> int:
                                     "DateFiledFrom": f"01/01/{year} 00:00:00", "DateFiledTo": f"12/31/{year} 00:00:00",
                                     "SortBy": "ControlNumber", "SortOrder": "Ascending"})
         raw = get(f"{base}/search/exportdockets/?{q}")
+        fetch.archive_bytes("puc_tx", f"exportdockets-{year}.xlsx", raw, url=f"{base}/search/exportdockets/")
         try:
             ws = openpyxl.load_workbook(io.BytesIO(raw), read_only=True).active
         except Exception:  # noqa: BLE001 - a year with no rows may come back as HTML
-            time.sleep(PAUSE)
             continue
         for i, row in enumerate(ws.iter_rows(values_only=True)):
             if i == 0 or not row or row[0] in (None, ""):
@@ -141,7 +138,6 @@ def load_tx(conn) -> int:
             found[ctl] = ("TX", ctl, title, util, None, None, None, None, first, nf, None,
                           f"{base}/search/filings/?UtilityType=A&ControlNumber={ctl}&ItemMatch=Equal&DocumentType=ALL")
         print("TX", year, len(found), flush=True)
-        time.sleep(PAUSE)
     put(conn, "TX", list(found.values()))
     return len(found)
 
@@ -153,11 +149,14 @@ FL = "https://pscweb.floridapsc.com/api/ClerkOffice/"
 
 def load_fl(conn) -> int:
     dockets, seen = [], set()
+    raw_years, raw_parties = {}, {}
     this = date.today().year
     for year in range(this, 1989, -1):
         q = urllib.parse.urlencode({"pageNumber": 1, "pageSize": 1000, "sortFieldName": "", "sortingOrder": "",
                                     "FromDate": f"{year}-01-01", "EndDate": f"{year}-12-31"})
-        d = json.loads(get(FL + "DocketDetailsByDate?" + q))
+        raw = get(FL + "DocketDetailsByDate?" + q)
+        d = json.loads(raw)
+        raw_years[str(year)] = d
         rows = ((d.get("result") or {}).get("result") or []) if isinstance(d, dict) else []
         for r in rows:
             num = str(r.get("docketnum") or "").strip()
@@ -169,7 +168,7 @@ def load_fl(conn) -> int:
                             None, pdate(r.get("docketedDate")), pdate(r.get("docketCloseDate")), year, None, None,
                             f"https://www.floridapsc.com/clerks-office-dockets-level2?DocketNo={num}"))
         print("FL", year, len(dockets), flush=True)
-        time.sleep(PAUSE)
+    fetch.archive_bytes("puc_fl", "dockets-by-year.json", json.dumps(raw_years).encode(), url=FL + "DocketDetailsByDate")
     parties = []
     for dk in dockets:
         if dk[8] < 2015:
@@ -178,6 +177,7 @@ def load_fl(conn) -> int:
                                     "searchKey": "partiesofrecord"})
         try:
             d = json.loads(get(FL + "DocketDetailsByDocketsNo?" + q))
+            raw_parties[dk[1]] = d
         except RuntimeError:
             continue
         res = ((d.get("result") or {}).get("result") or {}) if isinstance(d, dict) else {}
@@ -185,7 +185,7 @@ def load_fl(conn) -> int:
             name = re.sub(r"\s*\(\d+\)\s*$", "", (p.get("name") or "").strip()).strip()
             if name:
                 parties.append(("FL", dk[1], name[:300], norm(name), (p.get("represents") or p.get("representedBy") or "")[:300] or None, "party of record"))
-        time.sleep(PAUSE)
+    fetch.archive_bytes("puc_fl", "parties-of-record.json", json.dumps(raw_parties).encode(), url=FL + "DocketDetailsByDocketsNo")
     put(conn, "FL", dockets, parties)
     return len(dockets)
 
@@ -193,13 +193,17 @@ def load_fl(conn) -> int:
 # --- New York ------------------------------------------------------------------------------------------------------
 
 def load_ny(conn) -> int:
-    cj = CookieJar()
-    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
     page = "https://documents.dps.ny.gov/public/MatterManagement/CaseMaster.aspx?MatterCaseNo=24-E-0165"
-    get(page, opener=op)
-    time.sleep(PAUSE)
-    raw = get("https://documents.dps.ny.gov/public/CaseMaster/MatterExternal/17-02256?MC=1&MNO=&DFF=01/01/2000&DFT=12/31/2099", opener=op,
-              headers={"Referer": page, "Accept": "application/json"})
+    if fetch.FROM_ARCHIVE:
+        raise RuntimeError("--from-archive replays only the California workbook; NY is a live feed")
+    try:   # the page sets the session cookie the JSON feed needs
+        first = fetch.get(page, timeout=180)
+        first.raise_for_status()
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"{page}: {e}")
+    feed = "https://documents.dps.ny.gov/public/CaseMaster/MatterExternal/17-02256?MC=1&MNO=&DFF=01/01/2000&DFT=12/31/2099"
+    raw = get(feed, cookies=first.cookies, headers={"Referer": page, "Accept": "application/json"})
+    fetch.archive_bytes("puc_ny", "matters.json", raw, url=feed)
     d = json.loads(raw)
     rows = d if isinstance(d, list) else d.get("data") or d.get("Data") or []
     dockets, seen = [], set()
@@ -236,12 +240,19 @@ def _excel_date(v):
 
 
 def load_ca(conn) -> int:
-    html = get("https://www.cpuc.ca.gov/openproceedings/").decode("utf-8", "replace")
-    links = re.findall(r'href="([^"]*proceedingstatus[^"]*\.xlsx)"', html, flags=re.I)
-    if not links:
-        raise RuntimeError("no open proceedings workbook linked")
-    url = urllib.parse.urljoin("https://www.cpuc.ca.gov/", links[0])
-    wb = openpyxl.load_workbook(io.BytesIO(get(url)), read_only=True, data_only=True)
+    if fetch.FROM_ARCHIVE:   # restore the archived workbook; the page is not fetched
+        url = "https://www.cpuc.ca.gov/openproceedings/"
+    else:
+        html = get("https://www.cpuc.ca.gov/openproceedings/").decode("utf-8", "replace")
+        links = re.findall(r'href="([^"]*proceedingstatus[^"]*\.xlsx)"', html, flags=re.I)
+        if not links:
+            raise RuntimeError("no open proceedings workbook linked")
+        url = urllib.parse.urljoin("https://www.cpuc.ca.gov/", links[0])
+    r = fetch.download(url, RAW / "ca_proceedings.xlsx", source="puc_ca")   # a named public file; the dest name is the archive key
+    if r.deferred or r.path is None:
+        print("CA: nothing new this run (download deferred)", flush=True)
+        return 0
+    wb = openpyxl.load_workbook(r.path, read_only=True, data_only=True)
     ws = wb["Master"] if "Master" in wb.sheetnames else wb.worksheets[0]
     rows = list(ws.iter_rows(values_only=True))
     head = None

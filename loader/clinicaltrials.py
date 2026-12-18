@@ -21,15 +21,14 @@ import json
 import re
 import sys
 import time
+import tarfile
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 RAW = Path("/bulk/clinicaltrials")
 PAGES = RAW / "pages"
-UA = "furp.org research michael@furp.org"
 API = "https://clinicaltrials.gov/api/v2"
 FIELDS = ("NCTId|BriefTitle|OfficialTitle|OverallStatus|WhyStopped|StartDate|PrimaryCompletionDate|CompletionDate|StudyFirstPostDate|LastUpdatePostDate|"
           "ResultsFirstPostDate|StudyType|Phase|EnrollmentCount|EnrollmentType|Condition|InterventionName|InterventionType|LeadSponsorName|LeadSponsorClass|"
@@ -96,17 +95,34 @@ def ckey(c: str) -> str | None:
 
 
 def _get(url, timeout=120) -> bytes:
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=timeout) as r:
-        return r.read()
+    r = fetch.get(url, timeout=timeout, crawl=False)   # the documented public API v2: robots.txt does not apply
+    r.raise_for_status()
+    return r.content
 
 
 def remote_size() -> int:
     return int(json.loads(_get(API + "/stats/size", 60))["totalStudies"])
 
 
+def _restore_pages(status) -> dict:
+    """--from-archive: bring the archived pages bundle back and unpack it into PAGES; no request to clinicaltrials.gov."""
+    from loader import rawarchive
+    tar = RAW / "pages.tar"
+    rawarchive.restore("clinicaltrials", tar, name="pages.tar", date=fetch.FROM_ARCHIVE, status=status)
+    for f in PAGES.glob("*.json.gz"):
+        f.unlink()
+    with tarfile.open(tar) as tf:
+        tf.extractall(PAGES, filter="data")
+    tar.unlink()
+    status(f"clinicaltrials: restored {len(list(PAGES.glob('*.json.gz')))} pages from the raw archive")
+    return {"studies": "archive"}
+
+
 def download(status=print, force=False) -> dict:
     RAW.mkdir(parents=True, exist_ok=True)
     PAGES.mkdir(exist_ok=True)
+    if fetch.FROM_ARCHIVE:
+        return _restore_pages(status)
     meta = RAW / "total.txt"
     total = remote_size()
     info = json.loads(_get(API + "/version", 60))
@@ -146,6 +162,7 @@ def download(status=print, force=False) -> dict:
         f.rename(PAGES / f.name)
     tmp.rmdir()
     meta.write_text(stamp)
+    fetch.archive_dir("clinicaltrials", PAGES, status=status)
     status(f"clinicaltrials: {got:,} studies in {n} pages ({stamp})")
     return {"studies": stamp}
 

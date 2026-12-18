@@ -12,17 +12,15 @@ from __future__ import annotations
 import csv
 import re
 import sys
-import urllib.request
 from datetime import date
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 DIR = Path("/bulk/maib")
 BASE = "https://maps.dft.gov.uk/maib-data-portal/"
 FILES = {"occurrences": "csv-files/occurrences.csv", "vessels": "csv-files/vessels.csv",
          "affected_persons": "csv-files/affected_persons.csv"}
-UA = "FURP data loader (furp.org)"
 INT = {"year_reported", "year_built", "deaths_crew", "deaths_passenger", "deaths_other", "deaths_total", "injuries_crew",
        "injuries_passenger", "injuries_other", "injuries_total", "sequence_no", "age"}
 FLOAT = {"latitude", "longitude", "registered_length_in_metres", "loa_length_overall_in_metres", "gt_gross_tonnage"}
@@ -66,10 +64,14 @@ def download() -> None:
     DIR.mkdir(parents=True, exist_ok=True)
     for name, path in {**FILES, "How_To_Use_MAIB_Data": "pbix-how-to/How_To_Use_MAIB_Data.pdf"}.items():
         dest = DIR / (name + (".pdf" if path.endswith(".pdf") else ".csv"))
-        req = urllib.request.Request(BASE + path, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=300) as r, open(dest, "wb") as f:
-            f.write(r.read())
-        print(f"maib: {dest} {dest.stat().st_size:,} bytes")
+        r = fetch.download(BASE + path, dest, source="maib", timeout=300)
+        if r.deferred:
+            print(f"maib: {dest.name} download deferred to a quieter hour; nothing new this run")
+            continue
+        if r.path is None or not r.path.exists():
+            print(f"maib: {dest.name} not available")
+            continue
+        print(f"maib: {dest} {dest.stat().st_size:,} bytes ({r.status})")
 
 
 def load_table(conn, name: str) -> int:

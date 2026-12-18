@@ -29,14 +29,15 @@ import datetime as dt
 import json
 import re
 import sys
-import time
+import tarfile
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
-UA = "furp.org research michael@furp.org"
+UA = fetch.user_agent()   # only the interactive lookup() below sends its own requests with it
+RAW = Path("/bulk/registry")   # <source>/pages/*.json: the Socrata pages as served, also bundled into the raw archive (source "business_registry")
 PAGE = 50000
 FL_DIR = Path("/bulk/registry/fl")
 
@@ -61,34 +62,58 @@ def _join(*parts) -> str | None:
     return s or None
 
 
-def _get_json(url: str, tries: int = 5):
-    for attempt in range(tries):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"}),
-                                        timeout=300) as r:
-                return json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            if e.code in (400, 404):
-                raise
-            time.sleep(10 * (attempt + 1))
-        except Exception:  # noqa: BLE001
-            time.sleep(10 * (attempt + 1))
-    raise RuntimeError(f"no answer: {url[:120]}")
+def _get_raw(url: str) -> bytes:
+    """One page of a state open-data portal's documented SODA API through loader.fetch (paced, retried on 429/5xx, shared User-Agent)."""
+    try:
+        r = fetch.get(url, headers={"Accept": "application/json"}, timeout=300, crawl=False)
+        r.raise_for_status()
+        return r.content
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"no answer: {url[:120]}: {e}")
 
 
-def socrata(domain: str, dataset: str, where: str | None = None, limit: int | None = None):
-    """Every row of a Socrata dataset, paged in :id order (stable while the dataset is being updated)."""
-    offset = 0
+def _get_json(url: str):
+    return json.loads(_get_raw(url))
+
+
+def socrata(domain: str, dataset: str, where: str | None = None, limit: int | None = None, source: str | None = None):
+    """Every row of a Socrata dataset, paged in :id order (stable while the dataset is being updated).
+    With source= (a full, unlimited read) the pages are kept in RAW/<source>/pages and bundled into the raw archive;
+    with --from-archive they are read back from that bundle and the portal is not asked."""
+    if source and not limit and fetch.FROM_ARCHIVE:
+        from loader import rawarchive
+        d, tar = RAW / source / "pages", RAW / source / "pages.tar"
+        rawarchive.restore("business_registry", tar, name=f"{source}.tar", date=fetch.FROM_ARCHIVE)
+        d.mkdir(parents=True, exist_ok=True)
+        for f in d.glob("*"):
+            f.unlink()
+        with tarfile.open(tar) as tf:
+            tf.extractall(d, filter="data")
+        tar.unlink()
+        for f in sorted(d.glob("*.json")):
+            yield from json.loads(f.read_bytes())
+        return
+    keep = RAW / source / "pages" if source and not limit else None
+    if keep:
+        keep.mkdir(parents=True, exist_ok=True)
+        for f in keep.glob("*"):
+            f.unlink()
+    offset, n = 0, 0
     while True:
         q = {"$limit": PAGE if not limit else min(PAGE, limit - offset), "$offset": offset, "$order": ":id"}
         if where:
             q["$where"] = where
-        rows = _get_json(f"https://{domain}/resource/{dataset}.json?" + urllib.parse.urlencode(q))
+        raw = _get_raw(f"https://{domain}/resource/{dataset}.json?" + urllib.parse.urlencode(q))
+        n += 1
+        if keep:
+            (keep / f"{n:04d}.json").write_bytes(raw)
+        rows = json.loads(raw)
         yield from rows
         offset += len(rows)
         if len(rows) < q["$limit"] or (limit and offset >= limit):
-            return
-        time.sleep(0.5)
+            break
+    if keep:
+        fetch.archive_dir("business_registry", keep, name=f"{source}.tar")
 
 
 # --- per-source row mappers: each returns (entity or None, [people], [names]) --------------------------------------
@@ -249,7 +274,7 @@ def load(source: str, status=print, limit: int | None = None) -> int:
             conn.execute("DELETE FROM biz_people WHERE source = %s", (name,))
         conn.commit()
         ents, people, names = {}, [], []
-        for r in socrata(domain, dataset, limit=limit):
+        for r in socrata(domain, dataset, limit=limit, source=name):
             r = {k: v.strip() if isinstance(v, str) else v for k, v in r.items()}
             e, ps, ns = mapper(r)
             if not e or not e.get("entity_id"):

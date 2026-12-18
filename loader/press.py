@@ -25,21 +25,15 @@ import hashlib
 import html as htmllib
 import re
 import sys
-import time
-import urllib.error
 import urllib.parse
-import urllib.request
-import urllib.robotparser
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
 import lxml.etree as ET
 import lxml.html
 
-from loader import db
+from loader import db, fetch
 
-UA = "FURP research (+https://furp.org)"
-PAUSE = 1.5
 DDL = """
 CREATE SCHEMA IF NOT EXISTS press;
 CREATE TABLE IF NOT EXISTS press.sources (id serial PRIMARY KEY, name text NOT NULL, domain text, kind text NOT NULL, url text, feed_url text,
@@ -70,48 +64,29 @@ CREATE INDEX IF NOT EXISTS press_claims_rel ON press.claims (release_id);
 CREATE INDEX IF NOT EXISTS press_xrefs_rel ON press.xrefs (release_id);
 """
 
-_last_hit: dict[str, float] = {}
-_robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
-
 
 def norm(s: str | None) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
 
 
 def http(url: str, etag: str | None = None, modified: str | None = None, timeout: int = 40) -> tuple[int, bytes, dict]:
-    """(status, body, headers). 304 and errors come back as a status with an empty body; never raises."""
-    host = urllib.parse.urlparse(url).netloc
-    wait = PAUSE - (time.time() - _last_hit.get(host, 0))
-    if wait > 0:
-        time.sleep(wait)
-    _last_hit[host] = time.time()
-    h = {"User-Agent": UA, "Accept": "application/rss+xml, application/atom+xml, application/xml, text/html;q=0.9, */*;q=0.5", "Accept-Encoding": "identity"}
+    """(status, body, headers). 304 and errors come back as a status with an empty body; never raises.
+    Goes through loader.fetch: one request at a time per host, pacing, retries on 429/5xx, shared User-Agent, robots.txt checked
+    (a disallowed or unreachable URL comes back as status 0)."""
+    h = {"Accept": "application/rss+xml, application/atom+xml, application/xml, text/html;q=0.9, */*;q=0.5", "Accept-Encoding": "identity"}
     if etag:
         h["If-None-Match"] = etag
     if modified:
         h["If-Modified-Since"] = modified
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
-            return r.status, r.read(6_000_000), dict(r.headers)
-    except urllib.error.HTTPError as e:
-        return e.code, b"", dict(e.headers or {})
-    except Exception:  # noqa: BLE001
+        r = fetch.get(url, headers=h, timeout=timeout)
+        return r.status_code, (r.content[:6_000_000] if r.status_code < 400 else b""), dict(r.headers)
+    except Exception:  # noqa: BLE001 - FetchError, RobotsDisallowed, network
         return 0, b"", {}
 
 
 def allowed(url: str) -> bool:
-    p = urllib.parse.urlparse(url)
-    base = f"{p.scheme}://{p.netloc}"
-    if base not in _robots:
-        rp = urllib.robotparser.RobotFileParser()
-        st, body, _ = http(base + "/robots.txt", timeout=15)
-        if st == 200:
-            rp.parse(body.decode("utf-8", "replace").splitlines())
-            _robots[base] = rp
-        else:
-            _robots[base] = None                      # no robots.txt: allowed
-    rp = _robots[base]
-    return True if rp is None else rp.can_fetch(UA, url) or rp.can_fetch("*", url)
+    return fetch.robots_allowed(url)
 
 
 # --- text -------------------------------------------------------------------------------------------------------------

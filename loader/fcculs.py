@@ -17,13 +17,11 @@ import datetime as dt
 import re
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 RAW = Path("/bulk/fcc_uls")
-UA = "furp.org research michael@furp.org"
 BASE = "https://data.fcc.gov/download/pub/uls/complete/"
 GROUPS = {"LMbcast": "Broadcast auxiliary", "LMcomm": "Commercial land mobile", "LMpriv": "Private land mobile", "cell": "Cellular", "micro": "Fixed microwave",
           "paging": "Paging", "market": "Market-based and auction", "mdsitfs": "MDS and ITFS", "coast": "Marine coast"}
@@ -68,29 +66,22 @@ def org_norm(name):
     return c[:200] if c and len(c) >= 3 else None
 
 
-def _head(url):
-    out = subprocess.run(["curl", "-sI", "-A", UA, url], capture_output=True, text=True, timeout=180).stdout
-    m = re.search(r"(?im)^last-modified:\s*(.+?)\s*$", out)
-    return m.group(1) if m else ""
-
-
-def _fetch(url, dest):
-    subprocess.run(["curl", "-sSL", "--fail", "-A", UA, "-o", str(dest), url], check=True, timeout=3600)
-
-
 def download(status=print, force=False) -> dict:
     RAW.mkdir(parents=True, exist_ok=True)
     got = {}
     for g in GROUPS:
         url = f"{BASE}l_{g}.zip"
         z, stamp = RAW / f"l_{g}.zip", RAW / f"l_{g}.stamp"
-        lm = _head(url)
-        if not force and z.exists() and stamp.exists() and stamp.read_text() == lm:
+        r = fetch.download(url, z, source="fcculs", force=force, heavy=True, status=status)
+        if r.deferred:
+            status(f"fcc: {g} download deferred to a quieter hour; nothing new this run")
             continue
-        _fetch(url, z)
+        if not r.changed:
+            continue
         d = RAW / g
         d.mkdir(exist_ok=True)
         subprocess.run(["unzip", "-oq", str(z), "HD.dat", "EN.dat", "-d", str(d)], check=True)
+        lm = r.last_modified or r.sha256[:16]
         stamp.write_text(lm)
         got[g] = lm
         status(f"fcc: {g} downloaded ({lm})")

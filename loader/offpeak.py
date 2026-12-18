@@ -37,6 +37,42 @@ def seconds_until_quiet(now: dt.datetime | None = None) -> float:
     return (start - now).total_seconds()
 
 
+EASTERN = ZoneInfo("America/New_York")
+DL_START_ET = 19        # downloads from government sites (loader/fetch.py): nights and weekends U.S. Eastern, 19:00 to 07:00 ET,
+DL_END_ET = 7           # plus the quiet hours above, which the nightly cron (07:30 UTC = 02:30 ET) already sits in
+
+
+def is_download_quiet(now: dt.datetime | None = None) -> bool:
+    """Big downloads (>= FURP_FETCH_BIG_MB): the quiet hours above, or a night (19:00-07:00) or weekend in U.S. Eastern time."""
+    now = now or dt.datetime.now(CHICAGO)
+    if is_quiet(now):
+        return True
+    et = now.astimezone(EASTERN)
+    return et.weekday() >= 5 or et.hour >= DL_START_ET or et.hour < DL_END_ET
+
+
+def seconds_until_download_quiet(now: dt.datetime | None = None) -> float:
+    now = now or dt.datetime.now(CHICAGO)
+    t = now
+    for _ in range(48 * 4):
+        if is_download_quiet(t):
+            return max(0.0, (t - now).total_seconds())
+        t += dt.timedelta(minutes=15)
+    return 0.0
+
+
+def wait_download(label: str, status=print, sleep=time.sleep) -> bool:
+    """Like wait(), for big downloads: waits for the download window (NP_NOW=1 skips)."""
+    if os.environ.get("NP_NOW") == "1":
+        return False
+    secs = seconds_until_download_quiet()
+    if secs <= 0:
+        return False
+    status(f"{label}: waiting {secs / 60:.0f} min for the download window (nights and weekends U.S. Eastern; NP_NOW=1 runs now)")
+    sleep(secs)
+    return True
+
+
 def wait(label: str, status=print, sleep=time.sleep) -> bool:
     """Wait for the quiet hours before a heavy rebuild; True if it waited. NP_NOW=1 skips the wait."""
     if os.environ.get("NP_NOW") == "1":

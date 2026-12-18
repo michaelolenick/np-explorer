@@ -17,17 +17,14 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import re
-import subprocess
 import sys
-import urllib.request
 import zipfile
 from pathlib import Path
 
-from loader import db
+from loader import db, fetch
 
 RAW = Path("/bulk/orangebook")
 URL = "https://www.fda.gov/media/76860/download"
-UA = "furp.org research michael@furp.org"
 
 DDL = """
 CREATE SCHEMA IF NOT EXISTS orangebook;
@@ -100,21 +97,21 @@ def _rows(path: Path):
         yield from csv.DictReader(f, delimiter="~", quoting=csv.QUOTE_NONE)
 
 
-def _remote_date() -> str:
-    req = urllib.request.Request(URL, method="HEAD", headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return r.headers.get("Last-Modified", "") + "|" + r.headers.get("Content-Disposition", "")
-
-
 def download(status=print) -> dict:
     RAW.mkdir(parents=True, exist_ok=True)
     meta = RAW / "orangebook.date"
-    stamp = _remote_date()
-    if meta.exists() and meta.read_text() == stamp and (RAW / "products.txt").exists():
-        return {}
     z = RAW / "EOBZIP.zip"
-    subprocess.run(["curl", "-sfL", "-A", UA, "-o", str(z), URL], check=True)
-    with zipfile.ZipFile(z) as zf:
+    r = fetch.download(URL, z, source="orangebook", status=status)
+    if r.deferred:
+        status("orangebook: download deferred to a quieter hour; nothing new this run")
+        return {}
+    if not r.changed and (RAW / "products.txt").exists():
+        return {}
+    if r.path is None or not r.path.exists():
+        status("orangebook: no file available; nothing new this run")
+        return {}
+    stamp = r.last_modified or r.sha256[:16]
+    with zipfile.ZipFile(r.path) as zf:
         zf.extractall(RAW)
     meta.write_text(stamp)
     status(f"orangebook: downloaded {stamp}")
