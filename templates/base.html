@@ -60,7 +60,7 @@
 {% endif %}<script src="/static/nav.js{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" defer></script>
 <script src="/static/progress.js{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" defer></script>
 {%- if include_analytics|default(true) %}
-<script src="/static/m.js{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" defer{% if ga_id is defined and ga_id %} data-ga-id="{{ ga_id }}"{% endif %}></script>
+<script src="/static/m.js{% if asset_version is defined %}?v={{ asset_version }}{% endif %}" defer></script>
 {%- endif %}
 {%- if scripts is defined %}
 {%- for src in scripts %}

@@ -42,6 +42,8 @@ MAX_MS = 24 * 3600 * 1000
 PER_VISITOR_PER_MIN = 120   # signals per hash per minute
 MAX_KEYS = 30000            # buffered distinct (day, kind, key) counters per process: a hostile spray of paths cannot grow it
 ACTS = {"s", "c", "k", "t"}
+CID_COOKIE, SID_COOKIE, SESSION_SECONDS = "_fc", "_fs", 1800
+_CID = re.compile(r"^[0-9a-f]{24}$")
 _HEX = re.compile(r"^[0-9a-f]{8,32}$")
 _HOST = re.compile(r"^[a-z0-9]([a-z0-9.-]{0,78}[a-z0-9])?$")
 _CC = re.compile(r"^[A-Z0-9]{2}$")
@@ -106,8 +108,8 @@ def _hash(salt: bytes, ip: str, ua: str) -> bytes:
     return hashlib.blake2b(ip.encode() + b"|" + ua.encode()[:300], key=salt, digest_size=12).digest()
 
 
-def accept(ip: str | None, ua: str, headers, data: dict, now: float | None = None) -> bool:
-    """Count one beacon in the buffer (no database). True when it counted."""
+def accept(ip: str | None, ua: str, headers, data: dict, now: float | None = None, ids: tuple[str, int] | None = None) -> bool:
+    """Count one beacon in the buffer (no database). True when it counted. ids = (client id, session id) for the GA4 hit."""
     now = now or time.time()
     if not ip or analytics.is_internal(ip):
         return False
@@ -127,6 +129,7 @@ def accept(ip: str | None, ua: str, headers, data: dict, now: float | None = Non
     cc = cc if _CC.match(cc) else "??"
     ref = _referrer(data.get("r"))
     title = data.get("T") if isinstance(data.get("T"), str) else ""
+    full_ref = data.get("R") if isinstance(data.get("R"), str) and re.match(r"^https?://", data.get("R")) else ""
     fresh = True
     with _lock:
         r = _rate.get(h)
@@ -138,7 +141,7 @@ def accept(ip: str | None, ua: str, headers, data: dict, now: float | None = Non
         if r[1] > PER_VISITOR_PER_MIN:
             return False
         if pid in _pv_ids:
-            return True                                  # already counted: same verdict, no second count
+            return True                                  # already counted: same verdict, no second count, no second GA hit
         if len(_pv_ids) > 100000:
             for k in [k for k, t in _pv_ids.items() if now - t > 600]:
                 del _pv_ids[k]
@@ -151,14 +154,16 @@ def accept(ip: str | None, ua: str, headers, data: dict, now: float | None = Non
             if k in _counts or len(_counts) < MAX_KEYS:
                 _counts[k] = _counts.get(k, 0) + 1
     _ensure_thread()
-    _ga_enqueue(h, day, page, cc, int(ms), title)
+    if fresh:
+        _ga_enqueue(ids or (h.hex(), int.from_bytes(h[:4], "big")), page, cc, int(ms), title, full_ref[:300])
     return True
 
 
 # --- server-side GA4 (Measurement Protocol), verified humans only ------------------------------------------------------------
-# One page_view per counted page view, sent from this server to its own GA4 stream (GA4_MEASUREMENT_ID / GA4_API_SECRET in the
-# environment; never in a page, log or repo). client_id is the day's salted hash, so no IP and no user agent leave the server; the
-# country goes as user_location. A bounded queue and one sender thread per process keep it off the request path.
+# One page_view per counted page view, sent from this server to GA4 (GA4_MEASUREMENT_ID / GA4_API_SECRET in the environment; never in a
+# page, log or repo). client_id is a random id from a first-party cookie, the session id changes after 30 minutes of inactivity (a
+# sliding cookie); no IP and no user agent leave the server. The
+# country goes as user_location (without it GA would place every visitor at this server's address). A bounded queue and one sender thread per process keep it off the request path.
 
 GA_URL = "https://www.google-analytics.com/mp/collect"
 GA_QUEUE_MAX = 2000
@@ -173,22 +178,23 @@ def _ga_cfg() -> tuple[str, str] | None:
     return (mid, sec) if ENABLED and mid and sec else None
 
 
-def _ga_event(h: bytes, day: date, page: str, cc: str, ms: int, title: str) -> dict:
-    params = {"page_location": SITE_URL.rstrip("/") + page, "engagement_time_msec": max(1, min(ms, 600_000)),
-              "session_id": int.from_bytes(h[:4], "big")}
+def _ga_event(ids: tuple[str, int], page: str, cc: str, ms: int, title: str, ref: str = "") -> dict:
+    params = {"page_location": SITE_URL.rstrip("/") + page, "engagement_time_msec": max(1, min(ms, 600_000)), "session_id": ids[1]}
     if title:
         params["page_title"] = title[:120]
-    body = {"client_id": h.hex(), "events": [{"name": "page_view", "params": params}]}
+    if ref:
+        params["page_referrer"] = ref
+    body = {"client_id": ids[0], "events": [{"name": "page_view", "params": params}]}
     if cc and cc[0].isalpha() and cc not in ("XX", "T1"):
         body["user_location"] = {"country_id": cc}
     return body
 
 
-def _ga_enqueue(h: bytes, day: date, page: str, cc: str, ms: int, title: str) -> None:
+def _ga_enqueue(ids: tuple[str, int], page: str, cc: str, ms: int, title: str, ref: str = "") -> None:
     global _ga_thread
     if _ga_cfg() is None:
         return
-    _ga_q.append(_ga_event(h, day, page, cc, ms, title))
+    _ga_q.append(_ga_event(ids, page, cc, ms, title, ref))
     if _ga_thread is None or not _ga_thread.is_alive():
         with _lock:
             if _ga_thread is None or not _ga_thread.is_alive():
@@ -270,8 +276,16 @@ async def beacon(request: Request):
                 await run_in_threadpool(_load_salt)
             data = json.loads(body.decode("utf-8", "ignore"))
             if isinstance(data, dict):
-                if accept(request.client.host if request.client else None, request.headers.get("user-agent", ""), request.headers, data):
-                    return Response("1", media_type="text/plain")
+                cid = request.cookies.get(CID_COOKIE, "")
+                cid = cid if _CID.match(cid) else secrets.token_hex(12)
+                sid = request.cookies.get(SID_COOKIE, "")
+                sid = int(sid) if sid.isdigit() and len(sid) <= 10 else int(time.time())
+                if accept(request.client.host if request.client else None, request.headers.get("user-agent", ""), request.headers, data,
+                          ids=(cid, sid)):
+                    r = Response("1", media_type="text/plain")
+                    r.set_cookie(CID_COOKIE, cid, max_age=400 * 86400, secure=True, httponly=True, samesite="lax", path="/")
+                    r.set_cookie(SID_COOKIE, str(sid), max_age=SESSION_SECONDS, secure=True, httponly=True, samesite="lax", path="/")
+                    return r
     except Exception:  # noqa: BLE001
         pass
     return Response(status_code=204)

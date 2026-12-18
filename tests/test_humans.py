@@ -161,3 +161,24 @@ def test_ga_failure_logs_no_secret(monkeypatch, caplog):
     with caplog.at_level("WARNING"):
         assert humans._ga_post({"x": 1}, ("G-T", "sekret")) is False
     assert "sekret" not in caplog.text and "OSError" in caplog.text
+
+
+def test_cookies_give_a_stable_client_id_and_a_sliding_session(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    fresh(monkeypatch)
+    monkeypatch.setattr(humans, "ENABLED", True)
+    sent = []
+    monkeypatch.setattr(humans, "_ga_enqueue", lambda *a: sent.append(humans._ga_event(*a)))
+    app = FastAPI()
+    app.include_router(humans.router)
+    c = TestClient(app, headers={"user-agent": UA}, client=("8.8.8.8", 5000), base_url="https://testserver")
+    r = c.post("/_m", content='{"i":"abcdef0123456789","p":"/a","a":"c","t":9000,"T":"A page","R":"https://news.example.com/x"}')
+    assert r.status_code == 200 and "_fc=" in r.headers["set-cookie"] and "_fs=" in r.headers["set-cookie"]
+    assert "Max-Age=1800" in r.headers["set-cookie"] and "HttpOnly" in r.headers["set-cookie"]
+    r = c.post("/_m", content='{"i":"abcdef0123456780","p":"/b","a":"c","t":9000}')
+    assert len(sent) == 2 and sent[0]["client_id"] == sent[1]["client_id"] and len(sent[0]["client_id"]) == 24
+    assert sent[0]["events"][0]["params"]["session_id"] == sent[1]["events"][0]["params"]["session_id"]
+    p0 = sent[0]["events"][0]["params"]
+    assert p0["page_title"] == "A page" and p0["page_referrer"] == "https://news.example.com/x" and p0["page_location"].endswith("/a")
+    assert set(p0) == {"page_location", "page_title", "page_referrer", "engagement_time_msec", "session_id"} and len(sent[0]["events"]) == 1

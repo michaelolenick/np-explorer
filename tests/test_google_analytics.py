@@ -15,22 +15,19 @@ def test_tag_on_pages_when_set(monkeypatch):
     for path in ("/", "/about", "/boards", "/schools", "/search?q=smith", "/privacy"):
         html = client.get(path).text
         assert "googletagmanager" not in html and "/static/ga.js" not in html, path        # no Google tag at page load
-        assert 'src="/static/m.js' in html and 'data-ga-id="G-9DBTED3NDF"' in html, path
+        assert 'src="/static/m.js' in html, path
 
 
 def test_no_tag_when_off(monkeypatch):
     monkeypatch.setitem(main.templates.env.globals, "ga_id", "")
     html = TestClient(main.app).get("/").text
-    assert "googletagmanager" not in html and "data-ga-id" not in html
+    assert "googletagmanager" not in html
 
 
-def test_google_tags_load_only_from_the_gated_script():
+def test_no_google_script_in_the_browser():
     js = (ROOT / "static" / "m.js").read_text()
-    assert "gtag/js?id=" in js and "gtm.js?id=GTM-5XZWQVGW" in js and "'gtm.start'" not in js and '"gtm.start"' in js
-    assert js.count("function load()") == 1 and "load();" in js
+    assert "google" not in js.lower() and "gtag" not in js and "GTM" not in js
     assert "5000" not in js and "second" not in js.lower() and "//" not in js.replace("https://", "")     # thresholds and comments stay server-side
-    # the only call that loads them sits behind the server's 200
-    assert js.index("r.status === 200") < js.index("load();")
 
 
 def test_setup_script_is_the_owners_snippet():
@@ -50,5 +47,5 @@ def test_csp_allows_google_tag_and_collection():
 
 def test_privacy_page_discloses_it():
     html = TestClient(main.app).get("/privacy").text
-    assert "Google Analytics" in html and "_ga_SVNDZGJ06B" in html and "gaoptout" in html
+    assert "Google Analytics" in html and "_fc" in html and "_fs" in html and "no longer load any Google script" in html
     assert "No third-party analytics" not in html
