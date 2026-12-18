@@ -22,6 +22,8 @@ import pytest
 def _no_real_ga(monkeypatch):
     """A server .env holds the real GA4 secret: no test ever sends a hit."""
     monkeypatch.setattr(humans, "_ga_cfg", lambda: None)
+    monkeypatch.setattr(humans, "_ensure_thread", lambda: None)      # nothing here may reach the real hv tables (the deploy runs tests with the prod .env)
+    monkeypatch.setattr(humans, "_load_salt", lambda: None)
     monkeypatch.setattr(humans, "_ga_post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("test sent a GA hit")))
 
 
