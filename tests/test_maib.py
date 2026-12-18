@@ -55,9 +55,9 @@ def test_entities_index_menu_and_cross_links():
         r = c.get(f"/maib/entities?kind={kind}")
         assert r.status_code == 200
     assert c.get("/maib/entities?kind=company&q=ferries").status_code == 200
-    home = c.get("/about").text
-    for href in ("/maib", "/maib/occurrences", "/maib/reports", "/maib/entities?kind=vessel", "/maib/entities?kind=company", "/maib#ports", "/maib#flags"):
-        assert f'href="{href}"' in home, href
+    assert 'href="/maib"' in c.get("/").text      # the front page grid (Research menu moved, owner 2026-12-17)
+    for href in ("/maib/occurrences", "/maib/reports", "/maib/entities?kind=vessel", "/maib/entities?kind=company"):
+        assert f'href="{href}"' in c.get("/maib").text, href
     hub = c.get("/maib").text
     assert 'id="ports"' in hub and 'id="flags"' in hub and "/maib/entities?kind=vessel" in hub
 
@@ -85,7 +85,7 @@ def test_reasons_pages_menu_and_report_links():
     flt = c.get(f"/maib/reports?reason={row['reason']}")
     assert flt.status_code == 200 and f"/maib/report/{row['slug']}" in flt.text
     assert c.get("/maib/reports?reason=bogus").status_code == 200
-    assert 'href="/maib/reasons"' in c.get("/about").text
+    assert c.get("/maib/reasons").status_code == 200
 
 
 def test_entity_pages_render():

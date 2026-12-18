@@ -51,7 +51,7 @@ def test_category_pages_and_the_menu_submenu():
     c = TestClient(main.app)
     html = c.get("/recalls/usda").text
     assert "<h1>USDA FSIS meat, poultry and egg recalls</h1>" in html and "USDA FSIS&nbsp;&#8599;" in html
-    assert '<a class="nav-drop-sub" href="/recalls/class-1">Class I food recalls</a>' in html
+    assert 'href="/recalls/class-1"' in c.get("/").text      # front page grid (owner, 2026-12-17)
     assert c.get("/recalls/no-such-category").status_code == 404
     hub = c.get("/recalls").text
     assert "<h2>By category</h2>" in hub and '<a href="/recalls/public-health-alerts">' in hub

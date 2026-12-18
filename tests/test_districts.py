@@ -25,7 +25,7 @@ def test_los_altos_is_a_district_page_found_by_the_directory_and_by_site_search(
 
 
 def test_district_directory_hub_state_list_and_bad_ids(c):
-    assert "School districts directory" in c.get("/about").text
+    assert 'href="/districts"' in c.get("/").text      # the front page grid (Research menu moved, owner 2026-12-17)
     assert c.get("/districts").status_code == 200
     assert c.get("/districts/CA").status_code == 200
     assert c.get("/district/abc").status_code == 404

@@ -17,4 +17,4 @@ def test_note_on_results_not_home():
     # The home page has no search refinements (its own More options, since 2026-11-05, holds links, not fields).
     home = client.get("/").text
     assert NOTE not in home and 'class="more-fields"' not in home and 'name="ntee"' not in home
-    assert 'class="more-options home-options"' in home
+    assert 'class="cl-grid"' in home      # the front page grid replaced More options (owner, 2026-12-17)

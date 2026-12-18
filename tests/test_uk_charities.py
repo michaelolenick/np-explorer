@@ -110,13 +110,12 @@ def test_formatting_and_nl_route():
     assert pages.nl_route("highest paid hospital executives in Ohio") is None
 
 
-def test_menu_has_uk_charities_under_research_and_nothing_else_changed():
+def test_front_page_grid_has_uk_charities_and_the_old_research_links():
+    home = open("templates/index.html").read()      # the Research menu moved to the front page grid (owner, 2026-12-17)
+    for kept in ("/uk", "/deep", "/nearby", "/how-to-spot-a-fake", "/dreamer", "/categories"):
+        assert f'"{kept}' in home
     base = open("templates/base.html").read()
-    research = base[base.index('nav-drop-head">Research'):base.index('nav-drop-head">By email')]
-    assert '<a href="/uk">UK charities</a>' in research
-    for kept in ("/deep", "/nearby", "/how-to-spot-a-fake", "/dreamer", "/categories"):
-        assert f'href="{kept}"' in research
-    assert '("/more", "Research"), ("/about", "About"), ("/support", "Support FURP")' in base
+    assert '("/about", "About"), ("/support", "Support FURP")' in base
 
 
 def test_boards_are_registered():

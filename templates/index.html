@@ -8,8 +8,9 @@
     a dense 4-column grid of category links (the old Research menu now lives here), then things to try, the daily-email
     signup (scripts/health.py looks for class="ideas-signup" and action="/get-ideas"), cousin site and footer. -#}
 <div class="home home-cl">
-<p class="home-find">FURP</p>
+<p class="home-find">FURP: Find UR People</p>
 <h1 class="home-headline">The records are public. The picture isn&rsquo;t.</h1>
+<p class="home-sub">Giving, investing, pitching, or eating? FURP it first.</p>
 {%- set rc = record_count() %}{% if rc %}
 <p class="home-count"><strong>{{ "{:,}".format(rc.rows) }} records</strong>, cross-referenced. <a href="/data">What&rsquo;s in it</a></p>
 {%- endif %}

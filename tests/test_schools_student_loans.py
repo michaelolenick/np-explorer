@@ -23,7 +23,7 @@ def test_schools_says_nothing_before_data(monkeypatch):
 
 def test_student_loan_pages_sit_under_schools():
     html = TestClient(main.app).get("/student-loans").text
-    assert '<details class="nav-drop active"><summary>Research</summary>' in html     # Schools is under Browse
+    assert 'href="/schools/student-loans"' in TestClient(main.app).get("/").text     # front page grid (owner, 2026-12-17)
 
 
 def test_summary_handles_database_numerics(monkeypatch):
