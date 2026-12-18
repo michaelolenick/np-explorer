@@ -17,7 +17,11 @@ import re
 import secrets
 import threading
 import time
+import urllib.error
+import urllib.request
+from collections import deque
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlencode
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request
@@ -122,6 +126,8 @@ def accept(ip: str | None, ua: str, headers, data: dict, now: float | None = Non
     cc = (headers.get("cf-ipcountry") or "").strip().upper()
     cc = cc if _CC.match(cc) else "??"
     ref = _referrer(data.get("r"))
+    title = data.get("T") if isinstance(data.get("T"), str) else ""
+    fresh = True
     with _lock:
         r = _rate.get(h)
         if r is None or now - r[0] > 60:
@@ -145,7 +151,77 @@ def accept(ip: str | None, ua: str, headers, data: dict, now: float | None = Non
             if k in _counts or len(_counts) < MAX_KEYS:
                 _counts[k] = _counts.get(k, 0) + 1
     _ensure_thread()
+    _ga_enqueue(h, day, page, cc, int(ms), title)
     return True
+
+
+# --- server-side GA4 (Measurement Protocol), verified humans only ------------------------------------------------------------
+# One page_view per counted page view, sent from this server to its own GA4 stream (GA4_MEASUREMENT_ID / GA4_API_SECRET in the
+# environment; never in a page, log or repo). client_id is the day's salted hash, so no IP and no user agent leave the server; the
+# country goes as user_location. A bounded queue and one sender thread per process keep it off the request path.
+
+GA_URL = "https://www.google-analytics.com/mp/collect"
+GA_QUEUE_MAX = 2000
+GA_PER_SECOND = 20
+_ga_q: deque = deque(maxlen=GA_QUEUE_MAX)
+_ga_thread: threading.Thread | None = None
+_ga_fail = 0
+
+
+def _ga_cfg() -> tuple[str, str] | None:
+    mid, sec = os.environ.get("GA4_MEASUREMENT_ID", "").strip(), os.environ.get("GA4_API_SECRET", "").strip()
+    return (mid, sec) if ENABLED and mid and sec else None
+
+
+def _ga_event(h: bytes, day: date, page: str, cc: str, ms: int, title: str) -> dict:
+    params = {"page_location": SITE_URL.rstrip("/") + page, "engagement_time_msec": max(1, min(ms, 600_000)),
+              "session_id": int.from_bytes(h[:4], "big")}
+    if title:
+        params["page_title"] = title[:120]
+    body = {"client_id": h.hex(), "events": [{"name": "page_view", "params": params}]}
+    if cc and cc[0].isalpha() and cc not in ("XX", "T1"):
+        body["user_location"] = {"country_id": cc}
+    return body
+
+
+def _ga_enqueue(h: bytes, day: date, page: str, cc: str, ms: int, title: str) -> None:
+    global _ga_thread
+    if _ga_cfg() is None:
+        return
+    _ga_q.append(_ga_event(h, day, page, cc, ms, title))
+    if _ga_thread is None or not _ga_thread.is_alive():
+        with _lock:
+            if _ga_thread is None or not _ga_thread.is_alive():
+                _ga_thread = threading.Thread(target=_ga_sender, name="humans-ga", daemon=True)
+                _ga_thread.start()
+
+
+def _ga_post(body: dict, cfg: tuple[str, str]) -> bool:
+    """One hit. Failures log the error class or HTTP status only: the URL carries the secret and is never logged."""
+    url = GA_URL + "?" + urlencode({"measurement_id": cfg[0], "api_secret": cfg[1]})
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=3) as r:
+            return 200 <= r.status < 300
+    except urllib.error.HTTPError as e:
+        log.warning("ga4 mp: http %s", e.code)
+    except Exception as e:  # noqa: BLE001
+        log.warning("ga4 mp: %s", type(e).__name__)
+    return False
+
+
+def _ga_sender() -> None:
+    global _ga_fail
+    while True:
+        try:
+            body = _ga_q.popleft()
+        except IndexError:
+            time.sleep(1)
+            continue
+        cfg = _ga_cfg()
+        if cfg:
+            _ga_fail = 0 if _ga_post(body, cfg) else _ga_fail + 1
+        time.sleep(1.0 / GA_PER_SECOND if _ga_fail < 5 else 30)       # after repeated failures, back off instead of hammering
 
 
 def _ensure_thread() -> None:

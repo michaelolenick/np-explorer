@@ -27,7 +27,7 @@
       if (go || busy || n >= 6) return;
       n++; busy = 1; last = Date.now();
       fetch("/_m", { method: "POST", keepalive: true, credentials: "omit",
-        body: JSON.stringify({ i: id, p: location.pathname, r: ref, a: k, t: Date.now() - t0 }) })
+        body: JSON.stringify({ i: id, p: location.pathname, r: ref, a: k, t: Date.now() - t0, T: (document.title || "").slice(0, 120) }) })
         .then(function (r) { busy = 0; if (r.status === 200) { go = 1; off(); load(); } })
         .catch(function () { busy = 0; });
     }

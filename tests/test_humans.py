@@ -1,4 +1,5 @@
 """app/humans.py: what counts as a human beacon, the privacy of the stored hash, the bounded buffer, the rollup text."""
+import json
 from datetime import date
 
 from app import humans
@@ -12,6 +13,16 @@ class H(dict):
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 HDR = H({"cf-ipcountry": "us"})
 SALT = b"s" * 32
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_real_ga(monkeypatch):
+    """A server .env holds the real GA4 secret: no test ever sends a hit."""
+    monkeypatch.setattr(humans, "_ga_cfg", lambda: None)
+    monkeypatch.setattr(humans, "_ga_post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("test sent a GA hit")))
 
 
 def fresh(monkeypatch):
@@ -119,3 +130,34 @@ def test_verdict_is_200_only_for_a_counted_visit(monkeypatch):
     assert c.post("/_m", content=good).status_code == 200                                                      # repeat: same verdict, one count
     assert sum(humans._seen.values()) == 1
     assert TestClient(app, headers={"user-agent": "curl/8"}, client=("8.8.4.4", 5000)).post("/_m", content=good).status_code == 204
+
+
+def test_server_side_ga_hit_is_private_and_only_for_counted_visits(monkeypatch):
+    fresh(monkeypatch)
+    monkeypatch.setattr(humans, "_ga_cfg", lambda: ("G-TESTSTREAM", "sekret"))
+    humans._ga_q.clear()
+    monkeypatch.setattr(humans, "_ga_enqueue", lambda *a: humans._ga_q.append(humans._ga_event(*a)))
+    assert not humans.accept("8.8.8.8", "curl/8", HDR, beacon())
+    assert len(humans._ga_q) == 0                                                  # bots never reach GA4
+    assert humans.accept("8.8.8.8", UA, HDR, beacon(T="Page title"))
+    assert humans.accept("8.8.8.8", UA, HDR, beacon())                              # repeat of the same page view: no second hit
+    assert len(humans._ga_q) == 1
+    body = humans._ga_q[0]
+    ev = body["events"][0]
+    assert ev["name"] == "page_view" and ev["params"]["page_location"].endswith("/org/123")
+    assert ev["params"]["engagement_time_msec"] == 6000 and body["user_location"] == {"country_id": "US"}
+    blob = json.dumps(body)
+    assert "8.8.8.8" not in blob and "Safari" not in blob and "sekret" not in blob
+    assert body["client_id"] == humans._hash(SALT, "8.8.8.8", UA).hex()
+
+
+def test_ga_failure_logs_no_secret(monkeypatch, caplog):
+    import urllib.request
+    def boom(*a, **k):
+        raise OSError("https://x?api_secret=sekret")
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    monkeypatch.undo()                                  # keep the real _ga_post for this test
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    with caplog.at_level("WARNING"):
+        assert humans._ga_post({"x": 1}, ("G-T", "sekret")) is False
+    assert "sekret" not in caplog.text and "OSError" in caplog.text
