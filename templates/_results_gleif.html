@@ -1,0 +1,7 @@
+{#- Search results: legal entities with an LEI (GLEIF, any country); inside the "Everything else" group. -#}
+{% if gleif_hits is defined and gleif_hits %}
+<h2>Legal entities worldwide (GLEIF LEI)</h2>
+<div class="scroll"><table><thead><tr><th>Entity</th><th>Where</th><th>Register no.</th><th>Status</th></tr></thead>
+<tbody>{% for r in gleif_hits %}<tr><td><a href="/gleif/lei/{{ r.lei }}">{{ r.name }}</a></td><td>{{ r.city or "" }}{% if r.region %}, {{ r.region.split("-")[-1] }}{% endif %}, {{ r.country }}</td><td>{{ r.ra_entity_id or "" }}</td><td>{{ (r.status or "")|lower }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted"><a href="/gleif/search?q={{ q | urlencode }}">All legal entities matching &ldquo;{{ q }}&rdquo;</a>. Source: GLEIF Golden Copy (CC0).</p>
+{% endif %}

@@ -116,6 +116,8 @@ def page_queries(request: Request) -> tuple[str, str]:
 def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
     share, canonical = page_queries(request)
     ctx.setdefault("share_query", share)
+    ctx.setdefault("entity_choose", getattr(request.state, "entity_choose", None))     # the "which one did you mean" div (app/company_route.py)
+    ctx.setdefault("entity_choose_money", getattr(request.state, "entity_choose_money", None))
     ctx.setdefault("entity_alt", getattr(request.state, "entity_alt", None))      # one-line other reading (app/company_route.py)
     ctx.setdefault("chat_note", getattr(request.state, "chat_note", None))        # "reading this as a follow-up" (app/chat.py)
     ctx.setdefault("canonical_query", canonical)
@@ -446,6 +448,12 @@ def search_results(request: Request, q: str, page: int = 1, chosen: str = "ask",
     from app import ipos as ipos_mod
     ipo_hits = ipos_mod.search(q, 10) if page == 1 else []      # IPO registrants (S-1, F-1) by name (owner, 2026-11-12)
     ukco_hits = ukco_mod.search(q, 10) if page == 1 else []      # UK companies (Companies House) by name or number (owner, 2026-11-14)
+    from app import otherdata as otherdata_mod
+    other_hits = otherdata_mod.search(q) if page == 1 else []   # every other dataset with a name in xref_names (owner, 2026-12-20)
+    from app import de_reg as de_mod
+    de_hits = de_mod.search_companies(q, 1, 10)[1] if page == 1 else []      # German companies (OffeneRegister, 2017-2019) (owner, 2026-12-20)
+    de_people = de_mod.search_people(q, 8) if page == 1 else []
+    gleif_hits = gleif_mod.search_hits(q, 10) if page == 1 else []   # legal entities with an LEI (GLEIF), any country (owner, 2026-12-20)
     uk_hits = uk_mod.search(q, 10) if page == 1 else []         # UK charities (Charity Commission register) by name or number (owner, 2026-11-14)
     from app import registrations
     reg_firms = registrations.search_firms(q) if page == 1 else []
@@ -508,7 +516,7 @@ def search_results(request: Request, q: str, page: int = 1, chosen: str = "ask",
                   named_orgs=named_orgs, org_dym=org_dym, nl_note=nl_note, schools=schools, alias=_alias(q),
                   formd_issuers=formd_issuers, formd_people=formd_people, formd_fam=formd_fam,
                   reg_firms=reg_firms, biz_rows=biz_rows, name_pairs=name_pairs, pair_orgs=pair_orgs, biz_asked=biz_asked, alt=alt_match, alt_later=alt_later, forder=forder,
-                  ipsearch=ipsearch, tmsearch=tmsearch, aff=aff, q_people=q_people, ipo_hits=ipo_hits, uk_hits=uk_hits, ukco_hits=ukco_hits,
+                  ipsearch=ipsearch, tmsearch=tmsearch, aff=aff, q_people=q_people, ipo_hits=ipo_hits, uk_hits=uk_hits, ukco_hits=ukco_hits, gleif_hits=gleif_hits, other_hits=other_hits, de_hits=de_hits, de_people=de_people, de=de_mod,
                   aff_answer=affiliation.answer_text(aff) if aff else None,
                   page_url=lambda p: "/search?" + urlencode({**base, "page": p}),
                   dym_url=lambda name: "/search?" + urlencode({"q": name}))
@@ -823,7 +831,9 @@ def entity_route(request: Request, raw: str):
     if res.get("go"):
         return RedirectResponse(res["go"], status_code=302)
     if res.get("choose"):
-        return render(request, "choose_entity.html", q=raw, opts=res["choose"], money=company_route.money)
+        request.state.entity_choose = res["choose"]      # shown as a div above the ordinary results, not as a page of its own
+        request.state.entity_choose_money = company_route.money
+        return None
     request.state.entity_alt = res.get("alt")
     return None
 
@@ -1713,6 +1723,8 @@ from app import property as property_mod  # noqa: E402  (property records and LL
 from app import sellers as sellers_mod  # noqa: E402  (selling stockholders in SEC resale filings: app/sellers.py)
 from app import maib as maib_mod  # noqa: E402  (UK marine accidents, MAIB open data: app/maib.py)
 from app import gleif as gleif_mod  # noqa: E402  (GLEIF legal entity identifiers and parents: app/gleif.py)
+from app import de_reg as de_reg_mod  # noqa: E402  (German companies and officers: app/de_reg.py)
+app.include_router(de_reg_mod.router)                     # /de, /de/search, /de/company/<n>, /de/person
 app.include_router(gleif_mod.router)                      # /gleif, /gleif/search, /gleif/lei/<lei>
 from app import energy as energy_mod  # noqa: E402  (FERC and state utility commission dockets: app/energy.py)
 app.include_router(energy_mod.router)                     # /energy, /energy/docket/<n>, /energy/party/<n>, /energy/puc

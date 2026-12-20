@@ -71,6 +71,23 @@ def search(q: str, country: str, page: int) -> dict:
     return out
 
 
+def search_hits(q: str, limit: int = 10) -> list[dict]:
+    """Main-search block: legal entities (LEI) whose name contains the text, active and US first (owner, 2026-12-20: Oosenbrugh found nothing)."""
+    q = (q or "").strip()
+    if len(q) < 4 or "%" in q or "_" in q:
+        return []
+    try:
+        with db.conn() as conn:
+            if not _ok(conn):
+                return []
+            return conn.execute("""SELECT e.lei, e.name, e.city, e.region, e.country, e.category, e.status, e.ra_id, e.ra_entity_id
+                                   FROM gleif.entities e WHERE lower(e.name) LIKE %s
+                                   ORDER BY (e.status = 'ACTIVE') DESC, (e.country = 'US') DESC, e.name LIMIT %s""",
+                                ("%" + q.lower() + "%", limit)).fetchall()
+    except Exception:
+        return []
+
+
 def entity(lei: str) -> dict | None:
     lei = lei.upper()
     with db.conn() as conn:

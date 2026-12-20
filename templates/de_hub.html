@@ -1,0 +1,17 @@
+{% set page_path = "/de" %}
+{% set page_title = "German companies and officers" %}
+{% set page_description = "German companies, their managing directors and registered offices, from the court register announcements 2017-2019." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>German companies and officers</h1>
+<form class="filters" action="/de/search" method="get" role="search"><label>Company or person <input name="q" size="40"></label> <button>Search</button></form>
+<p>{{ "{:,}".format(meta.n_companies|int) }} companies and {{ "{:,}".format(meta.n_officers|int) }} officer appointments ({{ "{:,}".format(meta.n_people|int) }} distinct name keys): managing directors, proxies, partners, with start and end dates and the registered office.</p>
+<h2>Where this comes from</h2>
+<ol>
+<li>The German courts publish register entries as announcements. Until 1 August 2022 they appeared on handelsregisterbekanntmachungen.de (now closed); since then on handelsregister.de.</li>
+<li>OpenCorporates collected those announcements, and some handelsregister.de listings, from June 2017 to January 2019.</li>
+<li>OffeneRegister.de (Open Knowledge Foundation Deutschland with OpenCorporates) published the result as open data, CC BY 4.0.</li>
+</ol>
+<p class="muted">This is a snapshot: a company founded or changed after January 2019 is not here. For companies that have a legal entity identifier today see <a href="/gleif">GLEIF</a>. The same name key can cover different people with the same name; check the company and place.</p>
+{% endblock %}

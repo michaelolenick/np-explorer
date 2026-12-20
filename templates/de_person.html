@@ -1,0 +1,13 @@
+{% set page_path = "/de/person" %}
+{% set page_title = names[0] ~ " (German company officer)" %}
+{% set robots = "noindex, follow" %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/de">German companies and officers</a></p>
+<h1>{{ names[0] }}</h1>
+<p class="muted">Written as: {{ names | join("; ") }}. This groups appointments by surname and first given name; different people with the same name may be mixed together.</p>
+<div class="scroll"><table><thead><tr><th>Company</th><th>Role</th><th>From</th><th>To</th><th>Seat</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td><a href="{{ de.company_url(r.company_number) }}">{{ r.company }}</a></td><td>{{ r.position or "" }}</td><td>{{ r.start_date or "" }}</td><td>{{ r.end_date or "" }}</td><td>{{ r.registered_office or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">{{ de.ATTRIBUTION }}</p>
+{% endblock %}

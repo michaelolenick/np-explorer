@@ -1,0 +1,16 @@
+{% set page_path = "/de/search" %}
+{% set page_title = "German company search" ~ ((": " ~ q) if q else "") %}
+{% set robots = "noindex, follow" %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/de">German companies and officers</a></p>
+<h1>German company and officer search</h1>
+<form class="filters" action="/de/search" method="get" role="search"><label>Name <input name="q" value="{{ q }}" size="40"></label> <button>Search</button></form>
+{% if people %}<h2>People</h2><ul>{% for p in people %}<li><a href="{{ de.person_url(p.pkey) }}">{{ p.name }}</a> <span class="muted">{{ p.appointments }} appointment{{ "s" if p.appointments != 1 }} at {{ p.companies }} compan{{ "ies" if p.companies != 1 else "y" }}{% if p.city %}, {{ p.city }}{% endif %}</span></li>{% endfor %}</ul>{% endif %}
+{% if rows %}<h2>Companies</h2><div class="scroll"><table class="sortable"><thead><tr><th>Company</th><th>Register</th><th>Seat</th><th>Status</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td><a href="{{ de.company_url(r.company_number) }}">{{ r.name }}</a></td><td>{{ r.registrar or "" }} {{ r.register_art or "" }} {{ r.register_nr or "" }}</td><td>{{ r.registered_office or "" }}</td><td>{{ de.STATUS.get(r.status, r.status or "") }}</td></tr>{% endfor %}</tbody></table></div>
+{% if pages > 1 %}<p>Page {{ page }} of {{ pages }}{% if page > 1 %} &middot; <a href="/de/search{{ de.qs(q=q, page=page-1) }}">previous</a>{% endif %}{% if page < pages %} &middot; <a href="/de/search{{ de.qs(q=q, page=page+1) }}">next</a>{% endif %}</p>{% endif %}
+{% elif q and not people %}<p>No German company or officer matches.</p>{% elif not q %}<p>Enter at least three letters of a company or person name.</p>{% endif %}
+<p class="muted">{{ de.ATTRIBUTION }}</p>
+{% endblock %}

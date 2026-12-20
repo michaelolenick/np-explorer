@@ -1,0 +1,11 @@
+{#- Search results: German companies and officers (OffeneRegister, app/de_reg.py); inside the "Everything else" group. -#}
+{% if de_people is defined and de_people %}
+<h2>German company officers</h2>
+<ul>{% for p in de_people %}<li><a href="{{ de.person_url(p.pkey) }}">{{ p.name }}</a> <span class="muted">{{ p.appointments }} appointment{{ "s" if p.appointments != 1 }} at {{ p.companies }} compan{{ "ies" if p.companies != 1 else "y" }}</span></li>{% endfor %}</ul>
+{% endif %}
+{% if de_hits is defined and de_hits %}
+<h2>German companies</h2>
+<div class="scroll"><table><thead><tr><th>Company</th><th>Register</th><th>Seat</th><th>Status</th></tr></thead>
+<tbody>{% for r in de_hits %}<tr><td><a href="{{ de.company_url(r.company_number) }}">{{ r.name }}</a></td><td>{{ r.registrar or "" }} {{ r.register_art or "" }} {{ r.register_nr or "" }}</td><td>{{ r.registered_office or "" }}</td><td>{{ de.STATUS.get(r.status, r.status or "") }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted"><a href="/de/search?q={{ q | urlencode }}">All German matches for &ldquo;{{ q }}&rdquo;</a>. Source: OffeneRegister.de (OpenCorporates, CC BY 4.0), court register announcements 2017-2019.</p>
+{% endif %}

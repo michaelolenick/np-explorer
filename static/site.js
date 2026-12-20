@@ -679,3 +679,10 @@ document.addEventListener("click", function (e) {
   var w = window.open(a.href, "furp-sample-email", "width=720,height=820,scrollbars=yes");
   if (w) { e.preventDefault(); w.focus(); }
 });
+document.addEventListener("click", function (e) {      // the "which one did you mean" div: Back and Hide
+  var t = e.target.closest && e.target.closest("[data-back],[data-dismiss]");
+  if (!t) return;
+  e.preventDefault();
+  if (t.hasAttribute("data-back")) { history.back(); return; }
+  var box = t.closest(".choose-box"); if (box) box.style.display = "none";
+});

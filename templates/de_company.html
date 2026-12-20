@@ -1,0 +1,21 @@
+{% set page_path = "/de/company/" ~ c.company_number %}
+{% set page_title = c.name ~ " (Germany)" %}
+{% set page_description = c.name ~ ", " ~ (c.registered_office or "Germany") ~ ": managing directors and register details from the 2017-2019 register announcements." %}
+{% set robots = "noindex, follow" %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/de">German companies and officers</a></p>
+<h1>{{ c.name }}</h1>
+<table class="kv"><tbody>
+<tr><th>Register</th><td>{{ c.registrar or "" }} {{ c.register_art or "" }} {{ c.register_nr or "" }}</td></tr>
+<tr><th>Status</th><td>{{ de.STATUS.get(c.status, c.status or "") }} (as of {{ c.retrieved or "" }})</td></tr>
+<tr><th>Registered office</th><td>{{ c.registered_office or "" }}{% if c.address %}, {{ c.address }}{% endif %}</td></tr>
+{% if c.federal_state %}<tr><th>State</th><td>{{ c.federal_state }}</td></tr>{% endif %}
+{% for l in lei %}<tr><th>LEI</th><td><a href="/gleif/lei/{{ l.lei }}">{{ l.lei }}</a> ({{ l.name }})</td></tr>{% endfor %}
+</tbody></table>
+{% if officers %}<h2>Officers</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th>From</th><th>To</th><th>Place</th></tr></thead>
+<tbody>{% for o in officers %}<tr><td>{% if o.pkey %}<a href="{{ de.person_url(o.pkey) }}">{{ o.name }}</a>{% else %}{{ o.name }}{% endif %}</td><td>{{ o.position or "" }}</td><td>{{ o.start_date or "" }}</td><td>{{ o.end_date or "" }}</td><td>{{ o.city or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if same_addr %}<h2>Other companies at the same address</h2><ul>{% for s in same_addr %}<li><a href="{{ de.company_url(s.company_number) }}">{{ s.name }}</a> <span class="muted">{{ de.STATUS.get(s.status, s.status or "") }}</span></li>{% endfor %}</ul>{% endif %}
+<p class="muted">{{ de.ATTRIBUTION }} Register number as announced: {{ c.native_number or c.company_number }}.</p>
+{% endblock %}

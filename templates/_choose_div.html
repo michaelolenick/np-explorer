@@ -1,0 +1,15 @@
+{#- "Which one did you mean?" as a div above the ordinary results (was the page choose_entity.html). Only when it is necessary. -#}
+{% set opts = entity_choose %}{% set money = entity_choose_money %}
+<div class="choose-box" role="region" aria-label="Which one did you mean?">
+<p class="choose-head"><strong>{% if opts.fuzzy %}Did you mean {{ opts.company.name }}{% if opts.company.ticker %} ({{ opts.company.ticker }}){% endif %}?{% else %}Which one did you mean?{% endif %}</strong>
+<span class="muted">{% if opts.fuzzy %}No exact match for &ldquo;{{ q }}&rdquo;.{% else %}More than one is called &ldquo;{{ q }}&rdquo;.{% endif %} Pick one, or keep the results below.</span>
+<span class="choose-actions"><a href="#" data-back>&larr; Back</a> <a href="#" data-dismiss>Hide</a></span></p>
+<ul class="choose-list">
+{% if opts.company %}{% set c = opts.company %}<li><a href="/s1/{{ c.cik }}?q={{ q | urlencode }}{% if opts.topic %}&amp;topic={{ opts.topic }}{% endif %}"><strong>{{ c.name }}</strong></a>
+<span class="muted">public company{% if c.ticker %} &middot; {{ c.ticker }}{% endif %} &middot; SEC filer (CIK {{ c.cik }})</span></li>{% endif %}
+{% for o in opts.nonprofits %}<li><a href="/org/{{ o.ein }}"><strong>{{ o.name }}</strong></a>
+<span class="muted">{{ "foundation" if o.kind == "foundation" else "nonprofit" }} &middot; EIN {{ o.ein }}{% if o.state %} &middot; {{ o.state }}{% endif %}{% if o.revenue and money %} &middot; revenue {{ money(o.revenue) }}{% endif %}</span></li>{% endfor %}
+{% for o in opts.schools %}<li>{% if o.url %}<a href="{{ o.url }}"><strong>{{ o.name }}</strong></a>{% else %}<strong>{{ o.name }}</strong>{% endif %}
+<span class="muted">school{% if o.state %} &middot; {{ o.state }}{% endif %}</span></li>{% endfor %}
+</ul>
+</div>

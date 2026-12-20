@@ -1,0 +1,7 @@
+{#- Search results: every other dataset with a name index (app/otherdata.py); inside the "Everything else" group. -#}
+{% if other_hits is defined and other_hits %}
+<h2>More datasets that mention &ldquo;{{ q }}&rdquo;</h2>
+{% for g in other_hits %}<h3>{{ g.label }}</h3>
+<ul>{% for h in g.hits %}<li><a href="{{ h.url }}">{{ h.name }}</a> <span class="muted">{{ h.record }}{% if h.state %}, {{ h.state }}{% endif %}</span></li>{% endfor %}</ul>
+{% endfor %}
+{% endif %}

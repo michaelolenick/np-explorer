@@ -284,6 +284,7 @@
 {%- if chat_note is defined and chat_note %}
 <p class="entity-alt">{{ chat_note.text }} <a href="{{ chat_note.url }}">{{ chat_note.tail }}</a></p>
 {%- endif %}
+{%- if entity_choose is defined and entity_choose %}{% include "_choose_div.html" %}{% endif %}
 {%- if entity_alt is defined and entity_alt %}
 <p class="entity-alt">{{ entity_alt.text }} <a href="{{ entity_alt.url }}">{{ entity_alt.tail }}</a></p>
 {%- endif %}

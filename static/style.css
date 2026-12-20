@@ -2022,3 +2022,9 @@ details.admin-add > form { margin-top: 8px; max-width: 420px; }
 .cl-links a:hover { text-decoration: underline; }
 @media (max-width: 820px) { .cl-grid { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 520px) { .cl-grid { grid-template-columns: 1fr; } }
+.choose-box{border:1px solid #c8c8c8;border-radius:6px;padding:.5em .8em;margin:.8em 0;background:#fafafa}
+.choose-box .choose-head{margin:.2em 0}
+.choose-box .choose-actions{float:right;font-size:.9em}
+.choose-box .choose-actions a{margin-left:.8em}
+.choose-box .choose-list{margin:.4em 0 .2em}
+.choose-box .choose-list li{margin:0 0 .4em;padding:.35em .6em}
