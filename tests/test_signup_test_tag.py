@@ -117,10 +117,10 @@ def test_cleanup_never_deletes_a_real_subscriber():
         _drop_real(real)
 
 
-def test_the_nightly_e2e_does_not_look_for_a_signup_box_on_the_front_page():
-    """The owner removed the front page box (2026-12-15, 2026-12-17); the e2e failed every night on 'no signup form on /'."""
+def test_the_nightly_e2e_checks_the_signup_box_on_the_front_page():
+    """The owner restored the front page box (2026-12-21) after removing it (2026-12-15, 2026-12-17)."""
     spec2 = importlib.util.spec_from_file_location("signup_e2e_mod", ROOT / "scripts" / "signup_e2e.py")
     e2e = importlib.util.module_from_spec(spec2)
     spec2.loader.exec_module(e2e)
     paths = [p for _, p in e2e.PAGES]
-    assert "/" not in paths and "/get-ideas" in paths and len(paths) >= 3
+    assert "/" in paths and "/get-ideas" in paths and len(paths) >= 3

@@ -114,8 +114,8 @@ def test_stale_or_missing_token_is_not_a_bot_but_a_fast_one_is():
 
 def test_signup_boxes_everywhere_and_in_place(monkeypatch):
     home = client.get("/").text
-    assert "ideas-signup" not in home and "data-signup" not in home      # front page kept clean (owner, 2026-12-15)
-    for path, src in (("/about", "about"), ("/boards", "leaderboards")):   # the signup lives under About and Leaderboards
+    assert "ideas-signup" in home and 'name="src" value="home"' in home and home.count('name="email"') == 1   # back on the front page (owner, 2026-12-21)
+    for path, src in (("/about", "about"), ("/boards", "leaderboards")):   # and under About and Leaderboards
         page = client.get(path).text
         assert 'name="src" value="%s"' % src in page and 'name="website"' in page and page.count('name="email"') == 1
     org = client.get("/about").text

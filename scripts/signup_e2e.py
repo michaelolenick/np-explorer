@@ -93,7 +93,7 @@ def check_message(msg, c: httpx.Client, base: str) -> list[str]:
 
 
 # The front page has no signup box (the owner removed it on 2026-12-15 and 2026-12-17: do not add it back), so the e2e uses the signup page instead.
-PAGES = [("signup page", "/get-ideas"), ("org", "/org/530196605"), ("results", "/search?q=red+cross+disaster")]
+PAGES = [("front page", "/"), ("signup page", "/get-ideas"), ("org", "/org/530196605"), ("results", "/search?q=red+cross+disaster")]
 PM = "https://api.postmarkapp.com"
 
 
