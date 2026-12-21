@@ -27,7 +27,9 @@ The app's filter sees one request at a time; the log shows the pattern. Four rul
 Their page events are re-marked ua_class 'headless', their visitor ids dropped, and daily_stats recomputed, so the
 report and its 7-day average count people.
 
-Usage:  .venv/bin/python scripts/reclass_bots.py --days 14          # the last 14 Chicago days (yesterday back)
+Usage:  .venv/bin/python scripts/reclass_bots.py --days 14          # the last 14 Chicago days (yesterday back); holds them all in memory,
+                                                                    # so for more than 2-3 days loop --day D instead (about 1.2 GB a day)
+        .venv/bin/python scripts/reclass_bots.py --day 2026-12-20
         .venv/bin/python scripts/reclass_bots.py --days 1 --dry-run  # what would change, no writes
 Runs nightly for yesterday from scripts/nightly.sh. Needs the nginx logs on this host (prod)."""
 
@@ -94,8 +96,9 @@ def scan(days: int, today: date | None = None) -> dict[date, dict]:
     own-site referrer, with their counts), and lines (ip, ts, path, bare referrer?)."""
     today = today or datetime.now(CHICAGO).date()
     first, last = today - timedelta(days=days), today - timedelta(days=1)
+    ago = (datetime.now(CHICAGO).date() - first).days
     out: dict[date, dict] = defaultdict(lambda: {"per_ip": Counter(), "own": Counter(), "lines": []})
-    for f in log_files(days):
+    for f in log_files(ago):
         for raw in read(f):
             r = parse(raw)
             # Only 403 and 429 never reach the app; a 499 (the client gave up under load) or a 404 still made an event.
@@ -192,12 +195,13 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--days", type=int, default=1)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--day", type=date.fromisoformat, help="only this Chicago day (memory: one day of log lines at a time; loop for a range)")
     args = ap.parse_args(argv)
     if not NGINX.exists():
         print("no nginx logs here; run on the server that serves the site")
         return 2
     from app import report
-    days = scan(args.days)
+    days = scan(1, args.day + timedelta(days=1)) if args.day else scan(args.days)
     with report.connect() as conn:
         for day in sorted(days):
             d = days[day]
