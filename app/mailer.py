@@ -49,6 +49,7 @@ def send(payload: dict, timeout: float = 20) -> bool:
         logging.getLogger("np.mailer").warning("mail: postmark %s code %s", r.status_code, body.get("ErrorCode"))
         _last.code = body.get("ErrorCode")
         return False
+    _last.message_id = body.get("MessageID")      # for send logs (outreach_send_log)
     return True
 
 
