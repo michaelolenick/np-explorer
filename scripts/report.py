@@ -75,6 +75,7 @@ def main() -> int:
 
     with report.connect() as conn:
         m = report.compute(conn, day, days)
+        m["partial_data"] = bool(notes)          # the loaders were still running after the wait: the DATA section is partial
         comp = report.comparisons(conn, day, days)
         prev = report.previous_report(conn, day)
         facts = {"metrics": m, "comparisons": comp, "constants": report.CONSTANTS,

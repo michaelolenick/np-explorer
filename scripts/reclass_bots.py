@@ -18,6 +18,12 @@ The app's filter sees one request at a time; the log shows the pattern. Four rul
      so those events match no log line by time; on 2026-11-04 that left 175,000 one-hit "visitors". A real
      first visit arrives from a search engine or a link far more often than from a typed address, and on a flood
      day the few that do are outnumbered a hundred to one.
+  6. On a distributed-scraper day: one-page, no-outside-referrer, never-returning visitors, when there are SINGLE_FLOOD or more of
+     them AND they are SINGLE_SHARE of all human-class visitors. 2026-12-20: 419,658 "visitors", 99.998% new, 1.0 pages per
+     session, 414,927 person-page requests against 14 searches and about 90 search-engine referrals, 275,779 IPs (198,906 of
+     them with exactly one request), the same Chrome user agent on 261,000 IPs, flat all day, mostly residential proxies in
+     BR, VN, CO, EC, ID, BD, VE and the US. A quiet day has a few thousand people, at most a few hundred of this shape, and
+     two or more pages per session; the share test keeps real traffic safe.
 Their page events are re-marked ua_class 'headless', their visitor ids dropped, and daily_stats recomputed, so the
 report and its 7-day average count people.
 
@@ -48,6 +54,8 @@ NET_LIMIT = 8            # flagged IPs in one /24: the whole /24 is a scraper
 OWN_REF_BOTNET = 5000    # IPs whose only requests claim an own-site referrer: above this, a botnet day
 OWN_REF_MAX = 3          # ... and such an IP made at most this many requests
 FLOOD_BARE = 10_000      # bare-referrer requests in a day: above this, a flood day (rule 5 applies)
+SINGLE_FLOOD = 3_000     # rule 6: one-hit no-referrer visitors in a day ...
+SINGLE_SHARE = 0.8       # ... making up at least this share of all human-class visitors
 BARE_REFS = {"https://furp.org", "http://furp.org"}
 OWN_REF = re.compile(r"^https?://(www\.)?furp\.org/")
 LINE = re.compile(r'^(\S+) \S+ \S+ \[([^\]]+)\] "(?:GET|HEAD) ([^ "]+)[^"]*" (\d{3}) \S+ "([^"]*)" "([^"]*)"')
@@ -156,6 +164,17 @@ def flood_singles(conn, day: date, dry_run: bool) -> int:
                             {"s": start, "e": end}).rowcount
 
 
+def single_hit_day(conn, day: date) -> bool:
+    """Rule 6's test: is this a distributed-scraper day (many one-hit no-referrer visitors, nearly everyone)?"""
+    start = datetime.combine(day, datetime.min.time(), CHICAGO)
+    end = datetime.combine(day + timedelta(days=1), datetime.min.time(), CHICAGO)
+    r = conn.execute("""SELECT count(*) AS humans, count(*) FILTER (WHERE pages = 1 AND noref) AS singles
+                        FROM (SELECT visitor_id, count(*) FILTER (WHERE name = 'page') AS pages, bool_and(referrer IS NULL) AS noref
+                              FROM events WHERE ua_class = 'human' AND visitor_id IS NOT NULL AND ts >= %s AND ts < %s GROUP BY visitor_id) x""",
+                     (start, end)).fetchone()
+    return r["singles"] >= SINGLE_FLOOD and r["humans"] > 0 and r["singles"] >= SINGLE_SHARE * r["humans"]
+
+
 def recompute_daily(conn, day: date) -> dict | None:
     """daily_stats for the day: the core numbers recomputed from the reclassified events (the full metrics stay)."""
     from app import report
@@ -185,7 +204,7 @@ def main(argv=None) -> int:
             ips, nets, n_own = flagged_ips(d["per_ip"], d["own"])
             bare = sum(1 for _, _, _, b in d["lines"] if b)
             n = reclassify(conn, day, d["lines"], ips, args.dry_run)
-            singles = flood_singles(conn, day, args.dry_run) if bare > FLOOD_BARE else 0
+            singles = flood_singles(conn, day, args.dry_run) if (bare > FLOOD_BARE or single_hit_day(conn, day)) else 0
             line = (f"{day}: {len(d['per_ip']):,} browser IPs; flagged {len(ips):,} IPs ({len(nets)} /24 networks, "
                     f"{n_own:,} by the own-referrer rule) and {bare:,} bare-referrer requests; "
                     f"{n:,} events {'would be ' if args.dry_run else ''}re-marked"

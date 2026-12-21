@@ -57,6 +57,10 @@ def pct(xs, p):
     return round(xs[min(len(xs) - 1, int(round(p / 100 * (len(xs) - 1))))], 1)
 
 
+SINGLE_FLOOD = 3_000      # see scripts/reclass_bots.py rule 6
+SINGLE_SHARE = 0.8
+
+
 def share(a, b):
     return round(100 * a / b, 1) if b else None
 
@@ -71,6 +75,17 @@ def traffic(conn, start, end) -> dict:
     rows = conn.execute("""SELECT visitor_id, ts, path, referrer, country FROM events
                            WHERE ts >= %s AND ts < %s AND ua_class = 'human' AND name = 'page'
                              AND visitor_id IS NOT NULL""", (start, end)).fetchall()
+    # A distributed scraper day (scripts/reclass_bots.py rule 6): one-page, no-referrer visitors who are nearly everyone are not people.
+    per_visitor: dict = {}
+    for r in rows:
+        v = per_visitor.setdefault(r["visitor_id"], [0, False])
+        v[0] += 1
+        v[1] = v[1] or bool(r["referrer"])
+    one_hit = {v for v, (n, ref) in per_visitor.items() if n == 1 and not ref}
+    single_hit_excluded = 0
+    if len(one_hit) >= SINGLE_FLOOD and len(one_hit) >= SINGLE_SHARE * len(per_visitor):
+        single_hit_excluded = len(one_hit)
+        rows = [r for r in rows if r["visitor_id"] not in one_hit]
     ids = {r["visitor_id"] for r in rows}
     first = {r["id"]: r["first_seen"] for r in conn.execute(
         "SELECT id, first_seen FROM visitors WHERE id = ANY(%s)", (list(ids),)).fetchall()} if ids else {}
@@ -90,6 +105,7 @@ def traffic(conn, start, end) -> dict:
         "top_landing_pages": Counter(s["landing"] for s in sess).most_common(10),
         "countries": Counter(by_visitor_country.values()).most_common(10),
         "bot_requests_by_class": dict(sorted(bots.items())),
+        "single_hit_visitors_counted_as_automated": single_hit_excluded,
     }
 
 
@@ -642,6 +658,7 @@ Rules:
 - Counts under {LOW} are low confidence: say so whenever you rely on one.
 - Say how confident you are in each claim. If the data is thin, say that instead of guessing.
 - Plain text only: no markdown, no bullets other than "- ", no bold.
+- Be brief: the whole narrative under 1,200 words (it was cut off at the token limit on 2026-12-15, 12-16, 12-18, 12-20).
 - Output exactly these headings, in this order, each on its own line, with nothing before the first:
 {chr(10).join(SECTIONS)}
 - THREE RECOMMENDATIONS: exactly three, numbered "1." "2." "3.", each with three lines starting
@@ -697,7 +714,7 @@ def _anthropic(messages: list[dict]) -> str:
     r = httpx.post("https://api.anthropic.com/v1/messages", timeout=120, headers={
         "x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01",
         "content-type": "application/json"},
-        json={"model": NL_REPORT_MODEL, "max_tokens": 6000, "system": SYSTEM, "messages": messages})
+        json={"model": NL_REPORT_MODEL, "max_tokens": 16000, "system": SYSTEM, "messages": messages})
     r.raise_for_status()
     body = r.json()
     if body.get("stop_reason") == "max_tokens":
@@ -708,11 +725,13 @@ def _anthropic(messages: list[dict]) -> str:
 def narrative(facts: dict, ask=_anthropic) -> tuple[str | None, str]:
     """(text, status): status is 'ok', or why the numbers-only report is used."""
     msgs = [{"role": "user", "content": "Metrics JSON:\n" + json.dumps(facts, default=str, indent=1)}]
+    why = "narrative failed validation twice"
     for attempt in (1, 2):
         try:
             text = ask(msgs)
         except Exception as e:  # noqa: BLE001
             log.warning("report: narrative attempt %d failed: %s", attempt, e)
+            why = f"the narrative request failed twice: {str(e)[:120]}"
             continue
         missing = [h for h in SECTIONS if h not in text]
         bad = validate(text, facts)
@@ -724,7 +743,7 @@ def narrative(facts: dict, ask=_anthropic) -> tuple[str | None, str]:
                                                                if bad else "") +
                   (f"Missing headings: {', '.join(missing)}. " if missing else "") +
                   "Use only numbers from the JSON and every heading in order."}]
-    return None, "narrative failed validation twice"
+    return None, why
 
 
 def section(text: str, name: str) -> str:
@@ -793,6 +812,9 @@ def details(m: dict) -> str:
            "Countries (visitors):", pairs(t["countries"]),
            "", "BOTS AND CRAWLERS",
            "  App requests by class: " + (", ".join(f"{k} {star(v)}" for k, v in t["bot_requests_by_class"].items()) or "none")]
+    if t.get("single_hit_visitors_counted_as_automated"):
+        out.append(f"  Counted as automated, not as visitors: {t['single_hit_visitors_counted_as_automated']:,} one-page, no-referrer new visitors "
+                   "(a distributed scraper day; see scripts/reclass_bots.py rule 6)")
     if c.get("available"):
         for b in ("googlebot", "bingbot"):
             x = c[b]
@@ -871,7 +893,7 @@ def details(m: dict) -> str:
                 f"  {star(nl['calls'])} model calls, {star(nl['cache_hits'])} cache hits, {star(nl['fallbacks'])} fallbacks (every caller); "
                 f"{nl['input_tokens']:,} input and {nl['output_tokens']:,} output tokens; estimated ${nl['est_cost_usd']:.2f}"]
     if d:
-        out += ["", "DATA (last night's loaders)",
+        out += ["", "DATA (last night's loaders)" + (": PARTIAL, the loaders were still running when this report was made" if m.get("partial_data") else ""),
                 "  " + ("succeeded" if d["nightly_succeeded"] else "did not finish cleanly" if d["nightly_succeeded"] is False
                         else "no nightly run found in the window"),
                 *(f"  {r['kind']} {r['status']}: {r['files']} files, {r['rows']:,} rows" for r in d["loads"]),
