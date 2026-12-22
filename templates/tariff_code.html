@@ -1,0 +1,27 @@
+{% set page_path = "/tariffs/code/{{ code }}" %}
+{% set page_title = "HTS " ~ label ~ ": tariff rate and imports" %}
+{% set page_description = "Duty rates, rate history, special tariffs, imports by country and exclusion requests for one tariff line." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% from "_tariff_src.html" import src, usd %}
+{% include "_tariff_head.html" %}
+<h1>HTS {{ label }}</h1>
+<p>{{ (line.path if line else (comm.description if comm else "")) or "" }}</p>
+{% if rate_line and rate_line.general %}<h2>Current rate</h2>
+<dl class="scroll"><dt>General (most countries)</dt><dd><strong>{{ rate_line.general }}</strong></dd><dt>Special programs</dt><dd>{{ rate_line.special or "none listed" }}</dd><dt>Column 2</dt><dd>{{ rate_line.column2 or "" }}</dd>{% if rate_line.units %}<dt>Unit</dt><dd>{{ rate_line.units }}</dd>{% endif %}</dl>
+{% if rate_line.footnotes %}<p class="muted">Schedule footnote: {{ rate_line.footnotes }}</p>{% endif %}
+{{ src(loads.get("hts_current")) }}{% endif %}
+{% if special %}<h2>Special tariffs that may apply</h2><ul>{% for s in special %}<li><strong>{{ s.htsno }}</strong>: {{ s.path }} <span class="muted">{{ s.general or "" }}</span></li>{% endfor %}</ul>
+<p class="muted">Named in this line's footnotes in the schedule. Chapter 99 notes and exclusions decide whether a given shipment pays them.</p>{% endif %}
+{% if children %}<h2>Lines under this number</h2><div class="scroll"><table><thead><tr><th>HTS number</th><th>Product</th><th>General rate</th></tr></thead><tbody>{% for c in children %}<tr><td><a href="/tariffs/code/{{ c.code }}">{{ c.htsno }}</a></td><td>{{ c.description }}</td><td>{{ c.general or "" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if history %}<h2>Rates by year</h2><div class="scroll"><table><thead><tr><th>Year</th><th>General</th><th>Special</th><th>Column 2</th></tr></thead><tbody>{% for h in history %}<tr><td>{{ h.year }}</td><td>{{ h.general or "" }}</td><td>{{ h.special or "" }}</td><td>{{ h.column2 or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Source: USITC annual tariff databases for each year shown (copies from the Internet Archive). Annual general rates only; special tariffs are not in these files.</p>{% endif %}
+{% if monthly %}<h2>Imports by month</h2><div class="scroll"><table><thead><tr><th>Month</th><th class="n">General imports</th><th class="n">For consumption</th><th class="n">Calculated duty</th></tr></thead><tbody>{% for m in monthly %}<tr><td>{{ m.month.strftime("%b %Y") }}</td><td class="n">{{ usd(m.value) }}</td><td class="n">{{ usd(m.consumption) }}</td><td class="n">{{ usd(m.duty) }}</td></tr>{% endfor %}</tbody></table></div>
+<h2>By country, 12 months to {{ monthly[0].month.strftime("%B %Y") }}</h2><div class="scroll"><table class="sortable"><thead><tr><th>Country</th><th class="n">General imports</th><th class="n">Calculated duty</th><th class="n">Duty as share of consumption value</th></tr></thead><tbody>{% for c in countries %}<tr><td><a href="/tariffs/imports?country={{ c.cty }}">{{ c.name or c.cty }}</a></td><td class="n">{{ usd(c.value) }}</td><td class="n">{{ usd(c.duty) }}</td><td class="n">{% if c.consumption %}{{ "%.1f" | format(100 * c.duty / c.consumption) }}%{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Source: U.S. Census Bureau monthly import files, latest month {{ monthly[0].month.strftime("%B %Y") }}.</p>{% endif %}
+{% if excl %}<h2>Companies that asked for a Section 232 exclusion (historical; the process ended in 2025)</h2><div class="scroll"><table class="sortable"><thead><tr><th>Company</th><th class="n">Requests</th><th class="n">Granted</th><th class="n">Denied</th></tr></thead><tbody>{% for e in excl %}<tr><td><a href="{{ company_url(e.key) }}">{{ e.name }}</a></td><td class="n">{{ e.requests | num }}</td><td class="n">{{ e.granted | num }}</td><td class="n">{{ e.denied | num }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Sources: regulations.gov dockets BIS-2018-0006 and BIS-2018-0002{% if loads.get("exclusions_portal") %}; Commerce 232 Exclusions Portal data through {{ loads.get("exclusions_portal").as_of }}{% endif %}.</p>{% endif %}
+{% if actions %}<h2>Federal Register documents naming this number</h2><ul>{% for a in actions %}<li>{{ a.published }}: <a href="/tariffs/action/{{ a.doc }}">{{ a.title }}</a> <span class="muted">(Section {{ a.program }})</span></li>{% endfor %}</ul>{% endif %}
+{% endblock %}

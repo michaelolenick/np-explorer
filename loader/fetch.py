@@ -95,6 +95,9 @@ HOSTS: dict[str, dict] = {
     "nces.ed.gov": {"interval": 1.0},
     "www.fsis.usda.gov": {"interval": 86400, "note": "FSIS agreement: ONE request a night; loader.fsis_recalls does not use this module"},
 }
+# AWS Open Data: a public object store built for many readers at once (regulations.gov "mirrulations" copy, loader/tariff.py).
+HOSTS["mirrulations.s3.amazonaws.com"] = {"concurrent": True, "interval": 0.0, "robots": False, "note": "AWS Open Data bucket"}
+HOSTS["www.govinfo.gov"] = {"interval": 1.0, "note": "GPO GovInfo: Federal Register full text"}
 DEFAULT_HOST = {"interval": DEFAULT_INTERVAL}
 
 
@@ -215,6 +218,23 @@ class _HostLock:
             self.fd.close()
 
 
+class _NoLock:
+    """For hosts marked concurrent: no lock, no pause; a 429/503 still backs off in the calling thread."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+    def save(self, **kw) -> None:
+        if "until" in kw:
+            _sleep(max(0.0, min(kw["until"] - time.time(), 60)))
+
+    def pace(self, interval: float, sleep=time.sleep) -> None:
+        pass
+
+
 _sleep = time.sleep   # tests replace fetch._sleep
 
 
@@ -249,7 +269,7 @@ def _do(method: str, url: str, *, headers=None, stream=False, timeout=120, lk=No
     h = {"User-Agent": user_agent(), **(headers or {})}
     last = None
     held = lk is not None
-    lk = lk or _HostLock(host, timeout=3.0 if interactive else None)
+    lk = lk or (_NoLock() if cfg.get("concurrent") else _HostLock(host, timeout=3.0 if interactive else None))
     tries = 1 if interactive else MAX_TRIES
     for attempt in range(tries):
         with (nullcontext(lk) if held else lk):

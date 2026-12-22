@@ -1,0 +1,2 @@
+{% macro src(row) %}{% if row %}<p class="muted">Source: <a href="{{ row.source_url }}" rel="noopener">{{ row.source }}</a>, as of {{ row.as_of }}{% if row.note and "Internet Archive" in row.note %} ({{ row.note }}){% endif %}.</p>{% endif %}{% endmacro %}
+{% macro usd(v) %}{% if v is not none %}${{ "{:,.0f}".format(v) }}{% endif %}{% endmacro %}

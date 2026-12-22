@@ -1,0 +1,13 @@
+{% set page_path = "/tariffs/rulings" %}
+{% set page_title = "CBP customs rulings (CROSS)" %}
+{% set page_description = "CBP CROSS classification rulings: where to search them." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% from "_tariff_src.html" import src, usd %}
+{% include "_tariff_head.html" %}
+<h1>CBP rulings (CROSS)</h1>
+<p>Customs and Border Protection publishes its classification rulings in CROSS. FURP has not loaded them: CBP's site blocks automated collection with a bot check.</p>
+<p><a href="https://rulings.cbp.gov/" rel="noopener">Search CROSS on rulings.cbp.gov</a></p>
+{% endblock %}

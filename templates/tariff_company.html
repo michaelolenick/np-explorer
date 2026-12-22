@@ -1,0 +1,23 @@
+{% set page_path = "/tariffs/company/{{ co.key | urlencode }}" %}
+{% set page_title = co.name ~ ": tariff exclusions and campaign giving" %}
+{% set page_description = "Tariff exclusion requests and objections by one company, with its campaign giving and other public records." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% from "_tariff_src.html" import src, usd %}
+{% include "_tariff_head.html" %}
+<h1>{{ co.name }}</h1>
+{% include "_tariff_232_note.html" %}
+<p>{{ co.requests | num }} Section 232 exclusion requests ({{ co.granted | num }} granted, {{ co.denied | num }} denied, {{ co.undecided | num }} with no decision in the docket title); {{ co.objections_filed | num }} objections filed against others; {{ co.objected_against | num }} objections filed against its requests.</p>
+{% if money %}<h2>Campaign giving, 2018 to 2026 cycles</h2><div class="scroll"><table><thead><tr><th>Election cycle</th><th>Who gave</th><th class="n">Amount</th><th class="n">Gifts</th></tr></thead><tbody>{% for m in money %}<tr><td>{{ m.cycle }}</td><td>{{ "Its political committee, to other committees" if m.kind == "pac" else "People who listed it as their employer" }}</td><td class="n">{{ usd(m.amount) }}</td><td class="n">{{ m.gifts | num }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Source: FEC bulk files. Matched on the company name; employees give their own money, not the company's.</p>{% endif %}
+{% if donors %}<h3>Largest donors listing it as employer</h3><ul>{% for d in donors %}<li><a href="{{ donor_url(d.name_norm, d.zip5) }}">{{ d.name }}</a> {{ usd(d.total) }}{% if d.occupation %} <span class="muted">{{ d.occupation }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if linked %}<h2>Other records under this name</h2><div class="scroll"><table><thead><tr><th>Record</th><th>Name</th><th>How matched</th></tr></thead><tbody>{% for l in linked %}<tr><td>{{ l.label }}</td><td><a href="{{ l.url }}">{{ l.name }}</a></td><td class="muted">{{ l.how }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% if people %}<h3>People named on its Form D filings</h3><ul>{% for p in people %}<li><a href="/who?q={{ p.name | urlencode }}">{{ p.name }}</a> <span class="muted">{{ p.role }}; Form D filed {{ p.filed }}</span></li>{% endfor %}</ul>{% endif %}
+{% if insiders %}<h3>Officers and directors (SEC Forms 3, 4, 5)</h3><ul>{% for p in insiders %}<li><a href="/corporate/insider/{{ p.owner_cik }}">{{ p.name }}</a> <span class="muted">{{ p.role }}; latest filing {{ p.filed }}</span></li>{% endfor %}</ul>{% endif %}
+{% if objectors %}<h2>Who objected to its requests</h2><ul>{% for o in objectors %}<li><a href="{{ company_url(o.key) }}">{{ o.name }}</a> ({{ o.n | num }})</li>{% endfor %}</ul>{% endif %}
+{% if targets %}<h2>Whose requests it objected to</h2><ul>{% for o in targets %}<li><a href="{{ company_url(o.key) }}">{{ o.name }}</a> ({{ o.n | num }})</li>{% endfor %}</ul>{% endif %}
+{% if filings %}<h2>Requests</h2><div class="scroll"><table class="sortable"><thead><tr><th>Posted</th><th>Decision</th><th>Product</th><th>HTS number</th><th>Filing</th></tr></thead><tbody>{% for f in filings %}<tr><td>{{ f.posted }}</td><td>{{ (f.decision or "none shown") | title }}</td><td>{{ f.product_class or "" }}</td><td>{% if f.hts10 %}<a href="/tariffs/code/{{ f.hts10 }}">{{ fmt_code(f.hts10) }}</a>{% endif %}</td><td>{% if f.docket == "232-portal" %}Portal request {{ f.doc_id.replace("portal-ER-", "") }}{% else %}<a href="https://www.regulations.gov/document/{{ f.doc_id }}" rel="noopener">{{ f.doc_id }}</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Sources: regulations.gov (filings link to the original) and the Commerce 232 Exclusions Portal data extract (the portal no longer serves single filings). The newest 200 are shown.</p>{% endif %}
+{% endblock %}

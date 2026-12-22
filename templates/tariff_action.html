@@ -1,0 +1,16 @@
+{% set page_path = "/tariffs/action/{{ a.doc }}" %}
+{% set page_title = a.title | truncate(90) %}
+{% set page_description = "A tariff action published in the Federal Register and the tariff numbers it names." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% from "_tariff_src.html" import src, usd %}
+{% include "_tariff_head.html" %}
+<h1>{{ a.title }}</h1>
+<p class="muted">{{ a.type }}, published {{ a.published }}. {{ a.agencies }}. Section {{ a.program }}.</p>
+{% if a.abstract %}<p>{{ a.abstract }}</p>{% endif %}
+<p><a href="{{ a.url }}" rel="noopener">Read it in the Federal Register</a>{% if a.pdf %} · <a href="{{ a.pdf }}" rel="noopener">PDF</a>{% endif %}</p>
+{% if codes %}<h2>HTS numbers named in the text</h2><p class="muted">Read automatically. A number named here may be covered, excluded or only mentioned: the document says which.</p>
+<ul>{% for c in codes %}<li><a href="/tariffs/code/{{ c.code }}">{{ fmt_code(c.code) }}</a>{% if c.path %} <span class="muted">{{ c.path | truncate(140) }}</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% endblock %}

@@ -1,0 +1,16 @@
+{% set page_path = "/tariffs/rates" %}
+{% set page_title = "Tariff rates: search the Harmonized Tariff Schedule" %}
+{% set page_description = "Search the U.S. Harmonized Tariff Schedule by product or HTS number: general, special and column 2 duty rates." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% from "_tariff_src.html" import src, usd %}
+{% include "_tariff_head.html" %}
+<h1>Tariff rates</h1>
+<form method="get" action="/tariffs/rates"><input type="search" name="q" value="{{ q }}" placeholder="Product or HTS number" maxlength="120"> <button>Search</button></form>
+{% if q %}{% if rows %}<div class="scroll"><table class="sortable"><thead><tr><th>HTS number</th><th>Product</th><th>General rate</th><th>Special</th><th>Column 2</th></tr></thead><tbody>{% for r in rows %}<tr><td><a href="/tariffs/code/{{ r.code }}">{{ r.htsno }}</a></td><td>{{ r.path }}</td><td>{{ r.general or "" }}</td><td>{{ r.special or "" }}</td><td>{{ r.column2 or "" }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="muted">Nothing found.</p>{% endif %}
+{% else %}<h2>By chapter</h2><ul>{% for c in chapters %}<li><a href="/tariffs/rates?q={{ c.chapter }}">Chapter {{ c.chapter }}</a>: {{ (c.example or "") | truncate(110) }}</li>{% endfor %}</ul>{% endif %}
+<p class="muted">The general rate applies to most countries. Special tariffs (Section 232, 301 and others) are added on top: see each line's page.</p>
+{{ src(loads.get("hts_current")) }}
+{% endblock %}

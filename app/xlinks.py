@@ -28,6 +28,7 @@ SOURCES = {
     "sam_entity": ("Federal contractor registry (SAM.gov)", "Organization registered in SAM.gov", lambda k: "/federal-contractors/" + quote(k, safe="")),
     "ucmr_system": ("Drinking water testing (EPA UCMR)", "Public water system tested for PFAS and other contaminants", lambda k: "/water/system/" + quote(k, safe="")),
     "ct_sponsor": ("Clinical trials (ClinicalTrials.gov)", "Sponsor of clinical trials", lambda k: "/trials/sponsor/" + quote(k, safe="")),
+    "tariff_company": ("Tariff exclusions (Section 232)", "Exclusion requester or objector", lambda k: "/tariffs/company/" + quote(k, safe="")),
     "ob_applicant": ("Drug patents (FDA Orange Book)", "Holder of drug applications and patents", lambda k: "/orangebook/company/" + quote(k, safe="")),
     "fda_firm": ("Medical devices (FDA)", "Medical device maker or recalling firm", lambda k: "/devices/company/" + quote(k, safe="")),
     "cms_nh": ("Nursing homes (CMS Care Compare)", "Nursing home", lambda k: f"/care/nursing-homes/{k}"),

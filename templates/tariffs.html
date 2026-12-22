@@ -1,0 +1,24 @@
+{% set page_path = "/tariffs" %}
+{% set page_title = "U.S. tariffs: rates, imports, special tariffs and company exclusions" %}
+{% set page_description = "Every line of the U.S. Harmonized Tariff Schedule with its duty rates since 1997, monthly imports and duties, Section 232 and 301 actions, and which companies asked for exclusions." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% from "_tariff_src.html" import src, usd %}
+{% include "_tariff_head.html" %}
+<h1>U.S. tariffs</h1>
+<p>What an import pays, what is actually imported, the special tariffs on top, and which companies asked to be excused.</p>
+<form method="get" action="/tariffs/rates"><input type="search" name="q" placeholder="Product or HTS number, for example steel pipe or 7304.59" maxlength="120"> <button>Find a rate</button></form>
+<form method="get" action="/tariffs/exclusions"><input type="search" name="q" placeholder="Company name" maxlength="100"> <button>Find a company</button></form>
+<ul>
+<li><a href="/tariffs/rates">Rates</a>: {{ totals.lines | num }} tariff lines in the current schedule, with {{ totals.years }} earlier years of rates</li>
+<li><a href="/tariffs/imports">Imports and duties</a>: {% if n_months %}{{ n_months }} months, {{ first.strftime("%B %Y") }} to {{ last.strftime("%B %Y") }}{% else %}loading{% endif %}</li>
+<li><a href="/tariffs/special">Special tariffs</a>: {{ totals.actions | num }} Section 232, 301 and 201 documents from the Federal Register</li>
+<li><a href="/tariffs/exclusions">Company exclusions</a> (historical; the process ended in 2025): {{ totals.requests | num }} Section 232 exclusion requests; {{ totals.companies | num }} companies</li>
+</ul>
+{% if recent %}<h2>Imports and calculated duties by month</h2>
+<div class="scroll"><table><thead><tr><th>Month</th><th class="n">General imports</th><th class="n">Imports for consumption</th><th class="n">Calculated duty</th></tr></thead><tbody>{% for m in recent %}<tr><td>{{ m.month.strftime("%B %Y") }}</td><td class="n">{{ usd(m.value) }}</td><td class="n">{{ usd(m.consumption) }}</td><td class="n">{{ usd(m.duty) }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Source: U.S. Census Bureau monthly import files, latest month {{ last.strftime("%B %Y") }}. Calculated duty is Census's estimate, not cash collected.</p>{% endif %}
+{{ src(loads.get("hts_current")) }}
+{% endblock %}

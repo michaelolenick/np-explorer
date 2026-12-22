@@ -1,0 +1,17 @@
+{% set page_path = "/tariffs/exclusions" %}
+{% set page_title = "Companies that asked for tariff exclusions" %}
+{% set page_description = "Section 232 steel and aluminum exclusion requests, decisions and objections by company, with campaign giving." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% from "_tariff_src.html" import src, usd %}
+{% include "_tariff_head.html" %}
+<h1>Company exclusions (historical, 2018 to 2025)</h1>
+{% include "_tariff_232_note.html" %}
+<p>Companies asked to be excused from the Section 232 steel and aluminum tariffs; others objected.</p>
+<div class="scroll"><table><thead><tr><th>Metal</th><th class="n">Requests</th><th class="n">Granted</th><th class="n">Denied</th></tr></thead><tbody>{% for t in totals %}<tr><td>{{ t.metal | title }}</td><td class="n">{{ t.requests | num }}</td><td class="n">{{ t.granted | num }}</td><td class="n">{{ t.denied | num }}</td></tr>{% endfor %}</tbody></table></div>
+<form method="get" action="/tariffs/exclusions"><input type="search" name="q" value="{{ q }}" placeholder="Company name" maxlength="100"> <select name="sort">{% for k, v in [("requests","Most requests"),("granted","Most granted"),("objections","Most objections filed"),("donations","Most campaign giving")] %}<option value="{{ k }}" {{ "selected" if k == sort }}>{{ v }}</option>{% endfor %}</select> <button>Search</button></form>
+<div class="scroll"><table class="sortable"><thead><tr><th>Company</th><th class="n">Requests</th><th class="n">Granted</th><th class="n">Denied</th><th class="n">Objections filed</th><th class="n">Given by its committees</th><th class="n">Given by people listing it as employer</th></tr></thead><tbody>{% for c in rows %}<tr><td><a href="{{ company_url(c.key) }}">{{ c.name }}</a></td><td class="n">{{ c.requests | num }}</td><td class="n">{{ c.granted | num }}</td><td class="n">{{ c.denied | num }}</td><td class="n">{{ c.objections_filed | num }}</td><td class="n">{{ usd(c.pac_given) }}</td><td class="n">{{ usd(c.employee_given) }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Sources: regulations.gov dockets BIS-2018-0006 (as of {{ loads.get("exclusions_BIS-2018-0006").as_of if loads.get("exclusions_BIS-2018-0006") else "" }}) and BIS-2018-0002 (as of {{ loads.get("exclusions_BIS-2018-0002").as_of if loads.get("exclusions_BIS-2018-0002") else "" }}){% if loads.get("exclusions_portal") %}; Commerce 232 Exclusions Portal public data extract (latest filing {{ loads.get("exclusions_portal").as_of }}; copy from the Internet Archive){% endif %}; FEC bulk files, 2018 to 2026 election cycles. Companies are matched by name, so check the filing before relying on a match.</p>
+{% endblock %}

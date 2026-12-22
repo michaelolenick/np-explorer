@@ -1738,6 +1738,8 @@ from app import cms as cms_mod  # noqa: E402  (CMS Care Compare: app/cms.py)
 app.include_router(cms_mod.router)                        # /care, /care/nursing-homes/<ccn>, /care/hospitals/<ccn>, /care/company/<key>
 from app import fdadevice as fdv_mod  # noqa: E402  (FDA medical devices: app/fdadevice.py)
 app.include_router(fdv_mod.router)                        # /devices, /devices/clearance/<k>, /devices/recall/<n>, /devices/company/<key>, /devices/code/<c>
+from app import tariffs as tariffs_mod  # noqa: E402  (tariffs: app/tariffs.py)
+app.include_router(tariffs_mod.router)                    # /tariffs, /tariffs/code/<n>, /tariffs/company/<key>, ...
 from app import orangebook as ob_mod  # noqa: E402  (FDA Orange Book: app/orangebook.py)
 app.include_router(ob_mod.router)                         # /orangebook, /orangebook/application/<key>, /orangebook/patent/<n>, /orangebook/company/<key>
 from app import clinicaltrials as ctr_mod  # noqa: E402  (ClinicalTrials.gov: app/clinicaltrials.py)

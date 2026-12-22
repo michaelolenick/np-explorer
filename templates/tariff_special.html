@@ -1,0 +1,19 @@
+{% set page_path = "/tariffs/special" %}
+{% set page_title = "Special tariffs: Section 232, 301 and 201 actions" %}
+{% set page_description = "Section 232 (steel, aluminum and more), Section 301 (China) and Section 201 actions, with the tariff numbers they name." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% from "_tariff_src.html" import src, usd %}
+{% include "_tariff_head.html" %}
+<h1>Special tariffs</h1>
+<p><a href="/tariffs/special">All</a> · <a href="/tariffs/special?program=301">Section 301</a> · <a href="/tariffs/special?program=232">Section 232</a> · <a href="/tariffs/special?program=201">Section 201</a> · <a href="/tariffs/special?program=301&exclusions=1">301 exclusion notices</a></p>
+{% if lines and not program %}<h2>Special tariff lines in the current schedule (chapter 99)</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Number</th><th>What it covers</th><th>Rate</th><th class="n">Schedule lines that cite it</th></tr></thead><tbody>{% for l in lines %}<tr><td>{{ l.htsno }}</td><td>{{ l.path | truncate(220) }}</td><td>{{ l.general or "" }}</td><td class="n">{{ l.covered | num }}</td></tr>{% endfor %}</tbody></table></div>
+{{ src(loads.get("hts_current")) }}{% endif %}
+<h2>Federal Register documents</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Published</th><th>Section</th><th>Document</th><th class="n">HTS numbers named</th></tr></thead><tbody>{% for a in actions %}<tr><td>{{ a.published }}</td><td>{{ a.program }}</td><td><a href="/tariffs/action/{{ a.doc }}">{{ a.title }}</a></td><td class="n">{{ a.codes | num }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">The 300 newest shown. USTR's own pages: <a href="https://ustr.gov/issue-areas/enforcement/section-301-investigations" rel="noopener">Section 301 investigations</a>.</p>
+{{ src(loads.get("actions")) }}
+{% endblock %}

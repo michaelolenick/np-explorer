@@ -21,8 +21,16 @@ def search(q: str, limit_kinds: int = 40) -> list[dict]:
         c = core(q or "")
     except Exception:
         return []
+    tariff = []
+    try:
+        from app import tariffs
+        hits = tariffs.search(q)
+        if hits:
+            tariff = [{"label": "U.S. tariff schedule", "hits": hits}]
+    except Exception:
+        import logging; logging.getLogger(__name__).exception("tariff search failed")
     if len(c) < 4:
-        return []
+        return tariff
     try:
         with db.conn() as conn:
             rows = conn.execute("""SELECT kind, key, name, state, (core = %(c)s) AS exact FROM xref_names
@@ -48,4 +56,4 @@ def search(q: str, limit_kinds: int = 40) -> list[dict]:
         g["hits"].append({"name": r["name"], "url": url, "record": src[1], "state": r["state"], "exact": r["exact"]})
     out = [{"label": g["label"], "hits": g["hits"]} for g in groups.values() if g["hits"]]
     out.sort(key=lambda g: (not any(h["exact"] for h in g["hits"]), g["label"]))
-    return out[:limit_kinds]
+    return (tariff + out)[:limit_kinds]

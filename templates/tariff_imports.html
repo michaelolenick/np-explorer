@@ -1,0 +1,21 @@
+{% set page_path = "/tariffs/imports" %}
+{% set page_title = "U.S. imports and calculated duties by month and country" %}
+{% set page_description = "Monthly U.S. imports and calculated duties by country and HTS chapter, from Census import files." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+{% from "_tariff_src.html" import src, usd %}
+{% include "_tariff_head.html" %}
+<h1>Imports and duties</h1>
+<form method="get" action="/tariffs/imports"><select name="country"><option value="">All countries</option>{% for c in countries %}<option value="{{ c.cty }}" {{ "selected" if c.cty == country }}>{{ c.name }}</option>{% endfor %}</select> <input name="chapter" value="{{ chapter }}" placeholder="HTS chapter, e.g. 72" maxlength="2" size="14"> <button>Show</button></form>
+{% if monthly %}
+<h2>12 months to {{ monthly[0].month.strftime("%B %Y") }}, by country</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Country</th><th class="n">General imports</th><th class="n">Calculated duty</th><th class="n">Duty share</th></tr></thead><tbody>{% for c in by_country %}<tr><td><a href="/tariffs/imports?country={{ c.cty }}{% if chapter %}&chapter={{ chapter }}{% endif %}">{{ c.name or c.cty }}</a></td><td class="n">{{ usd(c.value) }}</td><td class="n">{{ usd(c.duty) }}</td><td class="n">{% if c.consumption %}{{ "%.1f" | format(100 * c.duty / c.consumption) }}%{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<h2>By HTS chapter, same 12 months</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Chapter</th><th class="n">General imports</th><th class="n">Calculated duty</th><th class="n">Duty share</th></tr></thead><tbody>{% for c in by_chapter %}<tr><td><a href="/tariffs/imports?chapter={{ c.chapter }}{% if country %}&country={{ country }}{% endif %}">{{ c.chapter }}</a> (<a href="/tariffs/rates?q={{ c.chapter }}">rates</a>)</td><td class="n">{{ usd(c.value) }}</td><td class="n">{{ usd(c.duty) }}</td><td class="n">{% if c.consumption %}{{ "%.1f" | format(100 * c.duty / c.consumption) }}%{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<h2>By month</h2>
+<div class="scroll"><table><thead><tr><th>Month</th><th class="n">General imports</th><th class="n">For consumption</th><th class="n">Dutiable</th><th class="n">Calculated duty</th></tr></thead><tbody>{% for m in monthly %}<tr><td>{{ m.month.strftime("%b %Y") }}</td><td class="n">{{ usd(m.value) }}</td><td class="n">{{ usd(m.consumption) }}</td><td class="n">{{ usd(m.dutiable) }}</td><td class="n">{{ usd(m.duty) }}</td></tr>{% endfor %}</tbody></table></div>
+<p class="muted">Source: U.S. Census Bureau monthly import files (IMDB), latest month {{ monthly[0].month.strftime("%B %Y") }}. Calculated duty is Census's estimate, not cash collected. A missing month means it has not been loaded yet.</p>
+{% else %}<p class="muted">The monthly import files are still loading.</p>{% endif %}
+{% endblock %}

@@ -174,6 +174,11 @@ src "name aliases" .venv/bin/python -m loader.name_aliases
 # USDA FSIS meat, poultry and egg recalls (loader/fsis_recalls.py): ONE request a night to the FSIS recall API, as agreed
 # with FSIS (owner, 2026-11-02; done-marker per day); new and changed recalls upserted, then firms, links and boards.
 src "fsis recalls" .venv/bin/python -m loader.fsis_recalls
+# Tariffs (loader/tariff.py, owner 2026-12-22): new Federal Register actions and Census import months (monthly; big files wait for the
+# download window), then the company cross-links on Sundays.
+src "tariff actions" .venv/bin/python -m loader.tariff actions
+src "tariff imports" .venv/bin/python -m loader.tariff imports
+[ "$(date -u +%u)" = 7 ] && { src "tariff links" .venv/bin/python -m loader.tariff link; }
 # USPTO patents and trademarks (loader/uspto.py): weekly, Sunday night, like the business registries. One listing
 # request per product; a product reloads only when USPTO has published a newer release (quarterly or yearly).
 [ "$(date -u +%u)" = 7 ] && { src "uspto refresh" .venv/bin/python -m loader.uspto refresh; }

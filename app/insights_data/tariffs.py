@@ -1,0 +1,78 @@
+"""Tariff insights (loader/tariff.py): exclusions against campaign money, who objected, and what duties did by country."""
+
+T = "Power and politics"
+R = "Companies and rivals"
+DOCKETS = "Historical Section 232 exclusion filings (regulations.gov dockets and the Commerce portal extract, 2018 on)"
+# a company name that is one common word can collect other firms' donors and links
+NAMED = "length(c.key) >= 8 AND c.key LIKE '%% %%'".replace("%%", "%")
+
+INSIGHTS = [
+    {
+        "slug": "tariff-excused-and-giving",
+        "theme": T,
+        "hook": "{name} won {granted} steel or aluminum tariff exclusions; its committee and employees report {given_m} in campaign giving",
+        "title": "Excused from the tariff, and active in campaigns",
+        "why": "Historical: the exclusion process ended in 2025 and these counts run from 2018 to the latest filing shown. Companies granted the most Section 232 exclusions that also show the most federal campaign giving, 2018 to 2026 cycles. "
+               "Giving is matched by company name; neither fact implies the other.",
+        "source": DOCKETS + "; FEC bulk files",
+        "verb": "latest decision posted",
+        "fresh": [("tariff", {"sources": ["docket"]}), ("release", {"sources": ["fec"]})],
+        "sql": f"""SELECT c.key, c.name, c.granted, c.denied, c.pac_given, c.employee_given,
+                   coalesce(c.pac_given,0) + coalesce(c.employee_given,0) AS given, c.last AS filed
+                 FROM tariff.companies c WHERE c.granted >= 10 AND coalesce(c.pac_given,0) + coalesce(c.employee_given,0) >= 100000
+                   AND {NAMED}
+                 ORDER BY given DESC LIMIT 25""",
+        "cols": [("name", "Company", "text", "/tariffs/company/{key}"), ("granted", "Exclusions granted", "int", None),
+                 ("denied", "Denied", "int", None), ("pac_given", "Given by its committee", "money", None),
+                 ("employee_given", "Given by people listing it as employer", "money", None)],
+        "min_rows": 5,
+    },
+    {
+        "slug": "tariff-who-objected",
+        "theme": R,
+        "hook": "{name} filed {objections_filed_n} objections to other companies' tariff exclusions",
+        "title": "Who fought the tariff exclusions",
+        "why": "Historical: the exclusion process ended in 2025 and these counts run from 2018 to the latest filing shown. The companies that filed the most objections to Section 232 exclusion requests, and how the requests they objected to came out.",
+        "source": DOCKETS,
+        "verb": "latest filing posted",
+        "fresh": [("tariff", {"sources": ["docket"]})],
+        "sql": """SELECT c.key, c.name, c.objections_filed, x.requests, x.denied, x.granted, c.last AS filed
+                 FROM tariff.companies c
+                 JOIN LATERAL (SELECT count(*) AS requests, count(*) FILTER (WHERE r.decision = 'denied') AS denied,
+                                      count(*) FILTER (WHERE r.decision = 'granted') AS granted
+                               FROM tariff.exclusions r WHERE r.kind = 'request' AND r.doc_id IN
+                                 (SELECT o.request_no FROM tariff.exclusions o WHERE o.objector_key = c.key AND o.kind = 'objection')) x ON true
+                 WHERE c.objections_filed >= 100 ORDER BY c.objections_filed DESC LIMIT 20""",
+        "cols": [("name", "Objector", "text", "/tariffs/company/{key}"), ("objections_filed", "Objections filed", "int", None),
+                 ("requests", "Requests objected to", "int", None), ("denied", "Of those, denied", "int", None),
+                 ("granted", "Granted anyway", "int", None)],
+        "min_rows": 5,
+    },
+    {
+        "slug": "tariff-duty-share-by-country",
+        "theme": R,
+        "hook": "Duty on imports from {name} went from {before}% of value in 2017 to {now}% in the latest 12 months",
+        "title": "Where the duty bill rose most since 2017",
+        "why": "Calculated duty as a share of the value of imports for consumption, 2017 against the latest 12 months, for the 40 largest sources.",
+        "source": "U.S. Census Bureau monthly import files",
+        "verb": "latest file released",
+        "fresh": [("tariff", {"sources": ["census"]})],
+        "sql": """WITH m AS (SELECT max(as_of) AS last FROM tariff.loads WHERE name LIKE 'imports_%'),
+                 ok AS (SELECT (SELECT count(*) FROM tariff.loads, m WHERE name LIKE 'imports_2017-%') = 12
+                           AND (SELECT count(*) FROM tariff.loads, m WHERE name LIKE 'imports_%' AND as_of > m.last - interval '12 months') = 12 AS complete),
+                 rel AS (SELECT substring(note FROM 'released (\\d{4}-\\d\\d-\\d\\d)')::date AS filed FROM tariff.loads, m
+                         WHERE name LIKE 'imports_%' AND as_of = m.last),
+                 a AS (SELECT cty, sum(duty) FILTER (WHERE month < '2018-01-01') AS d17, sum(con_val) FILTER (WHERE month < '2018-01-01') AS v17,
+                              sum(duty) FILTER (WHERE month > (SELECT last FROM m) - interval '12 months') AS d,
+                              sum(con_val) FILTER (WHERE month > (SELECT last FROM m) - interval '12 months') AS v
+                       FROM tariff.month_totals GROUP BY cty),
+                 top AS (SELECT * FROM a WHERE v > 0 AND v17 > 0 ORDER BY v DESC LIMIT 40)
+                 SELECT t.cty, c.name, round(100.0 * d17 / v17, 1) AS before, round(100.0 * d / v, 1) AS now, v AS value, d AS duty,
+                        rel.filed FROM top t JOIN tariff.countries c USING (cty) CROSS JOIN rel CROSS JOIN ok
+                 WHERE ok.complete ORDER BY (d / v - d17 / v17) DESC LIMIT 20""",
+        "cols": [("name", "Country", "text", "/tariffs/imports?country={cty}"), ("before", "Duty share, 2017 (%)", "text", None),
+                 ("now", "Duty share, latest 12 months (%)", "text", None), ("value", "Imports for consumption, 12 months", "money", None),
+                 ("duty", "Calculated duty, 12 months", "money", None)],
+        "min_rows": 5,
+    },
+]

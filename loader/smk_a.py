@@ -450,6 +450,6 @@ KINDS = [
          fallback="SELECT max(filing_date) FROM sec_formd"),
 ]
 
-STATIC = ["/care", "/devices", "/orangebook", "/trials", "/nhtsa", "/water", "/spectrum", "/sbir", "/federal-contractors", "/federal-spending/subawards", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
+STATIC = ["/tariffs", "/tariffs/rates", "/tariffs/imports", "/tariffs/special", "/tariffs/exclusions", "/care", "/devices", "/orangebook", "/trials", "/nhtsa", "/water", "/spectrum", "/sbir", "/federal-contractors", "/federal-spending/subawards", "/corporate", "/ipos", "/ipos/companies", "/ipos/filings", "/ipos/underwriters",
           "/ipos/by/year", "/ipos/by/state", "/ipos/by/industry", "/ipos/by/incorporation",
           "/federal-spending"]
