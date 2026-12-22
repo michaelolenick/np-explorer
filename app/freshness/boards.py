@@ -453,6 +453,15 @@ def record_as_of(slugs: list[str] | None = None, say=print) -> list[str]:
     return missing
 
 
+def plain_reason(reason: str) -> str:
+    """A reason without the identifiers of the held row, so like reasons count together."""
+    s = re.sub(r"\bEIN \d+: ", "", reason or NOT_CHECKED)
+    s = re.sub(r"\s*\((tax period|to )[^)]*\)", "", s)
+    s = re.sub(r"\b(adviser|charity|company|CIK) (?=\w*\d)\w+", r"the \1", s)
+    s = re.sub(r" (on|from) \d{4}-\d\d-\d\d", "", s)
+    return s
+
+
 def key_sql(a: str = "v") -> str:
     """One verdict per row: the row's identity AND its figure, so it never carries over to a changed figure."""
     parts = [f"{a}.subject_kind", f"{a}.subject_key"] + [f"coalesce({a}.{c}::text, '')" for c in

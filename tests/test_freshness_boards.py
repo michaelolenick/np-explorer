@@ -5,10 +5,11 @@ import pathlib
 
 from starlette.testclient import TestClient
 
-from app import boards, main
+from app import boards, db, main
 from app.freshness import boards as gate
 
 client = TestClient(main.app)
+db.pool.open(wait=True)
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
@@ -38,3 +39,5 @@ def test_the_checking_job_reads_a_board():
     assert ok + sum(why.values()) >= 3
     ok, why = gate.check_top("org", dry_run=True)
     assert ok + sum(why.values()) > 0
+    ok, why = gate.check_board(boards.BY_SLUG["census-pay-vs-income"], top=3, dry_run=True)    # a held board: reasons
+    assert ok == 0 and why
