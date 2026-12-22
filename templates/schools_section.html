@@ -9,11 +9,12 @@
 {% include "_school_find.html" %}
 {% if sl_summary %}{% include "_sl_summary.html" %}{% endif %}
 
+{% if items %}<p class="note-big board-notice" role="note">{{ notice_text }}</p>{% endif %}
 <ol class="board-list">
 {% for s, top in items %}
 <li>
 <a class="name" href="{{ s.href }}">{{ s.title }}</a>{% if s.subtitle %} <span class="muted">&ldquo;{{ s.subtitle }}&rdquo;</span>{% endif %}<br>
-{{ s.definition }}
+{{ s.definition }}<br><span class="muted board-as-of">{{ board_notice(s.board).as_of }}</span>
 {%- if top %}<br>Top: {% for r in top %}{% if r.url %}<a href="{{ r.url }}">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %} <span class="muted">{{ r.value }}{% if r.extra %} ({{ r.extra }}){% endif %}{% if r.year %}, {{ r.year }}{% endif %}</span>{% if not loop.last %}; {% endif %}{% endfor %}
 {%- else %}<br><span class="muted">Being built.</span>{% endif %}
 </li>

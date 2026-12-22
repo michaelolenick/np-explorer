@@ -48,6 +48,8 @@ templates = Jinja2Templates(directory=ROOT / "templates")
 templates.env.auto_reload = False
 templates.env.filters.update(FILTERS)
 cite.install(templates.env)
+from app.freshness.boards import NOTICE as _NOTICE, notice as _board_notice  # noqa: E402
+templates.env.globals.update(board_notice=_board_notice, notice_text=_NOTICE)     # every leaderboard: data date and notice
 # Five example questions under the home page's search box (each runs when clicked).
 NL_EXAMPLES_HOME = ["Who runs the Workforce Incubator Foundation?", "Highest-paid hospital executives in Ohio in 2022",
                     "Charities in Austin, Texas", "Who did the Gates Foundation give money to?",
@@ -2033,10 +2035,10 @@ def daily_index(request: Request):
 def insight_page(request: Request, slug: str):
     """One home-page insight: the stored result of its query (app/insights.py), every entity linked."""
     from app import insights
-    run = insights.get_run(slug)
-    if not run:
+    run = insights.get_run(slug, cleared_only=False)
+    if not run or not (run["cleared"] or run.get("held") or run.get("ok")):
         raise HTTPException(404)
-    heads, body = insights.page_rows(run)
+    heads, body = insights.page_rows(run) if run["cleared"] else ([], [])
     return render(request, "insight.html", run=run, heads=heads, body=body, page_path=f"/insight/{slug}")
 # === END today block ===
 

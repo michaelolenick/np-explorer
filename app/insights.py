@@ -28,7 +28,7 @@ import pkgutil
 import re
 import time
 
-from app import db
+from app import db, freshness
 
 log = logging.getLogger("np.insights")
 
@@ -88,42 +88,81 @@ def hook_for(ins: dict, rows: list[dict]) -> str:
             r[k + "_n"] = f"{v:,.0f}"
     r["n"] = len(rows)
     text = ins["hook"].format_map(r)
+    text = re.sub(r"\b1 (owner|investor|employee)s\b", r"1 \1", text)
     return re.sub(r"\s+", " ", text).strip()
+
+
+def query(ins: dict) -> list[dict]:
+    sql = ins["sql"].strip().rstrip(";")
+    if not re.match(r"(?is)^(with|select)\b", sql):
+        raise ValueError("not a SELECT")
+    with db.conn() as conn:
+        with conn.transaction():
+            conn.execute("SET TRANSACTION READ ONLY")
+            conn.execute(f"SET LOCAL statement_timeout = {int(TIMEOUT_MS)}")
+            rows = conn.execute(sql).fetchall()
+    return [{k: _clean(v) for k, v in dict(r).items()} for r in rows][:MAX_ROWS]
+
+
+def cleared_rows(ins: dict) -> freshness.Cleared:
+    """The insight's rows after the freshness gate. A family that loads newer filings while checking (Form ADV) gets
+    one rerun of the query, so the newer figures are used rather than dropped."""
+    def once():
+        return freshness.gate(query(ins), source=ins.get("source", ""), checks=ins.get("fresh") or [],
+                              verb=ins.get("verb", "filed"))
+    got = once()
+    if got.held and any(name == "adv" for name, _ in ins.get("fresh") or []):
+        from loader import adv_current
+        adv_current.refresh_views()
+        got = once()
+    return got
 
 
 def run_one(ins: dict, store: bool = True) -> dict:
     """Run one insight. {ok, n, rows, hook, error, seconds}. A failed or thin insight is stored with ok = false."""
     t0 = time.time()
-    res = {"slug": ins["slug"], "ok": False, "n": 0, "rows": [], "hook": None, "error": None}
+    res = {"slug": ins["slug"], "ok": False, "n": 0, "rows": [], "hook": None, "error": None, "held": None}
     try:
-        sql = ins["sql"].strip().rstrip(";")
-        if not re.match(r"(?is)^(with|select)\b", sql):
-            raise ValueError("not a SELECT")
-        with db.conn() as conn:
-            with conn.transaction():
-                conn.execute("SET TRANSACTION READ ONLY")
-                conn.execute(f"SET LOCAL statement_timeout = {int(TIMEOUT_MS)}")
-                rows = conn.execute(sql).fetchall()
-        rows = [{k: _clean(v) for k, v in dict(r).items()} for r in rows][:MAX_ROWS]
+        if ins.get("held"):                       # declared unverifiable: never run, never published
+            res["held"] = res["error"] = ins["held"]
+            raise freshness.Held(ins["held"])
+        got = cleared_rows(ins)
+        rows = got.rows
         res["n"], res["rows"] = len(rows), rows
+        if got.held:
+            why = got.held[0][1]
+            if store:
+                freshness.record_hold("insight", ins["slug"], f"{len(got.held)} row(s) held: {why}",
+                                      str(got.held[0][0].get(ins["cols"][0][0], "")))
         if len(rows) >= ins.get("min_rows", MIN_ROWS):
-            res["hook"] = hook_for(ins, rows)
-            res["ok"] = bool(res["hook"])
+            res["hook"] = f"{hook_for(ins, rows)} ({rows[0]['cite']})"
+            res["ok"] = True
+        elif got.held:
+            res["held"] = res["error"] = f"held: {got.held[0][1]}"
         else:
             res["error"] = f"only {len(rows)} rows"
+    except freshness.Held as e:
+        if store:
+            freshness.record_hold("insight", ins["slug"], str(e))
     except Exception as e:  # noqa: BLE001 - one bad query never stops the night
         res["error"] = f"{type(e).__name__}: {str(e)[:300]}"
+        res["held"] = "held: the source check could not be run"
+        log.exception("insight %s", ins["slug"])
     res["seconds"] = round(time.time() - t0, 1)
     if store:
+        cols = [list(c) for c in ins["cols"]] + [["cite", "Source and date", "text", None]]
         with db.conn() as conn:
-            conn.execute("""INSERT INTO insight_runs (slug, theme, title, hook, why, cols, rows, n, ok, error, ran, seconds)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), %s)
+            _columns(conn)
+            conn.execute("""INSERT INTO insight_runs (slug, theme, title, hook, why, cols, rows, n, ok, error, ran, seconds, held,
+                                                      checked)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), %s, %s, now())
                             ON CONFLICT (slug) DO UPDATE SET theme=excluded.theme, title=excluded.title,
                               hook=excluded.hook, why=excluded.why, cols=excluded.cols, rows=excluded.rows, n=excluded.n,
-                              ok=excluded.ok, error=excluded.error, ran=excluded.ran, seconds=excluded.seconds""",
+                              ok=excluded.ok, error=excluded.error, ran=excluded.ran, seconds=excluded.seconds,
+                              held=excluded.held, checked=excluded.checked""",
                          (ins["slug"], ins.get("theme"), ins.get("title") or ins["slug"], res["hook"], ins.get("why"),
-                          json.dumps([list(c) for c in ins["cols"]]), json.dumps(res["rows"], default=str),
-                          res["n"], res["ok"], res["error"], res["seconds"]))
+                          json.dumps(cols), json.dumps(res["rows"], default=str),
+                          res["n"], res["ok"], res["error"], res["seconds"], res["held"]))
     return res
 
 
@@ -140,13 +179,55 @@ def run_all(only: list[str] | None = None, status=log.info, store: bool = True) 
     return out
 
 
-def get_run(slug: str) -> dict | None:
+_COLUMNS_DONE = False
+
+
+def _columns(conn) -> None:
+    global _COLUMNS_DONE
+    if not _COLUMNS_DONE:
+        have = conn.execute("""SELECT count(*) AS n FROM information_schema.columns WHERE table_name = 'insight_runs'
+                               AND column_name IN ('held', 'checked')""").fetchone()
+        if (have["n"] if isinstance(have, dict) else have[0]) < 2:
+            conn.execute("ALTER TABLE insight_runs ADD COLUMN IF NOT EXISTS held text, "
+                         "ADD COLUMN IF NOT EXISTS checked timestamptz")
+        _COLUMNS_DONE = True
+
+
+CLEAR_HOURS = 6
+
+
+def get_run(slug: str, cleared_only: bool = True) -> dict | None:
+    """A stored run. cleared_only (every publisher): it passed the gate within the last CLEAR_HOURS. The insight page
+    passes False to show the hold notice (and never the rows) for one that didn't."""
     try:
         with db.conn() as conn:
-            r = conn.execute("SELECT * FROM insight_runs WHERE slug = %s AND ok", (slug,)).fetchone()
-    except Exception:  # noqa: BLE001
+            r = conn.execute("""SELECT *, ok AND checked > now() - make_interval(hours => %s) AS cleared
+                                FROM insight_runs WHERE slug = %s""", (CLEAR_HOURS, slug)).fetchone()
+    except Exception:  # noqa: BLE001 - including a table without the gate's columns: nothing is cleared
         return None
-    return dict(r) if r else None
+    if not r or (cleared_only and not r["cleared"]):
+        return None
+    return dict(r)
+
+
+def cleared_hooks(slugs: list[str]) -> dict[str, str]:
+    """{slug: current hook} for the slugs that may be published now. Anything missing is held."""
+    out = {}
+    for slug in set(slugs):
+        run = get_run(slug)
+        if run:
+            out[slug] = run["hook"]
+    return out
+
+
+def verify(slugs: list[str], status=log.info) -> dict[str, str]:
+    """Check the sources again, right before publishing: reruns each insight through the gate, then cleared_hooks."""
+    by = {i["slug"]: i for i in load_all()}
+    for slug in dict.fromkeys(slugs):
+        if slug in by:
+            r = run_one(by[slug])
+            status(f"freshness: {slug}: {'cleared' if r['ok'] else r['held'] or r['error']}")
+    return cleared_hooks(slugs)
 
 
 def link_for(link: str | None, row: dict) -> str | None:
@@ -196,7 +277,7 @@ def build_pool(pool: dt.date, status=log.info) -> int:
             conn.execute("DELETE FROM home_ideas WHERE pool = %s", (pool,))
             for r in ok:
                 conn.execute("INSERT INTO home_ideas (question, intent, pool) VALUES (%s, %s, %s)",
-                             (r["hook"][:200], json.dumps({"intent": "insight", "slug": r["slug"], "theme": r["theme"],
+                             (r["hook"], json.dumps({"intent": "insight", "slug": r["slug"], "theme": r["theme"],
                                                           "domain": r["domain"]}), pool))
     status(f"insights: {len(ok)} of {len(results)} in tonight's pool")
     return len(ok)
@@ -210,6 +291,8 @@ if __name__ == "__main__":
         for r in run_all(args[1:] or None, status=print, store=True):
             if r["rows"]:
                 print("    sample:", json.dumps(r["rows"][0], default=str)[:300])
+    elif args == ["check"]:                       # cron, every 4 hours: ask the sources again (app/freshness)
+        run_all(status=print)
     elif args == ["list"]:
         for i in load_all():
             print(i["domain"], i["slug"])

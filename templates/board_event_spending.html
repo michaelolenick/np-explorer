@@ -17,6 +17,7 @@
 {% if school_crumb %}<p class="crumbs"><a href="/schools">Schools</a>{% if school_crumb[1] != "/schools" %} &rsaquo; <a href="{{ school_crumb[1] }}">{{ school_crumb[0] }}</a>{% endif %}</p>
 {%- else %}<p class="crumbs"><a href="/boards">Leaderboards</a>{% if group %} &rsaquo; <a href="/boards/{{ group_boards[0].slug }}">{{ group.title }}</a>{% endif %}</p>{% endif %}
 <h1>{{ board.title }}</h1>
+{% set notice_slug = board.slug %}{% include "_board_notice.html" %}
 <p class="board-subtitle">&ldquo;{{ board.subtitle }}&rdquo;</p>
 {% with cite_kind="board" %}{% include "_cite.html" %}{% endwith %}
 {%- if group %}

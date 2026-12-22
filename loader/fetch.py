@@ -62,6 +62,8 @@ HOSTS: dict[str, dict] = {
     # SEC fair access: max 10 requests/second, declared User-Agent. One at a time at ~7/s stays well under it.
     "www.sec.gov": {"interval": 0.15, "note": "SEC fair-access policy: <= 10 req/s with a declared UA"},
     "data.sec.gov": {"interval": 0.15, "note": "SEC fair-access policy"},
+    "api.adviserinfo.sec.gov": {"interval": 0.5, "note": "IAPD: SEC fair access, well under 10 req/s with a declared UA"},
+    "reports.adviserinfo.sec.gov": {"interval": 1.0, "note": "IAPD filing PDFs: one at a time"},
     "efts.sec.gov": {"interval": 0.15, "note": "SEC fair-access policy"},
     "api.fda.gov": {"interval": 0.5, "note": "openFDA: 240 requests/min without a key"},
     "download.open.fda.gov": {"interval": 2.0},

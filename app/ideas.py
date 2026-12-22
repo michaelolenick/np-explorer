@@ -467,8 +467,10 @@ def more_ids(seen: list[int]) -> list[int]:
     return _pool_ids(seen, want) if want > 0 else []
 
 
-def fetch(ids: list[int]) -> list[dict]:
-    """[{id, question, url}] for these ids, in the same order."""
+def fetch(ids: list[int], publish: bool = False) -> list[dict]:
+    """[{id, question, url}] for these ids, in the same order. The freshness gate (app/freshness): an insight's text is
+    its current, checked hook; one that is not cleared reads "Held ..." on the site, and with publish=True (anything
+    that sends or posts) it is left out, as is any find with no source check."""
     if not ids:
         return []
     try:
@@ -481,8 +483,28 @@ def fetch(ids: list[int]) -> list[dict]:
         if r["intent"].get("intent") == "insight":                      # app/insights.py: the stored result page
             return "/insight/" + r["intent"]["slug"]
         return ask.edit_url(r["intent"]) + "&" + urlencode({"q": r["question"]})
-    return [{"id": i, "question": rows[i]["question"], "theme": theme(rows[i]["intent"]), "url": url(rows[i])}
-            for i in ids if i in rows]
+    from app import insights
+    cleared = insights.cleared_hooks([r["intent"].get("slug") for r in rows.values() if r["intent"].get("intent") == "insight"])
+    titles = {i["slug"]: i["title"] for i in insights.load_all()}
+    out = []
+    for i in ids:
+        r = rows.get(i)
+        if not r:
+            continue
+        text = r["question"]
+        if r["intent"].get("intent") == "insight":
+            slug = r["intent"]["slug"]
+            if slug in cleared:
+                note = re.search(r"Corrected .*$", text)          # an archive correction stays with its entry
+                text = cleared[slug] + (f". {note.group(0)}" if note else "")
+            elif publish:
+                continue
+            else:
+                text = f"Held until its sources are checked: {titles.get(slug, slug)}"
+        elif publish:
+            continue
+        out.append({"id": i, "question": text, "theme": theme(r["intent"]), "url": url(r)})
+    return out
 
 
 _STOP = {"the", "a", "an", "of", "in", "at", "and", "or", "for", "to", "who", "what", "which", "how", "is", "are",

@@ -26,6 +26,8 @@ def test_post_format_and_escaping(monkeypatch):
          "line": "The Smithsonian's biggest funder gave $12.5 million"},
         {"id": 2, "question": "Q2", "url": "/today", "line": "Line two (with parens)"},
         {"id": 3, "question": "Q3", "url": "/ask?intent=x", "line": "Line three"}]}
+    for x in d["items"]:
+        x["cite"] = "Form 990, filed May 1, 2026"
     d["items"][0]["detail"] = "Detail: the Smithsonian's largest funder, across the filings."
     text, comment = linkedin.render_post(d)
     # The post: FIRST_LINE, then the findings at once, one line each; no intro or hook. The comment: link, then each finding with detail and link.
@@ -36,7 +38,7 @@ def test_post_format_and_escaping(monkeypatch):
     assert text.rstrip().split("\n")[-1].startswith("#PublicRecords #OpenData")
     first, *rest = comment.split("\n\n")
     assert first.startswith(linkedin.SITE_URL + "/?utm_source=linkedin") and len(rest) == 3
-    assert rest[0].startswith("1. The Smithsonian's biggest funder gave $12.5 million\nDetail: the Smithsonian")
+    assert rest[0].startswith("1. The Smithsonian's biggest funder gave $12.5 million (Form 990, filed May 1, 2026)\nDetail: the Smithsonian")
     assert "Who funds the Smithsonian? " + linkedin.SITE_URL + "/ask?intent=funders_of" in rest[0]
     assert "utm_source=linkedin&utm_medium=social&utm_campaign=daily" in rest[0]
     assert linkedin.little_text("Line two (with parens) #1 @x") == "Line two \\(with parens\\) \\#1 \\@x"
@@ -144,6 +146,9 @@ alerts: list[str] = []
 def _posting(monkeypatch, row, sent_minutes_ago, last_run=False):
     calls, saved = [], {}
     alerts.clear()
+    if row:                                            # a draft whose one item passes the freshness gate
+        row.setdefault("items", [{"slug": "s", "cite": "c", "question": "q", "line": "one"}])
+    monkeypatch.setattr("app.insights.verify", lambda slugs, status=None: {"s": "q"})
     monkeypatch.setattr(linkedin, "_row", lambda day: row)
     monkeypatch.setattr(linkedin, "in_review", lambda day=None: True)
     monkeypatch.setattr(linkedin, "draft_sent_at", lambda day=None: None if sent_minutes_ago is None else

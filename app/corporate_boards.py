@@ -63,13 +63,16 @@ def _adv_shrinking() -> str:
     lowest value reported in a later year."""
     from app.boards import _ranked_by_org, norm_sql
     inner = f"""
-        WITH y AS (SELECT DISTINCT ON (fund_id, year) fund_id, year, gav, owners, fund_name, crd, fund_type, state
-                   FROM adv_funds WHERE gav IS NOT NULL AND gav < 250e9 AND fund_id IS NOT NULL ORDER BY fund_id, year, gav DESC),
+        WITH y AS (SELECT DISTINCT ON (fund_id, year) fund_id, year, gav, owners, fund_name, crd, fund_type, state, filed
+                   FROM adv_fund_years WHERE gav IS NOT NULL AND gav < 250e9 AND fund_id IS NOT NULL
+                   ORDER BY fund_id, year, filed DESC, gav DESC),
+             z AS (SELECT DISTINCT ON (fund_id) fund_id, crd, filed FROM y ORDER BY fund_id, year DESC),
              r AS (SELECT y.*, row_number() OVER (PARTITION BY fund_id ORDER BY gav DESC, year) AS rn FROM y),
              p AS (SELECT fund_id, max(year) FILTER (WHERE rn = 1) AS peak_year, max(gav) FILTER (WHERE rn = 1) AS peak,
-                          max(owners) FILTER (WHERE rn = 1) AS peak_owners, max(gav) FILTER (WHERE rn = 2) AS second
+                          max(owners) FILTER (WHERE rn = 1) AS peak_owners,
+                          max(filed) FILTER (WHERE rn = 1) AS peak_filed, max(gav) FILTER (WHERE rn = 2) AS second
                    FROM r WHERE rn <= 2 GROUP BY fund_id HAVING max(gav) FILTER (WHERE rn = 1) >= 5000000),
-             l AS (SELECT DISTINCT ON (y.fund_id) y.*, p.peak_year, p.peak, p.peak_owners, p.second
+             l AS (SELECT DISTINCT ON (y.fund_id) y.*, p.peak_year, p.peak, p.peak_owners, p.peak_filed, p.second
                    FROM y JOIN p USING (fund_id) WHERE y.year > p.peak_year ORDER BY y.fund_id, y.gav, y.year DESC),
              a AS (SELECT DISTINCT ON (crd) crd, coalesce(business_name, legal_name) AS adviser FROM adv_filings
                    WHERE crd IS NOT NULL ORDER BY crd, submitted DESC NULLS LAST)
@@ -79,8 +82,9 @@ def _adv_shrinking() -> str:
                l.year AS tax_year, NULL::bigint AS filing_id, NULL::bigint AS object_id, round(100 * (l.peak - l.gav) / l.peak, 1) AS value,
                (l.peak - l.gav) AS drop, l.peak, l.peak_year, l.gav AS low,
                l.peak_owners, l.owners AS low_owners, l.fund_type,
-               'https://adviserinfo.sec.gov/firm/summary/' || l.crd AS source_url
-        FROM l LEFT JOIN a ON a.crd = l.crd
+               'https://adviserinfo.sec.gov/firm/summary/' || z.crd AS source_url,
+               z.crd, z.filed, l.peak_filed, l.filed AS low_filed
+        FROM l JOIN z ON z.fund_id = l.fund_id LEFT JOIN a ON a.crd = z.crd
         WHERE l.gav < l.peak * 0.99 
           AND coalesce(l.second, 0) >= l.peak / 10
           AND NOT (l.gav > 0 AND (l.gav * 1000 BETWEEN l.peak / 2 AND l.peak * 2
@@ -367,10 +371,11 @@ def corporate_boards() -> list:
               _adv_shrinking(), Column("value", "Drop from peak", "pct"),
               [Column("drop", "Dollar drop", "money"), Column("peak", "Peak value", "money"),
                Column("peak_year", "Peak year"), Column("low", "Later low", "money"),
-               Column("peak_owners", "Investors at peak", "num?"), Column("low_owners", "Investors later", "num?")],
+               Column("peak_owners", "Investors at peak", "num?"), Column("low_owners", "Investors later", "num?"),
+               Column("peak_filed", "Peak value filed"), Column("low_filed", "Low value filed")],
               ["Form ADV shows fund size, not distributions: a fund returning money to investors as it winds down "
                "shrinks just like one whose investments lost value."],
-              year_label="Year of the low", org_label="Adviser", unit="fund", **kw),
+              year_label="Year of the low", org_label="Adviser", unit="fund", view_name="board_sec_adv_shrinking_now", **kw),
         Board("sec-ceo-pay", "Highest-paid CEOs", "Corner Office",
               "Public companies whose principal executive officer had the highest total compensation, from the "
               "pay-versus-performance table in the proxy statement.",

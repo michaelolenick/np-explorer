@@ -68,7 +68,7 @@ def test_single_opt_in_welcome_send_once_then_unsubscribe(fake_postmark, monkeyp
     with db.conn() as conn:
         assert conn.execute("SELECT status FROM idea_subscribers WHERE email = %s", (email,)).fetchone()["status"] == "active"
     assert reporters.signup(email, "home") and len(fake_postmark) == 1        # a repeat sends nothing
-    monkeypatch.setattr(reporters, "_pool", lambda day: POOL)
+    monkeypatch.setattr(reporters, "_pool", lambda day, check=False: POOL)
     assert reporters.send_daily(only=email, status=lambda *_: None) == 1
     assert fake_postmark[-1][1][0]["MessageStream"] == "broadcast"
     assert reporters.send_daily(only=email, status=lambda *_: None) == 0       # once a day
@@ -163,7 +163,7 @@ def test_unsubscribe_appears_once_per_email():
 def test_daily_send_has_one_unsubscribe_link_postmarks_and_real_site_links(monkeypatch, sub_cleanup):
     sent = []
     monkeypatch.setattr(reporters, "_postmark", lambda path, payload: sent.append((path, payload)) or (200, [{"ErrorCode": 0} for _ in payload]))
-    monkeypatch.setattr(reporters, "_pool", lambda day: POOL)
+    monkeypatch.setattr(reporters, "_pool", lambda day, check=False: POOL)
     db.pool.open(wait=True)
     email = sub_cleanup(f"test-{uuid.uuid4().hex[:10]}@example.com")
     with db.conn() as conn:

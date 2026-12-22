@@ -26,3 +26,5 @@ python-docx==1.2.0           # 2026-11-12: DOCX text and tables (app/space_extra
 xlrd==2.0.2                  # 2026-11-12: old .xls workbooks (app/space_extract.py)
 mwparserfromhell==0.7.2      # 2026-11-14: wikitext to plain text for the Wikipedia leads (loader/wikipedia.py)
 email-validator==2.4.0   # 2026-12-03: every address box (app/emailcheck.py)
+pypdfium2==5.14.0  # 2026-12-22: loader/adv_current.py (current Form ADV filings)
+pillow==13.0.0

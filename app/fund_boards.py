@@ -16,14 +16,12 @@ SOURCE = ("From SEC Form ADV data (Schedule D section 7.B.1, the private funds r
           "reporting advisers, November 2011 through the latest SEC file), the adviser's latest filing in each year. "
           "Gross asset value, investor counts and minimums are what the adviser reports and are not audited. A year "
           "over $250 billion for one fund is an entry error and is left out.")
-# The latest year of every fund, with its adviser's name. MATERIALIZED: without it the planner guesses one row after
-# a filter on owners or min_investment and nests a re-sort of adv_filings inside the join (a build that ran for hours).
+# Every fund with its current figures (loader/adv_current.py: the adviser's current filing on IAPD where it is newer
+# than the SEC's bulk files) and the date of the filing each row comes from. MATERIALIZED: without it the planner
+# guesses one row after a filter and nests a re-sort of adv_filings inside the join (a build that ran for hours).
 LATEST = """
-        WITH y AS MATERIALIZED (SELECT DISTINCT ON (fund_id, year) fund_id, year, gav, owners, min_investment, fund_name, crd, fund_type,
-                          state, country, master_fund, feeder_fund
-                   FROM adv_funds WHERE fund_id IS NOT NULL AND fund_name IS NOT NULL AND gav IS NOT NULL AND gav < 250e9
-                   ORDER BY fund_id, year DESC, gav DESC),
-             l AS MATERIALIZED (SELECT DISTINCT ON (fund_id) * FROM y ORDER BY fund_id, year DESC),
+        WITH l AS MATERIALIZED (SELECT * FROM adv_funds_now
+                   WHERE fund_id IS NOT NULL AND fund_name IS NOT NULL AND gav IS NOT NULL AND gav < 250e9),
              a AS MATERIALIZED (SELECT DISTINCT ON (crd) crd, coalesce(business_name, legal_name) AS adviser FROM adv_filings
                    WHERE crd IS NOT NULL ORDER BY crd, submitted DESC NULLS LAST)"""
 
@@ -38,7 +36,7 @@ def _funds(value: str, where: str, extra: str = "", joins: str = "", ctes: str =
                NULL::text AS match, NULL::text AS ein, a.adviser AS org_name, l.state, 'ADV'::text AS form_type,
                l.year AS tax_year, NULL::bigint AS filing_id, NULL::bigint AS object_id, ({value})::numeric AS value,
                NULL::text AS org_url, 'https://adviserinfo.sec.gov/firm/summary/' || l.crd AS source_url,
-               l.gav, l.owners, l.min_investment, l.fund_type, l.country,
+               l.gav, l.owners, l.min_investment, l.fund_type, l.country, l.crd, l.filed,
                CASE WHEN l.feeder_fund THEN 'Feeder' WHEN l.master_fund THEN 'Master' END AS structure{extra}
         FROM l LEFT JOIN a ON a.crd = l.crd {joins}
         WHERE {where}"""
@@ -46,32 +44,44 @@ def _funds(value: str, where: str, extra: str = "", joins: str = "", ctes: str =
 
 
 GROWTH = """,
-             f AS MATERIALIZED (SELECT DISTINCT ON (fund_id) fund_id, year AS first_year, gav AS first_gav FROM y
-                   WHERE gav >= 5000000 ORDER BY fund_id, year)"""
+             f AS MATERIALIZED (SELECT DISTINCT ON (fund_id) fund_id, year AS first_year, gav AS first_gav, filed AS first_filed
+                   FROM adv_fund_years WHERE gav >= 5000000 AND gav < 250e9 ORDER BY fund_id, year, filed)"""
 PENSIONS = """,
              c AS (SELECT DISTINCT ON (pension, fund_name) * FROM pension_commitments ORDER BY pension, fund_name, as_of DESC),
              p AS MATERIALIZED (SELECT m.key AS fund_id, sum(c.committed) AS committed, string_agg(DISTINCT c.pension, ', ') AS pensions,
-                          max(c.net_irr) AS net_irr, max(c.vintage) AS vintage
+                          max(c.net_irr) AS net_irr, max(c.vintage) AS vintage, max(c.as_of) AS pension_as_of
                    FROM pension_fund_matches m JOIN c ON c.pension = m.pension AND c.fund_name = m.fund_name
                    WHERE m.kind = 'adv' AND m.confidence <> 'low' GROUP BY 1)"""
 
 
 def _advisers() -> str:
-    """One row per adviser (CRD): the private fund assets on its latest filing."""
+    """One row per adviser (CRD): the private fund assets on its current filing. Where the current filing was read
+    from IAPD (adv_current), its funds are summed and its date is the filing's; Regulatory AUM and employees from an
+    older filing are then left blank."""
     from app.boards import _ranked_by_org, norm_sql
     inner = f"""
+        WITH cur AS (SELECT a.crd, a.loaded_filed AS filed, count(c.fund_id)::int AS funds, sum(c.gav) AS assets
+                     FROM adv_current_advisers a LEFT JOIN adv_current_funds c ON c.crd = a.crd
+                     WHERE a.status = 'ok' GROUP BY 1, 2)
         SELECT 'adviser'::text AS subject_kind, f.crd AS subject_key, coalesce(f.business_name, f.legal_name) AS subject_name,
                {norm_sql('coalesce(f.business_name, f.legal_name)')} AS subject_norm, NULL::text AS subject_url,
                NULL::text AS match, NULL::text AS ein,
                CASE f.kind WHEN 'ERA' THEN 'Exempt reporting adviser' ELSE 'Registered adviser' END AS org_name,
-               f.state, 'ADV'::text AS form_type, f.year AS tax_year, NULL::bigint AS filing_id, NULL::bigint AS object_id,
-               f.private_fund_assets AS value, NULL::text AS org_url,
+               f.state, 'ADV'::text AS form_type, extract(year FROM coalesce(cur.filed, f.submitted))::int AS tax_year,
+               NULL::bigint AS filing_id, NULL::bigint AS object_id,
+               CASE WHEN cur.crd IS NULL THEN f.private_fund_assets ELSE cur.assets END AS value, NULL::text AS org_url,
                'https://adviserinfo.sec.gov/firm/summary/' || f.crd AS source_url,
-               f.private_funds, f.aum, f.employees, f.city, f.submitted
+               CASE WHEN cur.crd IS NULL THEN f.private_funds ELSE cur.funds END AS private_funds,
+               CASE WHEN cur.crd IS NULL OR f.submitted = cur.filed THEN f.aum END AS aum,
+               CASE WHEN cur.crd IS NULL OR f.submitted = cur.filed THEN f.employees END AS employees,
+               f.city, coalesce(cur.filed, f.submitted) AS submitted, f.crd, coalesce(cur.filed, f.submitted) AS filed
         FROM (SELECT DISTINCT ON (crd) * FROM adv_filings
-              WHERE crd IS NOT NULL AND coalesce(business_name, legal_name) IS NOT NULL AND private_fund_assets > 0
+              WHERE crd IS NOT NULL AND coalesce(business_name, legal_name) IS NOT NULL
               ORDER BY crd, submitted DESC NULLS LAST, filing_id DESC) f
-        WHERE f.private_fund_assets < 5e12"""
+        LEFT JOIN cur ON cur.crd = f.crd
+        WHERE CASE WHEN cur.crd IS NULL THEN f.private_fund_assets ELSE cur.assets END > 0
+          AND CASE WHEN cur.crd IS NULL THEN f.private_fund_assets ELSE cur.assets END < 5e12
+          AND NOT EXISTS (SELECT 1 FROM adv_current_advisers g WHERE g.crd = f.crd AND g.status = 'gone')"""
     return _ranked_by_org(inner, "value DESC, private_funds DESC, subject_key")
 
 
@@ -85,7 +95,7 @@ def fund_boards() -> list:
               filters=[BoardFilter("type", "Fund type", "fund_type", all_label="All fund types")])
     base = [Column("gav", "Gross asset value", "money"), Column("fund_type", "Fund type"), Column("owners", "Investors", "num?"),
             Column("min_investment", "Minimum investment", "money?"), Column("structure", "Structure"), Column("country", "Country")]
-    return [
+    out = [
         Board("sec-adv-biggest-funds", "Biggest private funds", "The Whales",
               "Hedge, private equity, venture, real estate and other private funds with the highest gross asset value "
               "their advisers report on Form ADV, each fund's latest year on file.",
@@ -105,11 +115,11 @@ def fund_boards() -> list:
                      "l.year > f.first_year AND l.gav >= f.first_gav * 2 "
                      "AND NOT (l.gav BETWEEN f.first_gav * 500 AND f.first_gav * 2000 "
                      "OR l.gav BETWEEN f.first_gav * 500000 AND f.first_gav * 2000000)",
-                     ", f.first_gav, f.first_year, l.gav - f.first_gav AS rise", "JOIN f ON f.fund_id = l.fund_id", GROWTH,
+                     ", f.first_gav, f.first_year, f.first_filed, l.gav - f.first_gav AS rise", "JOIN f ON f.fund_id = l.fund_id", GROWTH,
                      "value DESC, rise DESC, subject_key"),
               Column("value", "Rise from first year", "pct"),
               [Column("rise", "Dollar rise", "money"), Column("first_gav", "First value", "money"),
-               Column("first_year", "First year", "year"), base[0], base[1], base[2]],
+               Column("first_year", "First year", "year"), Column("first_filed", "First value filed"), base[0], base[1], base[2]],
               ["New money raised and gains in the holdings both raise gross asset value; the filing doesn't say which."],
               **kw),
         Board("sec-adv-most-investors", "Private funds with the most investors", "The Crowd",
@@ -148,13 +158,17 @@ def fund_boards() -> list:
               f"Value = capital committed by CalPERS and CalSTRS (each pension's latest fund-by-fund private equity "
               f"report) to the fund, for matches of medium or high confidence. Net IRR is the pension's since-inception "
               f"figure net of fees (the higher one when both pensions report). {SOURCE}",
-              _funds("p.committed", "p.committed > 0", ", p.pensions, p.net_irr, p.vintage", "JOIN p ON p.fund_id = l.fund_id", PENSIONS),
+              _funds("p.committed", "p.committed > 0", ", p.pensions, p.net_irr, p.vintage, p.pension_as_of", "JOIN p ON p.fund_id = l.fund_id", PENSIONS),
               Column("value", "Pension commitments", "money"),
-              [Column("pensions", "Pensions"), Column("net_irr", "Net IRR", "pct?"), Column("vintage", "Vintage", "year"),
+              [Column("pensions", "Pensions"), Column("net_irr", "Net IRR", "pct?"), Column("vintage", "Vintage", "year"), Column("pension_as_of", "Pension report as of"),
                base[0], base[1], base[2]],
               ["The Form ADV value is the whole fund; the pension's commitment is one slice of it."],
               **{**kw, "filters": []}),
     ]
+
+    for b in out:
+        b.view_name = "board_" + b.slug.replace("-", "_") + "_now"
+    return out
 
 
 ALTERNATIVES = {

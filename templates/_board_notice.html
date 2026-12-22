@@ -1,0 +1,4 @@
+{#- Owner, 2026-12-22: every leaderboard shows its data date, and the notice until its rows are checked. -#}
+{% set bn = board_notice(notice_slug) %}
+{% if bn.text %}<p class="note-big board-notice" role="note">{{ bn.text }}</p>{% endif %}
+<p class="board-as-of"><strong>{{ bn.as_of }}</strong></p>
