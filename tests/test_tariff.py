@@ -64,3 +64,46 @@ def test_front_page_links_tariffs():
     html = open("templates/index.html").read()
     for path in ("/tariffs", "/tariffs/rates", "/tariffs/imports", "/tariffs/special", "/tariffs/exclusions"):
         assert f'"{path}"' in html
+
+
+def test_hts_insights_hold_when_the_verified_file_is_old(monkeypatch):
+    import datetime as dt
+
+    class C:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, *a):
+            class R:
+                def fetchone(self):
+                    return {"as_of": dt.date(2026, 12, 22), "note": "verified: downloaded"}
+            return R()
+    monkeypatch.setattr(fresh.db, "conn", lambda: C())
+    monkeypatch.setattr(fresh, "_today", lambda: dt.date(2027, 3, 1))
+    assert "newer revision" in fresh.check([{"code": "01012100", "general": "Free"}], {"sources": ["hts"]})[0]
+
+
+def test_chapter99_note_lists_are_read_with_their_headings():
+    text = """                                   SUBCHAPTER III
+20. (a)   For the purposes of heading 9903.88.01, products of China pay more.
+   (b)    Heading 9903.88.01 applies to all products of China classified in the following 8-digit subheadings, except
+          products granted an exclusion in heading 9903.88.05.
+                   2845.90.01         8401.10.00
+37.
+   (a)    Headings 9903.76.01-9903.76.02 apply to the following articles:
+                   4403               4407.11.00
+"""
+    rows = tariff.parse_notes(text)
+    got = {(r[0], r[4]): r[2] for r in rows}
+    assert got[("20", "28459001")] == ["9903.88.01"]
+    assert got[("37", "44071100")] == ["9903.76.01", "9903.76.02"]
+
+
+def test_annual_rates_read_both_file_layouts():
+    old = "hts8|brief_description|mfn_text_rate\n01012100|Horses|Free\n"
+    new = 'hts8,brief_description,mfn_text_rate\n"01012100","Horses, live","Free"\n'
+    assert [r[1:4] for r in tariff.annual_rows(2016, old)] == [("01012100", "Horses", "Free")]
+    assert [r[1:4] for r in tariff.annual_rows(2025, new)] == [("01012100", "Horses, live", "Free")]

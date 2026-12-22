@@ -97,6 +97,11 @@ def code_page(request: Request, code: str):
         notes = (line or {}).get("ch99") or (rate_line or {}).get("ch99") or []
         if notes:
             special = conn.execute("SELECT htsno, path, general FROM tariff.hts WHERE htsno = ANY(%s) ORDER BY htsno", (list(notes),)).fetchall()
+        listed = []
+        if conn.execute("SELECT to_regclass('tariff.ch99_notes') IS NOT NULL AS t").fetchone()["t"]:
+            listed = conn.execute("""SELECT note, sub, headings, intro, code FROM tariff.ch99_notes WHERE code = ANY(%s)
+                                     ORDER BY note::int, headings[1] LIMIT 60""",
+                                  ([code[:n] for n in (4, 6, 8, 10) if n <= len(code)],)).fetchall()
         history = conn.execute("SELECT year, general, special, column2 FROM tariff.rates WHERE hts8 = %s ORDER BY year DESC",
                                (hts8,)).fetchall() if len(code) >= 8 else []
         monthly = conn.execute("""SELECT month, sum(gen_val) AS value, sum(con_val) AS consumption, sum(duty) AS duty FROM tariff.imports
@@ -120,7 +125,7 @@ def code_page(request: Request, code: str):
     if not (line or monthly or history or comm):
         raise HTTPException(404)
     return _render(request, "tariff_code.html", loads=loads, code=code, label=_fmt(code), line=line, rate_line=rate_line, children=children,
-                   special=special, history=history, monthly=monthly, countries=countries, actions=actions, excl=excl, comm=comm)
+                   special=special, listed=listed, history=history, monthly=monthly, countries=countries, actions=actions, excl=excl, comm=comm)
 
 
 @router.get("/tariffs/imports", response_class=HTMLResponse)
@@ -166,7 +171,13 @@ def special(request: Request, program: str = Query("", max_length=3), exclusions
         lines = conn.execute("""SELECT htsno, path, general,
                                        (SELECT count(*) FROM tariff.hts x WHERE x.ch99 @> ARRAY[h.htsno]) AS covered
                                 FROM tariff.hts h WHERE htsno ~ '^99(03\\.(8|9)|03\\.7)' AND length(code) = 8 ORDER BY htsno""").fetchall()
-    return _render(request, "tariff_special.html", loads=loads, actions=actions, lines=lines, program=program, only_exclusions=exclusions)
+    note_lists = []
+    with db.conn() as conn:
+        if conn.execute("SELECT to_regclass('tariff.ch99_notes') IS NOT NULL AS t").fetchone()["t"]:
+            note_lists = conn.execute("""SELECT note, sub, headings[1] AS heading, array_length(headings, 1) AS n_headings,
+                                                left(min(intro), 220) AS intro, count(DISTINCT code) AS codes
+                                         FROM tariff.ch99_notes GROUP BY note, sub, headings ORDER BY note::int, 3, 2""").fetchall()
+    return _render(request, "tariff_special.html", note_lists=note_lists, loads=loads, actions=actions, lines=lines, program=program, only_exclusions=exclusions)
 
 
 @router.get("/tariffs/action/{doc}", response_class=HTMLResponse)

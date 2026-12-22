@@ -178,7 +178,7 @@ src "fsis recalls" .venv/bin/python -m loader.fsis_recalls
 # download window), then the company cross-links on Sundays.
 src "tariff actions" .venv/bin/python -m loader.tariff actions
 src "tariff imports" .venv/bin/python -m loader.tariff imports
-[ "$(date -u +%u)" = 7 ] && { src "tariff links" .venv/bin/python -m loader.tariff link; }
+src "tariff links" .venv/bin/python -m loader.tariff link
 # USPTO patents and trademarks (loader/uspto.py): weekly, Sunday night, like the business registries. One listing
 # request per product; a product reloads only when USPTO has published a newer release (quarterly or yearly).
 [ "$(date -u +%u)" = 7 ] && { src "uspto refresh" .venv/bin/python -m loader.uspto refresh; }

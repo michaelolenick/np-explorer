@@ -16,7 +16,7 @@ INSIGHTS = [
                "Giving is matched by company name; neither fact implies the other.",
         "source": DOCKETS + "; FEC bulk files",
         "verb": "latest decision posted",
-        "fresh": [("tariff", {"sources": ["docket"]}), ("release", {"sources": ["fec"]})],
+        "fresh": [("tariff", {"sources": ["docket", "money"]}), ("release", {"sources": ["fec"]})],
         "sql": f"""SELECT c.key, c.name, c.granted, c.denied, c.pac_given, c.employee_given,
                    coalesce(c.pac_given,0) + coalesce(c.employee_given,0) AS given, c.last AS filed
                  FROM tariff.companies c WHERE c.granted >= 10 AND coalesce(c.pac_given,0) + coalesce(c.employee_given,0) >= 100000
@@ -74,5 +74,48 @@ INSIGHTS = [
                  ("now", "Duty share, latest 12 months (%)", "text", None), ("value", "Imports for consumption, 12 months", "money", None),
                  ("duty", "Calculated duty, 12 months", "money", None)],
         "min_rows": 5,
+    },
+    {
+        "slug": "tariff-highest-rate-imports",
+        "theme": R,
+        "hook": "Imports of {hook_name} pay an ordinary tariff of {general}",
+        "title": "Big imports with the highest ordinary tariffs",
+        "why": "Tariff lines with a general rate of 15% or more, ranked by the value imported in the latest month loaded. Special tariffs come on top and are not counted.",
+        "source": "USITC HTS 2026 Revision 24; U.S. Census Bureau import file",
+        "verb": "schedule downloaded",
+        "fresh": [("tariff", {"sources": ["hts", "census"]})],
+        "sql": """WITH h AS (SELECT DISTINCT ON (code) code, htsno, description, path, general FROM tariff.hts
+                              WHERE length(code) = 8 AND general ~ '^[0-9.]+%%$' ORDER BY code, seq),
+                 m AS (SELECT max(month) AS month FROM tariff.imports),
+                 v AS (SELECT left(hts10, 8) AS code, sum(con_val) AS value, sum(duty) AS duty FROM tariff.imports, m
+                       WHERE imports.month = m.month GROUP BY 1)
+                 SELECT h.code, h.htsno, h.general, right(h.path, 140) AS product, lower(left(h.path, 60)) AS hook_name, v.value, v.duty,
+                        to_char(m.month, 'FMMonth YYYY') AS month, (SELECT as_of FROM tariff.loads WHERE name = 'hts_current') AS filed
+                 FROM h JOIN v USING (code) CROSS JOIN m WHERE rtrim(h.general, '%%')::numeric >= 15
+                 ORDER BY v.value DESC LIMIT 25""".replace("%%", "%"),
+        "cols": [("htsno", "HTS number", "text", "/tariffs/code/{code}"), ("product", "Product", "text", None), ("general", "General rate", "text", None),
+                 ("month", "Month", "text", None), ("value", "Imports for consumption", "money", None), ("duty", "Calculated duty", "money", None)],
+        "min_rows": 5,
+    },
+    {
+        "slug": "tariff-ordinary-rates-cut",
+        "theme": R,
+        "hook": "The ordinary tariff on HTS {htsno} fell from {was}% in 2017 to {general}",
+        "title": "Ordinary tariffs that fell since 2017",
+        "why": "While special tariffs were added, these lines' general rate is lower in the current schedule than in 2017. Special tariffs are not counted.",
+        "source": "USITC HTS 2026 Revision 24; USITC 2017 tariff database",
+        "verb": "schedule downloaded",
+        "fresh": [("tariff", {"sources": ["hts"]})],
+        "sql": """WITH h AS (SELECT DISTINCT ON (code) code, htsno, path, general FROM tariff.hts
+                              WHERE length(code) = 8 AND general ~ '^([0-9.]+%%|Free)$' ORDER BY code, seq)
+                 SELECT h.code, h.htsno, h.general, right(h.path, 140) AS product, r.general_pct::float AS was,
+                        (SELECT as_of FROM tariff.loads WHERE name = 'hts_current') AS filed
+                 FROM h JOIN tariff.rates r ON r.hts8 = h.code AND r.year = 2017
+                 WHERE r.general_pct - coalesce(nullif(rtrim(h.general, '%%'), 'Free')::numeric, 0) >= 3
+                   AND r.general NOT LIKE '%%/%%'
+                 ORDER BY r.general_pct - coalesce(nullif(rtrim(h.general, '%%'), 'Free')::numeric, 0) DESC, h.code LIMIT 25""".replace("%%", "%"),
+        "cols": [("htsno", "HTS number", "text", "/tariffs/code/{code}"), ("product", "Product", "text", None),
+                 ("was", "General rate, 2017 (%)", "text", None), ("general", "General rate now", "text", None)],
+        "min_rows": 3,
     },
 ]

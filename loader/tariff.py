@@ -135,10 +135,14 @@ def _rate_text(row, prefix):
 
 def annual_rows(year: int, text: str):
     lines = io.StringIO(text)
-    header = [h.strip().lower() for h in lines.readline().rstrip("\r\n").split("|")]
+    first = lines.readline()
+    delim = "|" if "|" in first else ","                        # pipes to 2016, quoted CSV from 2017
+    header = [h.strip().strip('"').lower() for h in first.rstrip("\r\n").split(delim)]
+    csv.field_size_limit(10_000_000)
+    body = (line.rstrip("\r\n").split("|") for line in lines) if delim == "|" else csv.reader(lines)
     seen = set()
-    for line in lines:
-        row = dict(zip(header, line.rstrip("\r\n").split("|")))
+    for values in body:
+        row = dict(zip(header, values))
         code = digits(row.get("hts8"))
         if not code:
             continue
@@ -179,6 +183,8 @@ def hts(status=print) -> None:
                     raise ValueError("no .txt in the zip")
                 conn.execute("DELETE FROM tariff.rates WHERE year = %s", (y,))
                 n = copy(conn, "tariff.rates", "year, hts8, description, general, general_pct, special, column2, column2_pct", annual_rows(y, text))
+                if n < 8000:
+                    raise ValueError(f"only {n} tariff lines read: the file layout may have changed")
                 mark(conn, f"rates_{y}", n, f"USITC annual tariff database {y}", ANNUAL_URL.format(y=y), dt.date(y, 12, 31),
                      "copy from the Internet Archive")
                 status(f"tariff: {y} {n} tariff lines")
@@ -275,6 +281,93 @@ def chapter99(conn, status=print) -> None:
     conn.commit()
     status(f"tariff: chapter 99 ties: {len(links)} (heading, line) pairs, {len({h for h, _ in links})} chapter 99 headings, "
            f"{len({c for _, c in links})} lines")
+
+
+# ------------------------------------------------------------------------------------------------ chapter 99 U.S. notes (PDF)
+# The product lists for Section 301, 232 and the rest are written in the chapter 99 notes, which the JSON export leaves out.
+# The owner downloads the chapter 99 PDF in a browser; `pdftotext -layout` keeps each list as lines holding only numbers.
+CODE_TOKEN = r"(?:\d{4}\.\d{2}(?:\.\d{2}(?:\.?\d{2})?)?|\d{4})"
+CODE_LINE = re.compile(rf"^\s*{CODE_TOKEN}(?:[\s,;]+{CODE_TOKEN})*[\s,;.]*$")
+PAGE_HEADER = re.compile(r"Harmonized Tariff Schedule|Annotated for Statistical|U\.S\. Notes \(con|^\s*99 - |^\s*[IVXL]+\s*$|^\s*$|Compiler's note")
+HEADING = re.compile(r"9903\.\d\d\.\d\d")
+
+
+def headings_in(text: str) -> list[str]:
+    """The chapter 99 headings a list intro is about: those named before any 'except ...' clause; ranges are expanded."""
+    t = re.sub(r"\s+", " ", text)
+    t = re.sub(r"(?i)except as (?:otherwise )?provided (?:for )?in (?:sub)?headings? [\d., and–-]+?,(?= )", "", t)
+    t = re.split(r"(?i),? except (?:for )?(?:products|goods|articles|those|as)\b", t)[0]
+    out: list[str] = []
+    for a, b in re.findall(r"(9903\.\d\d\.\d\d)\s*(?:–|—|-|through)\s*(9903\.\d\d\.\d\d)", t):
+        if a[:8] == b[:8]:
+            out += [f"{a[:8]}{n:02d}" for n in range(int(a[8:]), int(b[8:]) + 1)]
+    return sorted(set(out + HEADING.findall(t)))
+
+
+def parse_notes(text: str) -> list[tuple]:
+    """(note, subdivision, headings, intro, code) for every number in a product list of subchapter III's U.S. notes."""
+    rows: dict[tuple, tuple] = {}
+    note, sub, block, heads, intro, started = None, "", [], [], "", False
+    lines = text.replace("\f", "\n").split("\n")
+    i = 0
+    for i, line in enumerate(lines):
+        if re.match(r"^\s*SUBCHAPTER III\s*$", line):
+            started = True
+        if started and re.match(r"^\s*SUBCHAPTER IV\s*$", line):
+            break
+        if not started or PAGE_HEADER.search(line):
+            continue
+        m = re.match(r"^ {0,8}(\d{1,2})\.(?:\s+(?=\S)|\s*$)", line)
+        if m and not CODE_LINE.match(line):
+            note, sub, block, heads, intro = m.group(1), "", [], [], ""
+            line = line[m.end():]
+        if note is None:
+            continue
+        if CODE_LINE.match(line):
+            if block:                                                   # the list starts: read what introduced it
+                said = " ".join(x.strip() for x in block)
+                found = headings_in(said)
+                heads = found or heads
+                if found or re.search(r"(?i)following|articles of|:$", said):
+                    intro = said[:600]
+                else:
+                    intro = ""                                          # a stray number inside prose, not a list
+                block = []
+            if intro and heads:
+                for num in re.findall(CODE_TOKEN, line):
+                    d = re.sub(r"\D", "", num)
+                    if len(d) == 4 and not 101 <= int(d) <= 9706:
+                        continue
+                    if not d.startswith("99"):
+                        rows.setdefault((note, sub, d), (note, sub, heads, intro, d))
+            continue
+        marker = re.match(r"^\s*\(([a-z]{1,4})\)\s*", line)
+        if marker:
+            prior = headings_in(" ".join(x.strip() for x in block))
+            heads = prior or heads                                      # a list's sub-headings inherit their parent's
+            sub, block = marker.group(1), []
+        block.append(line)
+    return list(rows.values())
+
+
+def notes(path: str, status=print) -> None:
+    import subprocess
+    pdf = Path(path)
+    text = subprocess.run(["pdftotext", "-layout", str(pdf), "-"], check=True, capture_output=True, text=True).stdout
+    rows = parse_notes(text)
+    if len(rows) < 3000:
+        raise ValueError(f"chapter 99 notes parse looks wrong: {len(rows)} numbers")
+    with db.connect() as conn:
+        setup(conn)
+        conn.execute("""CREATE TABLE IF NOT EXISTS tariff.ch99_notes (note text, sub text, headings text[], intro text, code text)""")
+        conn.execute("CREATE INDEX IF NOT EXISTS ch99_notes_code ON tariff.ch99_notes (code)")
+        conn.execute("TRUNCATE tariff.ch99_notes")
+        copy(conn, "tariff.ch99_notes", "note, sub, headings, intro, code", iter(rows))
+        day = dt.date(2026, 12, 22)
+        mark(conn, "ch99_notes", len(rows), "USITC HTS 2026 Revision 24, chapter 99 notes",
+             "https://hts.usitc.gov/", day, "verified: chapter 99 PDF downloaded from hts.usitc.gov in a browser")
+    rawarchive.archive_file("tariff_hts", pdf, url="https://hts.usitc.gov/")
+    status(f"tariff: chapter 99 notes: {len(rows)} listed numbers")
 
 
 # ------------------------------------------------------------------------------------------------ 2. imports
@@ -789,7 +882,7 @@ def hts_file(path: str, release: str, day: str, status=print) -> None:
 def main(argv=None) -> None:
     fetch.cli_init(argv)
     p = argparse.ArgumentParser()
-    p.add_argument("cmd", nargs="+", choices=["hts", "hts-file", "imports", "actions", "exclusions", "portal", "link", "status"])
+    p.add_argument("cmd", nargs="+", choices=["hts", "hts-file", "imports", "actions", "exclusions", "portal", "notes", "link", "status"])
     p.add_argument("--file")
     p.add_argument("--release")
     p.add_argument("--downloaded")
@@ -798,7 +891,7 @@ def main(argv=None) -> None:
     say = lambda *x: print(f"{dt.datetime.now():%H:%M:%S}", *x, flush=True)  # noqa: E731
     for c in a.cmd:
         {"hts": lambda: hts(say), "imports": lambda: imports(a.start, say), "actions": lambda: actions(say),
-         "exclusions": lambda: exclusions(say), "link": lambda: link(say), "status": status_cmd, "portal": lambda: portal(say),
+         "exclusions": lambda: exclusions(say), "link": lambda: link(say), "status": status_cmd, "portal": lambda: portal(say), "notes": lambda: notes(a.file, say),
          "hts-file": lambda: hts_file(a.file, a.release, a.downloaded, say)}[c]()
 
 
