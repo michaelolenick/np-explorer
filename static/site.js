@@ -686,3 +686,28 @@ document.addEventListener("click", function (e) {      // the "which one did you
   if (t.hasAttribute("data-back")) { history.back(); return; }
   var box = t.closest(".choose-box"); if (box) box.style.display = "none";
 });
+
+// Front page: "/" goes to the search box; the filter box narrows the category lists.
+(function () {
+  "use strict";
+  var q = document.querySelector(".hx-search input"), filter = document.getElementById("hx-filter");
+  if (!q) return;
+  document.addEventListener("keydown", function (e) {
+    var t = e.target;
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && t.value !== "")) return;
+    e.preventDefault();
+    q.focus();
+  });
+  if (!filter) return;
+  filter.addEventListener("input", function () {
+    var want = filter.value.trim().toLowerCase();
+    Array.prototype.forEach.call(document.querySelectorAll(".hx .cl-grid .cl-sec"), function (sec) {
+      var head = sec.querySelector(".cl-head").textContent.toLowerCase().indexOf(want) >= 0, any = false;
+      Array.prototype.forEach.call(sec.querySelectorAll("li"), function (li) {
+        li.hidden = !(head || li.textContent.toLowerCase().indexOf(want) >= 0);
+        any = any || !li.hidden;
+      });
+      sec.hidden = !any;
+    });
+  });
+})();

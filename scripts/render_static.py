@@ -58,6 +58,8 @@ def main() -> None:
         pass
     env.globals["record_count"] = record_count.total      # the home page's record total (2026-11-13); None without a DB
     env.globals["record_short"] = record_count.short
+    from app import homecounts
+    env.globals["home_counts"] = homecounts.get      # the front page numbers
     env.globals["ideas_token"] = contact.issue_token   # the daily-finds signup box (templates/_ideas_signup.html)
 
     # Render into a temp dir, then swap it in so nginx never serves a half-written site.

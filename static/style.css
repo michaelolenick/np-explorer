@@ -2028,3 +2028,52 @@ details.admin-add > form { margin-top: 8px; max-width: 420px; }
 .choose-box .choose-actions a{margin-left:.8em}
 .choose-box .choose-list{margin:.4em 0 .2em}
 .choose-box .choose-list li{margin:0 0 .4em;padding:.35em .6em}
+
+/* Front page to Ella's design (2026-12-22), inside the same column as every page. */
+.hx { --hx-sans: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; --hx-mono: ui-monospace, Menlo, Consolas, "Courier New", monospace; font-family: var(--hx-sans); margin-top: 3vh; text-align: left; }
+.site-header .site-nav { font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+.hx .hx-headline { font-family: var(--hx-mono); font-size: clamp(1.4rem, 3.4vw, 1.78rem); line-height: 1.2; text-align: center; text-transform: none; letter-spacing: -0.02em; margin: 0 0 8px; }
+.hx .home-sub { text-align: center; margin: 0 0 20px; color: #333; }
+.hx-search { display: flex; align-items: center; gap: 10px; max-width: 620px; margin: 0 auto; border: 1px solid #bbb; border-radius: 999px; padding: 6px 6px 6px 18px; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
+.hx-search svg { flex: none; color: #666; }
+.hx-search input { flex: 1 1 auto; min-width: 0; border: 0; font: inherit; padding: 8px 0; background: transparent; }
+.hx-search:focus-within { border-color: #000; }
+.hx-search input:focus-visible { outline: 0; }
+.hx-search kbd { border: 1px solid #ccc; border-radius: 4px; padding: 0 7px; color: #777; font-size: 12px; }
+.hx-search button { border: 2px solid #000; border-radius: 999px; background: #000; color: #fff; font: bold 13px var(--hx-mono); padding: 10px 20px; cursor: pointer; }
+.hx-try { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: 14px 0 0; font-size: 13px; color: #666; }
+.hx-try ul { display: contents; }
+.hx-try li { list-style: none; }
+.hx-try a { display: inline-block; border: 1px solid #ccc; border-radius: 999px; padding: 4px 12px; color: #222; text-decoration: none; }
+.hx-try a:hover { border-color: #000; }
+.hx-stats { display: grid; grid-template-columns: repeat(4, 1fr); margin: 26px 0 0; border: 1px solid #ddd; border-radius: 8px; background: #f6f6f3; }
+.hx-stats > div { display: flex; flex-direction: column-reverse; align-items: center; padding: 12px 6px; border-left: 1px solid #ddd; }
+.hx-stats > div:first-child { border-left: 0; }
+.hx-stats dd { margin: 0; font: bold 1.15rem var(--hx-mono); }
+.hx-stats dt { font-size: 12px; color: #666; }
+.hx-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #1a8f3c; vertical-align: middle; }
+.hx-asof { font-size: 11px; color: #777; text-align: right; margin: 4px 0 0; }
+.hx-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 34px 0 14px; padding: 0 0 8px; border-bottom: 2px solid #000; scroll-margin-top: 12px; }
+.hx-bar h2 { font: bold 14px var(--hx-mono); letter-spacing: .06em; margin: 0; margin-right: auto; }
+.hx-key { font-size: 12px; color: #666; }
+.hx-bar input { font: inherit; font-size: 13px; padding: 5px 10px; border: 1px solid #ccc; border-radius: 4px; width: 200px; }
+.hx .cl-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 28px; margin: 0; }
+.hx .cl-grid .cl-sec { margin: 0 0 22px; }
+.hx .cl-grid .cl-head { display: flex; justify-content: space-between; gap: 8px; font: bold 13px var(--hx-mono); text-transform: uppercase; background: none; border-bottom: 1px solid #ccc; padding: 0 0 4px; margin: 0 0 6px; }
+.hx .cl-grid .cl-head .hx-n { font-weight: normal; }
+.hx .cl-grid .cl-links { padding: 0; line-height: 1.8; }
+.hx .cl-grid .cl-links li { display: flex; align-items: baseline; gap: 6px; }
+.hx .cl-grid .cl-links a { color: #1a3fb0; }
+.hx-lead { flex: 1 1 12px; border-bottom: 1px dotted #ccc; }
+.hx-n { font: 11px var(--hx-mono); color: #666; white-space: nowrap; }
+.hx-badge { font: bold 9px var(--hx-mono); padding: 1px 4px; border-radius: 3px; white-space: nowrap; }
+.hx-new { background: #dff2e3; color: #14692d; }
+.hx-loading { background: #fdf0d5; color: #8a5a00; }
+.hx [hidden] { display: none !important; }
+@media (max-width: 820px) { .hx .cl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .hx .cl-grid { grid-template-columns: 1fr; } .hx-stats { grid-template-columns: repeat(2, 1fr); } .hx-search kbd { display: none; } .hx-search button { padding: 10px 12px; } }
+/* The menu as in Ella's design: plain text links, Support in red, Log in outlined. */
+.site-header .site-nav > a:not(.nav-support):not(.nav-login), .site-header .site-nav > details.nav-drop > summary { border-color: transparent; font-weight: normal; }
+.site-header .site-nav > a.nav-support { border-radius: 6px; }
+.site-header .site-nav > a.nav-login { border: 1px solid #bbb; border-radius: 6px; font-weight: normal; }
+.site-header .site-nav > a.active:not(.nav-support), .site-header .site-nav > details.nav-drop.active > summary { text-decoration: underline; text-underline-offset: 4px; }

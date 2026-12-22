@@ -12,3 +12,5 @@ PATH=/usr/bin:/bin
 0 19 * * * michael cd /home/michael/np-explorer && flock -n /home/michael/.advcurrent.lock sh -c '.venv/bin/python -m loader.adv_current priority && NP_NOW=1 .venv/bin/python scripts/load.py boards --only sec-adv-biggest-funds,sec-adv-fastest-growing,sec-adv-most-investors,sec-adv-highest-minimum,sec-adv-top-advisers,sec-adv-pension-backed,sec-adv-shrinking' >> /var/log/np-explorer/adv_current.log 2>&1
 # Leaderboard data dates, then the source checks that take the notice off a board.
 30 4 * * * michael cd /home/michael/np-explorer && flock -n /home/michael/.boardcheck.lock sh -c '.venv/bin/python -m app.freshness.boards asof; .venv/bin/python -m app.freshness.boards check' >> /var/log/np-explorer/freshness.log 2>&1
+# Front page numbers (app/homecounts.py).
+50 */6 * * * michael cd /home/michael/np-explorer && .venv/bin/python -m app.homecounts > /dev/null 2>>/var/log/np-explorer/freshness.log

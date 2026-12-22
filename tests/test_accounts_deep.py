@@ -86,7 +86,7 @@ def test_beta_label_and_menu_link():
     assert "beta-tag" in html and "FURP is in beta. Data may have gaps or errors." in html
     assert "login required" not in html.lower()      # Deep queries lives on the front page grid (owner, 2026-12-17)
     nav = html[html.index('<nav class="site-nav"'):html.index("</nav>")]
-    assert nav.count('href="/deep"') == 0                          # the Research menu moved to the front page grid (owner, 2026-12-17)
+    assert nav.count('href="/deep"') == 1                          # in the menu again (Ella's design, owner 2026-12-22)
     assert 'href="/deep"' in _client().get("/").text
     page = _client().get("/deep").text                             # logged out: what it is, then the login
     assert page.index("What is a deep query?") < page.index("Deep queries need a login.")

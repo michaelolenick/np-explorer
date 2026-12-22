@@ -55,5 +55,5 @@ def test_page_without_a_question_has_the_form_and_beta():
 def test_linked_from_menu_more_and_home():
     assert 'href="/dreamer"' in client.get("/more").text
     home = client.get("/").text
-    assert 'href="/dreamer"' in home[home.index('class="home-search"'):]      # under the search box too
+    assert 'href="/dreamer"' in home[home.index('name="q"'):]      # under the search box too
     assert '<a href="/dreamer">' in home       # the front page grid (the Research menu moved there, owner 2026-12-17)

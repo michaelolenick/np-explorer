@@ -42,7 +42,9 @@ def test_filters_and_cleaning():
 def test_menu_home_and_more():
     base = open("templates/base.html").read()
     assert '<a href="/categories">Nonprofits by category</a>' in base
-    home = open("templates/index.html").read()           # owner, 2026-11-06: one line, both indexes
+    from starlette.testclient import TestClient
+    from app import main
+    home = TestClient(main.app).get("/?more=1").text     # owner, 2026-11-06: both indexes
     assert 'href="/categories?view=nonprofit"' in home and 'href="/categories?view=formd"' in home
     assert 'include "_org_ntee.html"' in open("templates/org.html").read()
     search = open("templates/search.html").read()

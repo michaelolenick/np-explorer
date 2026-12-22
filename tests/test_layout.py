@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-MENU = ["/about", "/support"]   # the Research menu moved to the front page grid (owner, 2026-12-17); the logo goes home
+MENU = ["/#browse", "/boards", "/deep", "/about", "/support"]
 CHECKED = MENU + ["/boards"]
 
 
@@ -28,7 +28,7 @@ def test_menu_pages_share_one_layout(bodies):
 
 def test_menu_links_are_the_pages_checked():
     src = (__import__("pathlib").Path(__file__).resolve().parent.parent / "templates" / "base.html").read_text()
-    menu = re.findall(r'\("(/[a-z]*)", "[^"]+"\)', src[src.index("set nav_items"):].split("\n")[0])
+    menu = re.findall(r'\("(/[#a-z]*)", "[^"]+"\)', src[src.index("set nav_items"):].split("\n")[0])
     assert menu == MENU                         # one menu on every page, the home page included (CLAUDE.md)
 
 
@@ -59,5 +59,6 @@ def test_home_page_has_the_same_menu_and_width():
 
 
 def test_leaderboards_are_on_the_front_page_grid():
-    src = (__import__("pathlib").Path(__file__).resolve().parent.parent / "templates" / "index.html").read_text()
-    assert '("/boards"' in src or 'href="/boards"' in src      # the Research menu's items live in the front page grid (owner, 2026-12-17)
+    from starlette.testclient import TestClient
+    from app import main
+    assert 'href="/boards"' in TestClient(main.app).get("/?more=1").text      # the Research menu's items live in the front page grid (owner, 2026-12-17)

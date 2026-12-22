@@ -4,129 +4,177 @@
 {% set home_minimal = true %}
 {% extends "base.html" %}
 {% block content %}
-{#- Craigslist-style front page (owner, 2026-12-17), DEV ONLY until the owner says to promote it: header, the one search box,
-    a dense 4-column grid of category links (the old Research menu now lives here), then things to try, the daily-email
-    signup (scripts/health.py looks for class="ideas-signup" and action="/get-ideas"), cousin site and footer. -#}
-<div class="home home-cl">
-<p class="home-find">FURP: Find UR People</p>
-<h1 class="home-headline">The records are public. The picture isn&rsquo;t.</h1>
-<p class="home-tagline">Google for people, built from public records.</p>
+{#- Front page to Ella's design (owner, 2026-12-22): headline, one search box, things to try, four numbers, then
+    "Browse everything" in three columns. Every dataset keeps a link here (CLAUDE.md), and the daily-email signup stays
+    (scripts/health.py looks for class="ideas-signup" and action="/get-ideas"). -#}
+{%- set hc = home_counts() %}{% set rc = record_count() %}
+{%- macro n(v) %}{{ "{:,}".format(v) if v else "" }}{% endmacro %}
+{%- macro link(label, href, count="", badge="") -%}
+<li><a href="{{ href }}">{{ label }}</a>{% if badge %} <span class="hx-badge hx-{{ "new" if badge == "NEW" else "loading" }}">{{ badge }}</span>{% endif %}{% if count %}<span class="hx-lead" aria-hidden="true"></span><span class="hx-n">{{ count }}</span>{% endif %}</li>
+{%- endmacro %}
+<div class="home hx">
+<h1 class="hx-headline">The records are public. The picture isn&rsquo;t.</h1>
 <p class="home-sub">Giving, investing, pitching, or eating? FURP it first.</p>
-{%- set rc = record_count() %}{% if rc %}
-<p class="home-count"><strong>{{ "{:,}".format(rc.rows) }} records</strong>, cross-referenced. <a href="/data">What&rsquo;s in it</a></p>
-{%- endif %}
-<form class="home-search" action="/search" method="get" role="search">
+<form class="hx-search" action="/search" method="get" role="search">
+<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5L21 21" stroke="currentColor" stroke-width="2"/></svg>
 <label for="q" class="visually-hidden">Search</label>
 <input type="search" id="q" name="q" placeholder="A name, fund, charity, school, or question" autofocus maxlength="300" autocomplete="off" spellcheck="false">
+<kbd title="Press / to search">/</kbd>
 <button type="submit">SEARCH</button>
 </form>
-<p class="home-prompt">Question about a person, a fund, or even a food recall? FURP it.</p>
+{%- set chips = [] %}
+{%- if tries is defined and tries %}{% for i in tries %}{% set _ = chips.append((i.url, i.q)) %}{% endfor %}
+{%- elif ideas is defined and ideas %}{% for i in ideas[:3] %}{% set _ = chips.append((i.url, i.question)) %}{% endfor %}
+{%- elif nl_examples is defined %}{% for x in nl_examples[:3] %}{% set _ = chips.append(("/search?q=" ~ (x | urlencode), x)) %}{% endfor %}{% endif %}
+{%- if chips %}
+<div class="hx-try"><span>Try:</span><ul id="ideas">{% for url, text in chips %}<li><a href="{{ url }}">{{ text }}</a></li>{% endfor %}</ul></div>
+{%- endif %}
+{%- if rc or hc %}
+<dl class="hx-stats">
+{%- if rc %}<div><dt>records, and counting</dt><dd>{{ "{:,}".format(rc.rows) }} <span class="hx-dot" aria-hidden="true"></span></dd></div>
+<div><dt>cross-referenced tables</dt><dd>{{ "{:,}".format(rc.tables) }}</dd></div>{% endif %}
+{%- if hc.nonprofits %}<div><dt>US nonprofits</dt><dd>{{ n(hc.nonprofits) }}</dd></div>{% endif %}
+{%- if hc.sources %}<div><dt>public-record sources</dt><dd>{{ n(hc.sources) }}</dd></div>{% endif %}
+</dl>
+<p class="hx-asof">Counts of records in FURP{% if hc.at %} as of {{ hc.at }}{% endif %}. <a href="/data">What&rsquo;s in it</a></p>
+{%- endif %}
+
+<div class="hx-bar" id="browse">
+<h2>Browse everything</h2>
+<span class="hx-key"><span class="hx-badge hx-new">NEW</span> just added <span class="hx-badge hx-loading">LOADING</span> still filling in</span>
+<label for="hx-filter" class="visually-hidden">Filter categories</label>
+<input type="search" id="hx-filter" placeholder="Filter categories..." autocomplete="off">
+</div>
 <div class="cl-grid">
 <div class="cl-col">
-<section class="cl-sec"><h2 class="cl-head">Nonprofits</h2><ul class="cl-links">
-<li><a href="/categories?view=nonprofit">By category</a></li>
-<li><a href="/uk">UK charities</a></li>
-<li><a href="/dreamer">Nonprofit dreamer (beta)</a></li>
-<li><a href="/boards">Leaderboards</a></li>
-<li><a href="/top">Biggest names</a></li>
+<section class="cl-sec"><h3 class="cl-head">Nonprofits <span class="hx-n">{{ n(hc.nonprofits) }}</span></h3><ul class="cl-links">
+{%- for label, href, count in hc.ntee or [] %}{{ link(label, href, n(count)) }}{% endfor %}
+{{ link("By category", "/categories?view=nonprofit") }}
+{{ link("Tax returns, 2011 to today", "/data", "", "OLDER YEARS") }}
+{{ link("UK charities and US links", "/uk") }}
+{{ link("Nonprofit dreamer (beta)", "/dreamer") }}
+{{ link("Biggest names", "/top") }}
 </ul></section>
-<section class="cl-sec"><h2 class="cl-head">Companies and SEC</h2><ul class="cl-links">
-<li><a href="/categories?view=formd">Venture funds</a></li>
-<li><a href="/corporate">Insiders and CEO pay</a></li>
-<li><a href="/ipos">IPO filings (S-1, F-1)</a></li>
-<li><a href="/ipos/underwriters">Underwriters</a></li>
-<li><a href="/sellers">Selling stockholders</a></li>
-<li><a href="/gleif">Corporate parents</a></li>
-<li><a href="/uk/companies">UK companies</a></li>
-<li><a href="/de">German companies</a></li>
+<section class="cl-sec"><h3 class="cl-head">Private investment <span class="hx-n">{{ n(hc.formd_total) }}</span></h3><ul class="cl-links">
+{%- for label, href, count in hc.formd or [] %}{{ link(label, href, n(count)) }}{% endfor %}
+{{ link("All industries →", "/categories?view=formd") }}
 </ul></section>
-<section class="cl-sec"><h2 class="cl-head">Banks</h2><ul class="cl-links">
-<li><a href="/banks">FDIC-insured banks</a></li>
-<li><a href="/banks/failures">Bank failures</a></li>
+<section class="cl-sec"><h3 class="cl-head">People &amp; pay</h3><ul class="cl-links">
+{{ link("Public university payroll", "/boards/uni-top-paid", n(hc.payroll)) }}
+{{ link("Highest-paid nonprofit people", "/boards/top-paid", n(hc.top_paid)) }}
+{{ link("Officers, directors & trustees", "/who") }}
+{{ link("State and city payroll", "/pay") }}
+{{ link("Pay vs local income", "/boards/census-pay-vs-income") }}
+{{ link("Retirement plans (5500)", "/form5500") }}
+{{ link("Plan fees", "/form5500/providers") }}
 </ul></section>
-</div>
-<div class="cl-col">
-<section class="cl-sec"><h2 class="cl-head">Politics and money</h2><ul class="cl-links">
-<li><a href="/politics">Campaign contributions</a></li>
-<li><a href="/politics/donors">Find a donor</a></li>
-<li><a href="/lobbying">Federal lobbying</a></li>
-<li><a href="/fara">Foreign agents (FARA)</a></li>
-<li><a href="/federal-spending">Grants and contracts</a></li>
-<li><a href="/federal-spending/subawards">Federal subawards (who the money passes through to)</a></li>
-<li><a href="/sbir">Defense and research awards (SBIR)</a></li>
-<li><a href="/federal-contractors">Federal contractor registry (SAM)</a></li>
-<li><a href="/categories?view=formd">Venture funds (Form D)</a></li>
+<section class="cl-sec"><h3 class="cl-head">Health</h3><ul class="cl-links">
+{{ link("Nursing homes, hospitals", "/care") }}
+{{ link("Payments to doctors", "/openpayments") }}
+{{ link("Medical devices", "/devices") }}
+{{ link("Drug patents", "/orangebook") }}
+{{ link("Clinical trials", "/trials") }}
 </ul></section>
-<section class="cl-sec"><h2 class="cl-head">Property</h2><ul class="cl-links">
-<li><a href="/property">Records and LLC unmasking</a></li>
-<li><a href="/property/buyers">Biggest land buyers</a></li>
-<li><a href="/property/networks">Shadow-LLC networks</a></li>
-</ul></section>
-<section class="cl-sec"><h2 class="cl-head">Pay and jobs</h2><ul class="cl-links">
-<li><a href="/pay">State and city payroll</a></li>
-<li><a href="/form5500">Retirement plans (5500)</a></li>
-<li><a href="/form5500/providers">Plan fees</a></li>
-<li><a href="/boards/census-pay-vs-income">Pay vs local income</a></li>
+<section class="cl-sec"><h3 class="cl-head">Safety &amp; recalls</h3><ul class="cl-links">
+{{ link("Class I recalls", "/recalls/class-1") }}
+{{ link("Vehicle recalls", "/nhtsa") }}
+{{ link("Drinking water (PFAS)", "/water") }}
 </ul></section>
 </div>
 <div class="cl-col">
-<section class="cl-sec"><h2 class="cl-head">Health</h2><ul class="cl-links">
-<li><a href="/care">Nursing homes, hospitals</a></li>
-<li><a href="/openpayments">Payments to doctors</a></li>
-<li><a href="/devices">Medical devices</a></li>
-<li><a href="/orangebook">Drug patents</a></li>
-<li><a href="/trials">Clinical trials</a></li>
+<section class="cl-sec"><h3 class="cl-head">Schools</h3><ul class="cl-links">
+{{ link("College 990s", "/schools/990s") }}
+{{ link("School pay data", "/schools/pay") }}
+{{ link("Coaches' pay", "/boards/coaches") }}
+{{ link("Student loan trusts", "/schools/student-loans") }}
+{{ link("K-12 school districts", "/districts") }}
 </ul></section>
-<section class="cl-sec"><h2 class="cl-head">Safety and recalls</h2><ul class="cl-links">
-<li><a href="/recalls">Food recalls</a></li>
-<li><a href="/recalls/class-1">Class I recalls</a></li>
-<li><a href="/nhtsa">Vehicle recalls</a></li>
-<li><a href="/water">Drinking water (PFAS)</a></li>
-<li><a href="/maib">Marine accidents (UK)</a></li>
+<section class="cl-sec"><h3 class="cl-head">Politics &amp; government</h3><ul class="cl-links">
+{{ link("Campaign contributions", "/politics") }}
+{{ link("Find a donor", "/politics/donors") }}
+{{ link("Political committees", "/boards/politics-committees") }}
+{{ link("Lobbying clients", "/lobbying") }}
+{{ link("Lobbying firms & lobbyists", "/boards/lobby-firms") }}
+{{ link("Foreign agents (FARA)", "/fara") }}
+{{ link("Federal grants & contracts", "/federal-spending") }}
+{{ link("Federal subawards", "/federal-spending/subawards") }}
+{{ link("Defense and research awards (SBIR)", "/sbir") }}
+{{ link("Federal contractor registry (SAM)", "/federal-contractors") }}
 </ul></section>
-<section class="cl-sec"><h2 class="cl-head">Energy and environment</h2><ul class="cl-links">
-<li><a href="/energy">Utility dockets</a></li>
-<li><a href="/epa">EPA enforcement</a></li>
-<li><a href="/press">Green press releases</a></li>
-<li><a href="/spectrum">Radio licenses (FCC)</a></li>
+<section class="cl-sec"><h3 class="cl-head">Public companies</h3><ul class="cl-links">
+{{ link("IPO registrations", "/ipos", "", "NEW") }}
+{{ link("Underwriters", "/ipos/underwriters") }}
+{{ link("Insider trades", "/corporate") }}
+{{ link("Selling stockholders", "/sellers") }}
+{{ link("Executive pay", "/boards/sec-ceo-pay") }}
+{{ link("Share buybacks", "/boards/sec-buyback-spenders") }}
+{{ link("Private funds (Form ADV)", "/boards/sec-adv-biggest-funds") }}
+{{ link("Investment advisers", "/boards/sec-adv-top-advisers") }}
+{{ link("Corporate parents", "/gleif") }}
+{{ link("German companies", "/de") }}
+</ul></section>
+<section class="cl-sec"><h3 class="cl-head">Businesses</h3><ul class="cl-links">
+{{ link("State business registries", "/business") }}
+{{ link("Patents", "/boards/patents-security-interests") }}
+{{ link("Trademarks", "/data") }}
+{{ link("Food recalls", "/recalls") }}
+{{ link("FDIC-insured banks", "/banks") }}
+{{ link("Bank failures", "/banks/failures") }}
+</ul></section>
+<section class="cl-sec"><h3 class="cl-head">Property</h3><ul class="cl-links">
+{{ link("Records and LLC unmasking", "/property") }}
+{{ link("Biggest land buyers", "/property/buyers") }}
+{{ link("Shadow-LLC networks", "/property/networks") }}
+</ul></section>
+<section class="cl-sec"><h3 class="cl-head">Energy &amp; environment</h3><ul class="cl-links">
+{{ link("Utility dockets", "/energy") }}
+{{ link("EPA enforcement", "/epa") }}
+{{ link("Green press releases", "/press") }}
+{{ link("Radio licenses (FCC)", "/spectrum") }}
 </ul></section>
 </div>
 <div class="cl-col">
-<section class="cl-sec"><h2 class="cl-head">Schools</h2><ul class="cl-links">
-<li><a href="/schools/990s">School 990s</a></li>
-<li><a href="/schools/pay">School pay</a></li>
-<li><a href="/schools/student-loans">Student loans</a></li>
-<li><a href="/districts">K-12 districts</a></li>
+<section class="cl-sec"><h3 class="cl-head">United Kingdom</h3><ul class="cl-links">
+{{ link("Companies", "/uk/companies", "~{:.1f}M".format(hc.uk_companies / 1e6) if hc.uk_companies else "") }}
+{{ link("Charities", "/uk", "~{:,}".format(hc.uk_charities // 1000 * 1000) if hc.uk_charities else "") }}
+{{ link("Company officers", "/uk/companies/search", "", "LOADING") }}
+{{ link("People with significant control", "/boards/uk-psc-networks") }}
+{{ link("Marine accidents (MAIB)", "/maib") }}
 </ul></section>
-<section class="cl-sec"><h2 class="cl-head">Places</h2><ul class="cl-links">
-<li><a href="/census">Census data</a></li>
-<li><a href="/census/area">Look up a ZIP or city</a></li>
+<section class="cl-sec"><h3 class="cl-head">Places</h3><ul class="cl-links">
+{{ link("States & counties", "/census") }}
+{{ link("Cities & census tracts", "/census/area") }}
+{{ link("Local economy (FRED)", "/boards/fred-income-down-nonprofits-up") }}
+{{ link("Nearby + similar", "/nearby") }}
 </ul></section>
-<section class="cl-sec"><h2 class="cl-head">Research tools</h2><ul class="cl-links">
-<li><a href="/deep">Deep queries</a></li>
-<li><a href="/nearby">Nearby and similar</a></li>
-<li><a href="/how-to-spot-a-fake">Spot a fake</a></li>
-<li><a href="/news-index">In the news</a></li>
-<li><a href="/today">Things to try</a></li>
+<section class="cl-sec"><h3 class="cl-head">News</h3><ul class="cl-links">
+{{ link("Articles linked to records", "/news-index", n(hc.articles)) }}
+{{ link("Orgs & people in the news", "/news-index", n(hc.in_news)) }}
+{{ link("Wikipedia bios", "/boards/wikipedia-notable-boards", "", "NEW") }}
+{{ link("FURP in the news", "/about/news") }}
 </ul></section>
-<section class="cl-sec"><h2 class="cl-head">FURP</h2><ul class="cl-links">
-<li><a href="/get-ideas">Daily email</a></li>
-<li><a href="/about">About</a></li>
-<li><a href="/donate">Donate</a></li>
-<li><a href="/more">All data sources</a></li>
+<section class="cl-sec"><h3 class="cl-head">Leaderboards</h3><ul class="cl-links">
+{{ link("The Corner Office", "/boards/top-paid") }}
+{{ link("Galas, parties & soirées", "/boards/event-spending") }}
+{{ link("Who Holds the Funds", "/boards/daf-sponsors") }}
+{{ link("Report Card", "/boards/schools") }}
+{{ link("Invoice Royalty", "/boards/top-vendors") }}
+{{ link("All boards →", "/boards") }}
+</ul></section>
+<section class="cl-sec"><h3 class="cl-head">Research tools</h3><ul class="cl-links">
+{{ link("Deep queries", "/deep") }}
+{{ link("Spot a fake", "/how-to-spot-a-fake") }}
+{{ link("In the news", "/news-index") }}
+{{ link("Things to try", "/today") }}
+</ul></section>
+<section class="cl-sec"><h3 class="cl-head">FURP</h3><ul class="cl-links">
+{{ link("Daily email", "/get-ideas") }}
+{{ link("About", "/about") }}
+{{ link("Donate", "/donate") }}
+{{ link("All data sources", "/more") }}
 </ul></section>
 </div>
 </div>
-{%- if tries is defined and tries %}
-<p class="home-ideas-head">Things to try (three new ones every day):</p>
-<ul class="home-examples" id="ideas">{% for i in tries %}<li><a href="{{ i.url }}">{{ i.q }}</a></li>{% endfor %}</ul>
-{%- elif ideas is defined and ideas %}
-<p class="home-ideas-head">Today&rsquo;s insights (changes daily):</p>
-<ul class="home-examples" id="ideas">{% for i in ideas %}<li><a href="{{ i.url }}">{{ i.question }}</a></li>{% endfor %}</ul>
-{%- elif nl_examples is defined %}
-<p class="home-ideas-head">Today&rsquo;s insights (changes daily):</p>
-<ul class="home-examples" id="ideas">{% for x in nl_examples[:3] %}<li><a href="/search?q={{ x | urlencode }}">{{ x }}</a></li>{% endfor %}</ul>
-{%- endif %}
 {% set ideas_src = "home" %}{% include "_ideas_signup.html" %}
 <p class="home-more"><a href="/today">More ideas</a> &middot; <a href="/deep">Deep queries (login required)</a> &middot; <a href="/nearby">Nearby + Similar</a> <span class="beta-tag">BETA</span></p>
 </div>

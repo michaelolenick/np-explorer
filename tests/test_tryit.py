@@ -47,7 +47,7 @@ def test_three_a_day_and_a_different_three_tomorrow(monkeypatch):
 
 def test_home_page_lists_things_to_try():
     html = client.get("/").text
-    assert "Things to try" in html and 'id="ideas"' in html
+    assert "Try:" in html and 'id="ideas"' in html
     assert html.count('<a href="/search?q=') >= 3
 
 

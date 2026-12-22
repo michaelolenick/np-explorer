@@ -48,6 +48,8 @@ templates = Jinja2Templates(directory=ROOT / "templates")
 templates.env.auto_reload = False
 templates.env.filters.update(FILTERS)
 cite.install(templates.env)
+from app import homecounts as _homecounts  # noqa: E402
+templates.env.globals["home_counts"] = _homecounts.get
 from app.freshness.boards import NOTICE as _NOTICE, notice as _board_notice  # noqa: E402
 templates.env.globals.update(board_notice=_board_notice, notice_text=_NOTICE)     # every leaderboard: data date and notice
 # Five example questions under the home page's search box (each runs when clicked).
