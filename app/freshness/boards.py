@@ -453,6 +453,13 @@ def record_as_of(slugs: list[str] | None = None, say=print) -> list[str]:
     return missing
 
 
+def key_sql(a: str = "v") -> str:
+    """One verdict per row: the row's identity AND its figure, so it never carries over to a changed figure."""
+    parts = [f"{a}.subject_kind", f"{a}.subject_key"] + [f"coalesce({a}.{c}::text, '')" for c in
+                                                        ("tax_year", "filing_id", "value", "subject_name", "org_name")]
+    return f"md5(concat_ws(chr(31), {', '.join(parts)}))"
+
+
 def top_key(r) -> str:
     return f"{r['ident']}|{r['figure']}"
 

@@ -31,3 +31,10 @@ def test_a_board_page_keeps_its_rows_and_says_how_old_they_may_be():
 
 def test_an_unchecked_board_keeps_the_notice():
     assert gate.notice("census-pay-vs-income")["text"] == gate.NOTICE
+
+
+def test_the_checking_job_reads_a_board():
+    ok, why = gate.check_board(boards.BY_SLUG["top-paid"], top=3, dry_run=True)
+    assert ok + sum(why.values()) >= 3
+    ok, why = gate.check_top("org", dry_run=True)
+    assert ok + sum(why.values()) > 0
