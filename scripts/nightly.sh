@@ -9,7 +9,7 @@ src() {
     _t=$(mktemp)
     { { "$@" 2>&1 1>&3 3>&-; echo $? > "$_t.rc"; } | tee "$_t" >&2; } 3>&1
     _c=$(cat "$_t.rc" 2>/dev/null); _c=${_c:-1}
-    if [ "$_c" -ne 0 ]; then
+    if [ "$_c" -ne 0 ] && [ "$_c" -ne 3 ]; then          # 3 = nothing new to load
         echo "$_n failed (exit $_c): $(grep -iE 'HTTP|curl:|error|exception' "$_t" | tail -1 | cut -c1-300)" >&2
     fi
     rm -f "$_t" "$_t.rc"

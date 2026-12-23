@@ -550,7 +550,9 @@ def summarize() -> None:
             conn.execute(f"ANALYZE uk_companies.{name}_new")
             conn.commit()
             with conn.transaction():
-                conn.execute(f"DROP TABLE IF EXISTS uk_companies.{name}")
+                if conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"uk_companies.{name}",)).fetchone()[0]:
+                    from loader.boards import retire_table
+                    retire_table(conn, f"uk_companies.{name}")     # never DROP what a board reads (2026-12-23)
                 conn.execute(f"ALTER TABLE uk_companies.{name}_new RENAME TO {name}")
             n = conn.execute(f"SELECT count(*) FROM uk_companies.{name}").fetchone()[0]
             conn.execute("""INSERT INTO uk_companies.meta (key, rows, loaded, checked, note) VALUES (%s, %s, now(), now(), 'summary')

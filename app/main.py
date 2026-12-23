@@ -896,6 +896,10 @@ def nl_search(request: Request, q: str, structured: bool = False):
         # The model read the question but no search fits: say so and offer the closest one, rather than run the
         # words as a name search and show unrelated results.
         ask.record((time.monotonic() - t0) * 1000, parsed)
+        # recorded since 2026-12-23: this page skipped the count, so failed searches never showed in any report
+        analytics.search(request, q, "nl", intent="unknown", fallback=True,
+                         reason=(parsed.get("reason") or "error") if parsed.get("error") else "no-fit",
+                         ms=(time.monotonic() - t0) * 1000)
         return render(request, "search_nl.html", q=q, intent=parsed, result={"kind": "unsupported", "total": 0}, cols=[], sort_note=None,
                       reading=parsed.get("understood") or "your question", edit_url=ask.edit_url, categories=[],
                       category_label=ask.category_label, topics=[], intents=[t["name"] for t in ask.TOOLS

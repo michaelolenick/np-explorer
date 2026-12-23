@@ -9,17 +9,55 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import json
+import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import db, nl_health, report, sms, traffic_report  # noqa: E402
+from app import db, report, sms, traffic_report  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("search_watch", ROOT / "scripts" / "search_watch.py")
 watch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(watch)
+
+
+NAMES = {"sam": "federal contractor registry (SAM)", "uk companies": "UK companies", "sbir": "SBIR awards"}
+NOTES = Path.home() / "furp-config" / "stuck_actions.json"       # what is being done: {"uk companies": ["text", "date"]}
+RECORDED_FROM = dt.datetime(2026, 12, 23, 18, 0, tzinfo=dt.timezone.utc)   # before this, error-page failures were not recorded
+
+
+def plain_stuck(body: str, notes: dict, day_of_check: dt.date) -> list[str]:
+    """'UK companies data not updating (4 nights): <what is being done>' for each failing load in the last site check."""
+    out = []
+    for block in re.findall(r"- STUCK, failing (\d+) nights[^\n]*", body) and re.split(r"\n(?=- )", body):
+        m = re.match(r"- STUCK, failing (\d+) nights in a row[^:]*: (.*)", block, re.S)
+        if not m:
+            continue
+        nights, rest = m.group(1), m.group(2)
+        names = list(dict.fromkeys(re.findall(r"(?:^|[;:] )([a-z0-9 /]+?) failed \(exit", rest)))
+        for n in names or [rest.split("\n")[0][:60]]:
+            note, when = notes.get(n, ["nobody is fixing it yet: tell Claude", None])
+            if when and day_of_check > dt.date.fromisoformat(when) + dt.timedelta(days=1):
+                note = "still failing after the fix: tell Claude"
+            out.append(f"{NAMES.get(n, n)} not updating {nights} nights - {note}")
+    return out
+
+
+def search_counts(conn, start, end) -> tuple[int, int]:
+    """(failed, all) searches by people. A failed one is one whose plain-English question got no reading."""
+    r = conn.execute("""SELECT count(*) AS n, count(*) FILTER (WHERE fallback_reason IN ('error','unavailable','timeout','off')) AS bad
+                        FROM searches WHERE ts >= %s AND ts < %s AND ua_class = 'human'""", (start, end)).fetchone()
+    bad, total = r["bad"], r["n"]
+    if start < RECORDED_FROM:                                    # add the ones the old error page never recorded
+        lost = conn.execute("""SELECT count(*) AS n FROM llm_attempts WHERE step = 'plan' AND model = 'claude-sonnet-5-5'
+                               AND outcome ~ '^HTTP ' AND detail LIKE 'person:%%' AND at >= %s AND at < %s""",
+                            (start, min(end, RECORDED_FROM))).fetchone()["n"]
+        lost = max(0, lost - bad)
+        bad, total = bad + lost, total + lost
+    return bad, total
 
 
 def urgent(bad: int, total: int, left: float | None, stuck: list[str], jumps: int) -> list[str]:
@@ -37,7 +75,7 @@ def urgent(bad: int, total: int, left: float | None, stuck: list[str], jumps: in
 
 
 def message(day: dt.date, items: list[str], people: str) -> str:
-    head = "URGENT: " + "; ".join(items)[:300] if items else "Nothing urgent."
+    head = "URGENT: " + "; ".join(items)[:420] if items else "Nothing urgent."
     return f"{head}\n{people}"
 
 
@@ -46,9 +84,11 @@ def build() -> str:
     with db.conn() as conn:
         traffic_report.build(conn, day)
         cur, prev, base = (traffic_report.LAST[k] for k in ("cur", "prev", "base"))
-        bad, total = nl_health.window(conn, *report.window(day))
-        stuck = [r["subject"][:80] for r in conn.execute(
-            "SELECT DISTINCT subject FROM owner_notices WHERE created > now() - interval '24 hours' AND subject ~ 'STUCK'").fetchall()]
+        bad, total = search_counts(conn, *report.window(day))
+        row = conn.execute("""SELECT body, (created AT TIME ZONE 'America/Chicago')::date AS d FROM owner_notices
+                              WHERE topic = 'Site check' AND created > now() - interval '36 hours' AND body LIKE '%%checks%%'
+                              ORDER BY created DESC LIMIT 1""").fetchone()
+        stuck = plain_stuck(row["body"], json.loads(NOTES.read_text()) if NOTES.exists() else {}, row["d"]) if row else []
     left = watch.key_remaining()
     p, m = cur["people"], cur["mcp"]
     usage = "\n".join([
