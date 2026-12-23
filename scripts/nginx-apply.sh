@@ -39,7 +39,7 @@ since="$(date '+%Y/%m/%d %H:%M:%S')"
 before="$(pgrep -f 'nginx: worker' | sort | tr '\n' ' ')"
 sudo systemctl reload nginx || restore "reload failed"
 sleep 4
-if sudo awk -v t="$since" '$1" "$2 >= t' /var/log/nginx/error.log | grep -E '\[(emerg|alert|crit)\]' >&2; then
+if sudo awk -v t="$since" '$1" "$2 >= t' /var/log/nginx/error.log | grep -E '\[(emerg|alert|crit)\]' | grep -vE 'unlink\(\) .*\(2: No such file or directory\)' >&2; then   # purged cache files: harmless
     restore "nginx logged an error on reload"
 fi
 after="$(pgrep -f 'nginx: worker' | sort | tr '\n' ' ')"
