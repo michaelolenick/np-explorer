@@ -26,6 +26,7 @@ SENDERS = {
     "app/space.py": "access request to staff, no figures",
     "app/support.py": "donation receipt to the donor, no published figures",
     "app/contact.py": "forwards a visitor's message to staff",
+    "app/alliance.py::submit": "forwards an Alliance application to the owner (owner, 2026-12-22); no published figures",
     "app/openrouter_gate.py": "owner approval alert, internal",
     "scripts/health.py": "owner alert, internal",
     "scripts/queue_email.py": "owner alert, internal",
