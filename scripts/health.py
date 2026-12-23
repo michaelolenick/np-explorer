@@ -757,7 +757,8 @@ def main() -> int:
     if "--no-email" not in sys.argv:
         if failing:
             from app import emergency
-            emergency.text("health", f"{len(failing)} site check(s) failing: {failing[0].what}", hours=20)
+            emergency.text("health", f"{len(failing)} nightly check(s) failing: {failing[0].what}: {failing[0].detail[:110]}. "
+                           + ("Auto-repair tried and failed." if repairs else "No auto-repair for this.") + " Tell Claude.", hours=20)
         ok = mailer.notify_owner("Site check", subject, text) or mailer.send({"From": REPORT_FROM, "To": REPORT_TO, "Subject": mailer.report_subject(subject), "TextBody": text,
                           "MessageStream": "outbound"})
         print("emailed" if ok else "email failed")

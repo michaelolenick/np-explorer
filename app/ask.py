@@ -700,6 +700,8 @@ def post(payload: dict, timeout: float) -> httpx.Response:
 # --- the model call ----------------------------------------------------------------------
 
 def _usage(**add) -> None:
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return
     cols = ", ".join(add)
     sets = ", ".join(f"{k} = nl_usage.{k} + excluded.{k}" for k in add)
     try:

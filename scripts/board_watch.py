@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
             "\n\nBoards rebuild from loader/boards.py (python scripts/load.py boards --only <slug>); the nightly re-cluster now keeps old "
             "boards serving until they are rebuilt (docs: memory board-cascade-drop-2026-12).")
         from app import emergency
-        emergency.text("boards", f"{len(found)} leaderboard(s) empty or missing on furp.org.")
+        emergency.text("boards", f"{len(found)} leaderboard(s) empty or missing: {", ".join(sorted(found))[:80]}. They rebuild tonight; tell Claude to do it now.")
         if email(subject_for(fresh, found), body):
             st.update({k: today for k in fresh})
     if not dry:

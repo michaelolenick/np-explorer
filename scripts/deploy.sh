@@ -47,7 +47,12 @@ fi
 git merge -q --ff-only "$NEW"
 "$PY" scripts/render_static.py > /dev/null
 
-sudo systemctl kill -s HUP --kill-whom=main np-explorer
+if [ "$(stat -c %Y "$ROOT/.env")" -gt "$(date -d "$(systemctl show -p ActiveEnterTimestamp --value np-explorer)" +%s)" ]; then
+    echo ".env changed since the app started: full restart"
+    sudo systemctl restart np-explorer
+else
+    sudo systemctl kill -s HUP --kill-whom=main np-explorer
+fi
 sleep 8
 # Workers restart one by one; give the last ones up to 30 more seconds before judging.
 for _ in 1 2 3 4 5 6; do

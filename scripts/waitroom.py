@@ -458,6 +458,11 @@ def maybe_email(room: Room, m: dict, st: dict) -> None:
     st["emailing"] = today
     n7 = count_since(7)
     body = email_body(room, m)
+    try:
+        from app import emergency
+        emergency.text("waitroom", "site overloaded, visitors are in the waiting room. It reopens by itself when load drops.", hours=2)
+    except Exception:  # noqa: BLE001 - the room matters more than the text
+        pass
 
     def _send() -> None:
         try:

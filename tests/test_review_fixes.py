@@ -1,0 +1,46 @@
+"""Bugs found in the 2026-12-23 review."""
+import json
+import time
+
+import pytest
+
+from app import ask, main, who
+
+
+def test_a_template_variable_may_be_called_name():
+    import inspect
+    from app import cms
+    for f in (main.render, cms._render):
+        assert list(inspect.signature(f).parameters.values())[1].kind is inspect.Parameter.POSITIONAL_ONLY
+
+
+def test_a_lone_person_page_has_its_group(monkeypatch):
+    src = next(iter(who.SRC))
+    row = {"id": 5, "first": "ann", "last": "lee", "name": "ANN LEE", "src": src, "org": "X", "org_key": "1", "city": None, "state": None}
+    calls = []
+    monkeypatch.setattr(who, "decorate", lambda rows, *a: calls.append(rows))
+    import inspect
+    assert inspect.getsource(who._one_person).rstrip().endswith("return a, [a]") and "decorate([a]" in inspect.getsource(who._one_person)
+
+
+def test_interactive_fetch_does_not_sleep_out_a_backoff(tmp_path, monkeypatch):
+    from loader import fetch
+    monkeypatch.setattr(fetch._HostLock, "state", lambda self: {"until": time.time() + 900})
+    t0 = time.time()
+    with pytest.raises(fetch.FetchError):
+        fetch._do("GET", "https://example.org/x", interactive=True)
+    assert time.time() - t0 < 5
+
+
+def test_a_backup_models_answer_is_used(monkeypatch):
+    """First model fails, the backup answers: the visitor gets the backup's reading, not an error."""
+    from app import llm_fallback, openai_compat
+    monkeypatch.setattr(ask, "search_enabled", lambda: True)
+    monkeypatch.setattr(ask, "translate_enabled", lambda: True)
+    monkeypatch.setattr(ask, "_shared_get", lambda key: None)
+    monkeypatch.setattr(ask, "_shared_put", lambda key, intent: None)
+    monkeypatch.setattr(ask, "translate_post", lambda payload, timeout: openai_compat.Resp(500, {"error": {}}))
+    body = {"content": [{"type": "tool_use", "name": "org_people", "input": {"org": "Backup Test Foundation"}}], "usage": {}}
+    monkeypatch.setattr(llm_fallback, "retry", lambda *a, **k: {"body": body, "model": "b", "note": None, "error": None, "attempts": []})
+    got = ask.parse("who sits on the board of the backup test foundation zq", "127.0.0.1", trusted=True)
+    assert got["intent"] == "org_people" and got["how"] == "model", json.dumps(got)

@@ -35,15 +35,26 @@ def key_remaining() -> float | None:
     return None if left is None else float(left)
 
 
-def alerts(bad: int, total: int, left: float | None, state: dict, now: dt.datetime) -> list[tuple[str, str]]:
+def doing(why: str) -> str:
+    """What is being done about it, honestly: the site retries by itself; money needs the owner."""
+    if "402" in why:
+        return "OpenRouter is out of credit. You need to add credit."
+    if "403" in why:
+        return "The OpenRouter key hit its limit. You need to raise it."
+    if "401" in why:
+        return "The OpenRouter key was refused. You need a new key."
+    return "Both models are failing. The site keeps retrying on its own; tell Claude if this repeats."
+
+
+def alerts(bad: int, total: int, left: float | None, state: dict, now: dt.datetime, why: str = "") -> list[tuple[str, str]]:
     """(state key, message) for what is due now."""
     out = []
     if total and bad / total > SHARE:
         last = state.get("errors")
         if not last or now - dt.datetime.fromisoformat(last) >= dt.timedelta(hours=REPEAT_HOURS):
-            out.append(("errors", f"FURP: search is failing: {bad} of {total} questions in the last hour."))
+            out.append(("errors", f"FURP: search is failing, {bad} of {total} questions in the last hour. {doing(why)}"))
     if left is not None and left <= NEAR_DOLLARS and state.get("key") != now.date().isoformat():
-        out.append(("key", f"FURP: OpenRouter key has ${max(left, 0):.2f} left. Search stops at $0."))
+        out.append(("key", f"FURP: OpenRouter key has ${max(left, 0):.2f} left. Search stops at $0. You need to raise its limit."))
     return out
 
 
@@ -52,8 +63,9 @@ def main() -> None:
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
     with db.conn() as conn:
         bad, total = nl_health.window(conn, now - dt.timedelta(hours=1), now)
-    for key, message in alerts(bad, total, key_remaining(), state, now):
-        texted = sms.send(message)
+        row = conn.execute("SELECT why FROM nl_health WHERE NOT ok ORDER BY at DESC LIMIT 1").fetchone() if bad else None
+    for key, message in alerts(bad, total, key_remaining(), state, now, (row or {}).get("why") or ""):
+        texted = sms.owner(message)
         report.REPORT_TO = EMAIL
         mailed, _ = report.send(message[:90], message, report.to_html(message))
         print(f"{now:%F %H:%M} {message} text={texted} email={mailed}")

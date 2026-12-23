@@ -468,6 +468,7 @@ def _one_person(anchor: int) -> tuple[dict | None, list[dict]]:
     for g in group_rows(rows):
         if any(r["id"] == anchor for r in g):
             return a, g
+    decorate([a], a["first"], a["last"], variants)      # not among the fetched rows: still needs its group and label
     return a, [a]
 
 

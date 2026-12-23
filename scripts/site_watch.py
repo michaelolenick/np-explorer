@@ -30,7 +30,7 @@ def main() -> None:
         code = status(url)
         fails[name] = 0 if code == 200 else fails.get(name, 0) + 1
         if fails[name] >= 2:
-            emergency.text(f"down-{name}", f"{name} is DOWN ({'no answer' if not code else f'HTTP {code}'}).", hours=1)
+            emergency.text(f"down-{name}", f"{name} is DOWN ({'no answer' if not code else f'HTTP {code}'}). Nothing restarts the server by itself: tell Claude now.", hours=1)
     STATE.parent.mkdir(exist_ok=True)
     STATE.write_text(json.dumps(fails))
 

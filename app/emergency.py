@@ -21,7 +21,7 @@ def text(key: str, message: str, hours: float = 6) -> bool:
         sent = json.loads(STATE.read_text()) if STATE.exists() else {}
         if time.time() - sent.get(key, 0) < hours * 3600:
             return False
-        if not sms.send(("FURP: " + " ".join(message.split()))[:160]):
+        if not sms.owner(("FURP: " + " ".join(message.split()))[:300]):
             return False
         sent[key] = time.time()
         STATE.parent.mkdir(exist_ok=True)

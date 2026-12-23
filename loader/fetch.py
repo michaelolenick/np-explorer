@@ -273,6 +273,8 @@ def _do(method: str, url: str, *, headers=None, stream=False, timeout=120, lk=No
     tries = 1 if interactive else MAX_TRIES
     for attempt in range(tries):
         with (nullcontext(lk) if held else lk):
+            if interactive and not held and lk.state().get("until", 0) - time.time() > 3:
+                raise FetchError(f"{host}: asked us to wait; not waiting for an interactive request")
             if not cfg.get("own_limiter"):
                 lk.pace(min(cfg.get("interval", DEFAULT_INTERVAL), 2.0) if interactive else cfg.get("interval", DEFAULT_INTERVAL), _sleep)
             try:

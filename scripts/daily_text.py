@@ -108,7 +108,7 @@ def main() -> int:
     if "--show" in sys.argv:
         print(text)
         return 0
-    ok = sms.send(text)
+    ok = sms.owner(text)
     print(f"{dt.datetime.now():%F %H:%M} sent={ok}\n{text}")
     return 0 if ok else 1
 

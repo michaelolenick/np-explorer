@@ -184,8 +184,7 @@ def text_of(day: date, cur: dict, prev: dict, base: dict) -> str:
         "MCP CONNECTOR (signed-in accounts)\n" + table(cur, prev, base, "mcp", MCP_ROWS),
         "ALL TRAFFIC, BY WHO SENT IT\n" + table(cur, prev, base, "log", LOG_ROWS), hours,
         f"Largest crawlers (by the name they give): {crawlers}.",
-        f"* Before = the average day of December 16-22, before the Cloudflare bot challenge went off on December 23. The "
-        f"291,000 and 620,000 an hour I quoted that morning were wrong: they came from the December 8-14 overload.\n"
+        f"* Before = the average day of December 16-22, before the Cloudflare bot challenge went off on December 23.\n"
         "Counted at our own server (not what Cloudflare serves from its cache or blocks). People are counted by the site's "
         "visit records, so a scraper that imitates a browser well can be counted as a person."])
 

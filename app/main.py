@@ -118,7 +118,7 @@ def page_queries(request: Request) -> tuple[str, str]:
     return urlencode(items), urlencode([(k, v) for k, v in items if k not in QUERY_PRESENTATION])
 
 
-def render(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
+def render(request: Request, name: str, /, status_code: int = 200, **ctx) -> HTMLResponse:
     share, canonical = page_queries(request)
     ctx.setdefault("share_query", share)
     ctx.setdefault("entity_choose", getattr(request.state, "entity_choose", None))     # the "which one did you mean" div (app/company_route.py)

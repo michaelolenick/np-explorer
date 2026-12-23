@@ -29,7 +29,7 @@ def hosp_url(ccn) -> str:
     return f"https://www.medicare.gov/care-compare/details/hospital/{ccn}"
 
 
-def _render(request: Request, template: str, **ctx) -> HTMLResponse:
+def _render(request: Request, template: str, /, **ctx) -> HTMLResponse:
     from app.main import render
     return render(request, template, cm=sys.modules[__name__], **ctx)
 
