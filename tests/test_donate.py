@@ -12,8 +12,8 @@ def test_footer_has_the_nonprofit_line_and_donate_link_on_every_kind_of_page():
 
 
 def test_wording_lives_in_one_config_value():
-    assert "pending with the IRS" in config.NONPROFIT_LINE and "43-3249194" in config.DONATE_TAX_TEXT
-    assert "November 28, 2026" in config.DONATE_TAX_TEXT
+    assert "501(c)(3)" in config.NONPROFIT_LINE and "43-3249194" in config.DONATE_TAX_TEXT
+    assert "pending" not in config.NONPROFIT_LINE + config.DONATE_TAX_TEXT
 
 
 def test_donate_page_placeholder_then_live_link(monkeypatch):

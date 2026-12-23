@@ -77,14 +77,14 @@ def test_support_page_shows_every_donation_button(monkeypatch):
     for label in ("$25", "$50", "$100", "$500", "$1,000"):
         assert f">{label}</button>" in html, label
     assert html.count('action="/support/checkout"') == 4        # monthly, one time, and an Other dialog for each
-    assert "We don't have our nonprofit paperwork yet" in html
+    assert "FURP Inc. is a 501(c)(3) tax-exempt nonprofit organization" in html
 
 
 def test_support_page_says_so_when_giving_is_off(monkeypatch):
     html = _page(monkeypatch, False)
     assert 'action="/support/checkout"' not in html
     assert "Online giving isn't switched on here yet" in html and "$7.50" in html   # never silently missing
-    assert "We don't have our nonprofit paperwork yet" in html
+    assert "FURP Inc. is a 501(c)(3) tax-exempt nonprofit organization" in html
 
 
 def test_support_page_is_never_pre_rendered():

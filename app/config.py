@@ -43,14 +43,11 @@ CORRECTIONS_EMAIL = "corrections@furp.org"
 INFO_EMAIL = "info@furp.org"
 SUPPORT_EMAIL = os.environ.get("SUPPORT_EMAIL", INFO_EMAIL)
 
-# Tax status wording (owner, 2026-12-03). ONE place: when the IRS approves, change NONPROFIT_LINE to
-# "FURP Inc. is a 501(c)(3) nonprofit." and DONATE_TAX_TEXT to the approved wording; both show on every page that uses them.
-NONPROFIT_LINE = os.environ.get("NONPROFIT_LINE", "FURP Inc. is an Indiana nonprofit corporation. Our application for federal "
-                                                  "501(c)(3) tax-exempt status is pending with the IRS.")
-DONATE_TAX_TEXT = os.environ.get("DONATE_TAX_TEXT", "FURP Inc. is an Indiana nonprofit corporation (EIN 43-3249194). Our application for "
-                                                    "federal 501(c)(3) status is pending with the IRS. If approved, recognition is retroactive to our "
-                                                    "formation on November 28, 2026, and donations made since then will be tax-deductible to the extent "
-                                                    "allowed by law.")
+# Tax status wording (owner, 2026-12-22: the IRS letter arrived). ONE place; both show on every page that uses them.
+NONPROFIT_LINE = os.environ.get("NONPROFIT_LINE", "FURP Inc. is a 501(c)(3) tax-exempt nonprofit organization (EIN 43-3249194). "
+                                                  "Donations are tax-deductible to the extent allowed by law.")
+DONATE_TAX_TEXT = os.environ.get("DONATE_TAX_TEXT", "FURP Inc. is a 501(c)(3) tax-exempt nonprofit organization (EIN 43-3249194). "
+                                                    "Donations are tax-deductible to the extent allowed by law.")
 DONATE_EMAIL = "mfolenick@furp.org"
 # The Stripe Payment Link for /donate (one-time and monthly; suggested amounts $25 / $50 / $100 / other are set on the link in
 # the Stripe dashboard). PLACEHOLDER until the owner gives the real one: set DONATE_PAYMENT_LINK in .env (https://buy.stripe.com/...).
