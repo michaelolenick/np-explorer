@@ -99,7 +99,7 @@ def report() -> None:
             f"Fallback used on {sum(r['fell_back'] for r in rows)}; no reading from either on {sum(not r['ok'] for r in rows)}.\n\n"
             "Side by side with the old model (same questions, asked again):\n" + text)
     import html
-    pre = """<pre style='white-space:pre-wrap;font-family:"Courier New",Courier,monospace'>"""
+    pre = '''<pre style="white-space:pre-wrap;font-family:'Courier New',Courier,monospace">'''
     ok, how = mail.send("FURP: question model report (first 50)", body, pre + html.escape(body) + "</pre>")
     if ok:
         with db.conn() as conn:
