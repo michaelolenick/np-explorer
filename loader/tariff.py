@@ -28,6 +28,7 @@ import urllib.parse
 import zipfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from app import config  # noqa: F401  (reads .env)
@@ -409,7 +410,7 @@ def detail_rows(stream) -> dict:
     return agg
 
 
-def load_month(conn, month: dt.date, path: Path, status=print) -> None:
+def load_month(conn, month: dt.date, path: Path, status=print, released: str = "") -> None:
     with zipfile.ZipFile(path) as z:
         names = {n.upper().rsplit("/", 1)[-1]: n for n in z.namelist() if not n.lower().startswith(("documentation", "ref"))}
         with z.open(names["IMP_DETL.TXT"]) as f:
@@ -428,7 +429,8 @@ def load_month(conn, month: dt.date, path: Path, status=print) -> None:
     with conn.cursor() as cur:
         cur.executemany("INSERT INTO tariff.countries VALUES (%s,%s) ON CONFLICT (cty) DO NOTHING", countries)
         cur.executemany("INSERT INTO tariff.commodities VALUES (%s,%s,%s) ON CONFLICT (hts10) DO NOTHING", comms)
-    mark(conn, f"imports_{month:%Y-%m}", n, f"U.S. Census Bureau merchandise import file, {month:%B %Y}", imdb_url(month), month)
+    mark(conn, f"imports_{month:%Y-%m}", n, f"U.S. Census Bureau merchandise import file, {month:%B %Y}", imdb_url(month), month,
+         f"released {parsedate_to_datetime(released):%Y-%m-%d}" if released else None)
     status(f"tariff: imports {month:%Y-%m} {n} rows")
 
 
@@ -450,7 +452,7 @@ def imports(start: str = "2017-01", status=print) -> None:
                         continue
                 else:
                     rawarchive.archive_file("census_imports", path, url=imdb_url(month))
-                load_month(conn, month, path, status)
+                load_month(conn, month, path, status, r.last_modified)
                 path.unlink()                    # the archive keeps it
             except Exception as e:  # noqa: BLE001
                 conn.rollback()

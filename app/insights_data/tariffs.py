@@ -12,7 +12,7 @@ INSIGHTS = [
         "theme": T,
         "hook": "{name} won {granted} steel or aluminum tariff exclusions; its committee and employees report {given_m} in campaign giving",
         "title": "Excused from the tariff, and active in campaigns",
-        "why": "Historical: the exclusion process ended in 2025 and these counts run from 2018 to the latest filing shown. Companies granted the most Section 232 exclusions that also show the most federal campaign giving, 2018 to 2026 cycles. "
+        "why": "Historical: the exclusion process ended in 2025 and these counts run from 2018 to January 2022, where the recovered data ends. Companies granted the most Section 232 exclusions that also show the most federal campaign giving, 2018 to 2026 cycles. "
                "Giving is matched by company name; neither fact implies the other.",
         "source": DOCKETS + "; FEC bulk files",
         "verb": "latest decision posted",
@@ -32,7 +32,7 @@ INSIGHTS = [
         "theme": R,
         "hook": "{name} filed {objections_filed_n} objections to other companies' tariff exclusions",
         "title": "Who fought the tariff exclusions",
-        "why": "Historical: the exclusion process ended in 2025 and these counts run from 2018 to the latest filing shown. The companies that filed the most objections to Section 232 exclusion requests, and how the requests they objected to came out.",
+        "why": "Historical: the exclusion process ended in 2025 and these counts run from 2018 to January 2022, where the recovered data ends. The companies that filed the most objections to Section 232 exclusion requests, and how the requests they objected to came out.",
         "source": DOCKETS,
         "verb": "latest filing posted",
         "fresh": [("tariff", {"sources": ["docket"]})],
@@ -41,7 +41,8 @@ INSIGHTS = [
                  JOIN LATERAL (SELECT count(*) AS requests, count(*) FILTER (WHERE r.decision = 'denied') AS denied,
                                       count(*) FILTER (WHERE r.decision = 'granted') AS granted
                                FROM tariff.exclusions r WHERE r.kind = 'request' AND r.doc_id IN
-                                 (SELECT o.request_no FROM tariff.exclusions o WHERE o.objector_key = c.key AND o.kind = 'objection')) x ON true
+                                 (SELECT CASE WHEN o.docket = '232-portal' THEN 'portal-ER-' || o.request_no ELSE o.request_no END
+                                  FROM tariff.exclusions o WHERE o.objector_key = c.key AND o.kind = 'objection')) x ON true
                  WHERE c.objections_filed >= 100 ORDER BY c.objections_filed DESC LIMIT 20""",
         "cols": [("name", "Objector", "text", "/tariffs/company/{key}"), ("objections_filed", "Objections filed", "int", None),
                  ("requests", "Requests objected to", "int", None), ("denied", "Of those, denied", "int", None),
