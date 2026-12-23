@@ -62,6 +62,7 @@ def main() -> int:
         return 0
     days = 7 if weekly else 1
     day = args.date or (now.date() - timedelta(days=1))
+    days = 1 if not weekly else days
 
     notes = []
     if not args.dry_run:
@@ -82,7 +83,7 @@ def main() -> int:
                  "previous_report": prev, "commits_since_previous_report":
                      report.commits_since(prev["created_at"] if prev else None)}
         facts = json.loads(json.dumps(facts, default=str))
-        text, status = (None, "--no-llm") if args.no_llm else report.narrative(facts)
+        text, status = None, "--no-llm"         # the usage narrative is no longer written: the traffic report replaced it
         body = report.render(m, comp, text, status, notes)
         html_body = report.to_html(body)
 
@@ -92,24 +93,21 @@ def main() -> int:
         (report.REPORTS / f"{stem}.html").write_text(html_body)
         log.info("report written: %s (%s)", report.REPORTS / f"{stem}.txt", status)
         if args.dry_run:
-            print(report.REPORTS / f"{stem}.txt")
+            from app import traffic_report
+            subject, traffic = traffic_report.build(conn, day)
+            print(subject + "\n\n" + traffic)
             return 0
 
         metrics_json = json.dumps(m, default=str)
         conn.execute("""INSERT INTO daily_stats (day, metrics) VALUES (%s, %s)
                         ON CONFLICT (day) DO UPDATE SET metrics = excluded.metrics, computed_at = now()""",
                      (day, json.dumps({"core": m["core"], "full": json.loads(metrics_json)})))
-        c = m.get("core") or {}
-
-        def n(k):
-            return f"{c[k]:,}" if isinstance(c.get(k), (int, float)) else "no"
-        summary = (f"{n('human_visitors')} visitors, {n('searches')} searches, {n('server_5xx')} server errors"
-                   if c.get("human_visitors") is not None else "daily report")
-        subject = REPORT_SUBJECT.format(day=day.isoformat(), summary=summary)
-        from app import comments, mailer
+        # Owner, 2026-12-23: the morning email is the traffic report. The full usage numbers above stay on disk.
+        from app import comments, traffic_report
         comments.queue_digest(log.info)
-        queued = mailer.notify_owner("Daily report", subject.replace("FURP Report: ", ""), body)
-        ok, info = (mailer.send_digest(log.info), "sent in the daily batch") if queued else report.send(subject, body, html_body)
+        subject, traffic = traffic_report.build(conn, day)
+        (report.REPORTS / f"{stem}.traffic.txt").write_text(traffic)
+        ok, info = traffic_report.send(conn, subject, traffic)
         log.info("report email: %s", info) if ok else log.error("report email failed (report kept on disk): %s", info)
         conn.execute("""INSERT INTO report_history (day, status, metrics, recommendations, narrative)
                         VALUES (%s, %s, %s, %s, %s)

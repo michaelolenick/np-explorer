@@ -9,7 +9,6 @@ from __future__ import annotations
 import collections
 import datetime as dt
 import gzip
-import glob
 import json
 import re
 import subprocess
@@ -40,7 +39,8 @@ def hourly(paths: list[str]) -> collections.Counter:
 
 
 def baseline() -> None:
-    counts = hourly(sorted(glob.glob(LOGS + "*"))[:8])
+    week = [LOGS + ".1"] + [f"{LOGS}.{i}.gz" for i in range(2, 8)]      # by age: a name sort picks the oldest files
+    counts = hourly([p for p in week if Path(p).exists()])
     values = sorted(counts.values())
     high = values[int(len(values) * 0.9)] if values else 0
     STATE.parent.mkdir(exist_ok=True)
