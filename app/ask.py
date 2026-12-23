@@ -216,7 +216,10 @@ TOOLS = [
                                          "mailboxes, court cases and other legal records that logged-in people "
                                          "uploaded; the site extracted their text). Use for \"the court case I just "
                                          "uploaded\", \"what's in the file I uploaded\", \"my upload\", \"search my "
-                                         "documents for Acme\", \"the emails about the settlement\". Never unknown.",
+                                         "documents for Acme\", \"the emails about the settlement\". Never unknown. "
+                                         "ONLY files people uploaded: a question about companies' SEC or corporate "
+                                         "filings (\"which companies name Amazon as a competitor\") is not this; when "
+                                         "no other search fits it, call unknown.",
      "input_schema": {"type": "object", "properties": {
          "text": {"type": "string", "description": "Words to look for in the documents (a name, a subject); empty "
                                                    "for the latest upload or \"the file I just uploaded\"."}}}},
@@ -1072,6 +1075,25 @@ def org_cascade(name: str, city: str | None, state: str | None, limit: int = MAX
     return {"rows": [], "note": None, "step": "none"}
 
 
+_SUFFIX = r"[,.]? *(llc|l\.l\.c\.|lp|l\.p\.|inc|inc\.|ltd|corp|corp\.)?\.?$"
+
+
+def _formd_issuer(name: str, state: str | None = None) -> list[dict]:
+    """A private fund or company of exactly this name (its LLC, LP or Inc aside) that filed Form D with the SEC."""
+    base = re.sub(_SUFFIX, "", " ".join(name.lower().split()))
+    if len(base) < 4:
+        return []
+    like = base.replace("\\", "").replace("%", "").replace("_", "")
+    with db.conn() as conn:
+        rows = conn.execute("""SELECT cik, issuer_name, city, state, latest_sold, investors, latest_date, latest_accession
+                               FROM sec_formd_offerings WHERE lower(issuer_name) LIKE %s AND (%s::text IS NULL OR state = %s)
+                               ORDER BY latest_date DESC LIMIT 60""", (like + "%", state, state)).fetchall()
+    out = [r for r in rows if re.sub(_SUFFIX, "", " ".join(r["issuer_name"].lower().split())) == base]
+    for r in out:
+        r["filing"] = f"https://www.sec.gov/Archives/edgar/data/{int(r['cik'])}/{r['latest_accession'].replace('-', '')}/"
+    return out[:3]
+
+
 def _funding(intent: dict) -> dict:
     """Funders, similar organizations and topics (app/funders.py). An ambiguous organization name returns
     the candidates to choose from; a topic with no matching organizations returns none (the caller then
@@ -1091,7 +1113,7 @@ def _funding(intent: dict) -> dict:
             # Owner, 2026-11-06: no lookalikes. Say so, and ask what the organization does; the answer comes back as
             # the "describe" field (the form on the page) and maps to categories.
             return {"kind": "org_unknown", "name": intent["org"], "for": i, "state": intent.get("state"), "total": 0,
-                    "url": None}
+                    "url": None, "formd": _formd_issuer(intent["org"], intent.get("state"))}
         ein = org["ein"]
         if i == "funders_of":
             fu = funders.funders(ein)

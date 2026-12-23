@@ -44,3 +44,11 @@ def test_a_backup_models_answer_is_used(monkeypatch):
     monkeypatch.setattr(llm_fallback, "retry", lambda *a, **k: {"body": body, "model": "b", "note": None, "error": None, "attempts": []})
     got = ask.parse("who sits on the board of the backup test foundation zq", "127.0.0.1", trusted=True)
     assert got["intent"] == "org_people" and got["how"] == "model", json.dumps(got)
+
+
+def test_a_fund_that_is_not_a_nonprofit_is_answered_from_form_d():
+    from app import db
+    db.pool.open(wait=True)
+    got = ask._formd_issuer("Housing Impact Fund I", "NC")
+    assert len(got) == 1 and got[0]["issuer_name"] == "Housing Impact Fund I, LLC" and got[0]["filing"].endswith("/000183197020000002/")
+    assert ask._formd_issuer("zz") == []

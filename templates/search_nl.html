@@ -203,6 +203,10 @@
 {% elif r.kind == "census" %}
 {% include "_census_result.html" %}
 
+{% elif r.kind == "org_unknown" and r.formd %}
+{% for d in r.formd %}
+<p><strong>{{ d.issuer_name }}</strong>{% if d.city %}, {{ d.city | title }}, {{ d.state }}{% endif %}, raised {{ d.latest_sold | money }}{% if d.investors %} from {{ "{:,}".format(d.investors) }} investors{% endif %} (<a href="{{ d.filing }}">SEC Form D, filed {{ d.latest_date.strftime("%B") }} {{ d.latest_date.day }}, {{ d.latest_date.year }}</a>). Form D gives the number of investors, not their names.</p>
+{% endfor %}
 {% elif r.kind == "org_unknown" %}
 {#- Owner, 2026-11-06: no fuzzy lookalikes. Say it plainly and ask one question; the answer goes back through the
     structured search as "describe" and is mapped to categories (app/ask.py _described). -#}
