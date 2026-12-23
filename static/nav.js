@@ -1,3 +1,9 @@
+// Every page: mark a browser that runs JavaScript (the same cookie static/site.js sets). nginx refuses clicks from our own pages
+// without it, so a page that does not load site.js must still set it (2026-12-23: the connector sign-in answered 404).
+try {
+  document.cookie = "furp_js=1; path=/; max-age=31536000; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+} catch (e) { /* cookies off */ }
+
 // Site menu: the Schools dropdown is a <details> element, so it opens and closes without this file.
 // This only closes it when you click elsewhere or press Escape.
 (function () {

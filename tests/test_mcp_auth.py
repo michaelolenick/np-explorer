@@ -74,7 +74,7 @@ def test_sign_up_consent_token_and_a_call(monkeypatch):
     assert r.status_code == 303
     rid = parse_qs(urlsplit(r.headers["location"]).query)["r"][0]
     page = client.get(r.headers["location"]).text
-    assert page.index("requires a free account") < page.index("Create a free account")
+    assert page.index("requires a free account") < page.index("Create a free account") and "google-g" in page or not accounts.google_enabled()
     r = client.post("/oauth/signup", data={"r": rid, "email": EMAIL, "password": "correct horse battery"})
     assert r.status_code == 200 and len(sent) == 1
     link = sent[0]["TextBody"].split("account:\n\n")[1].split("\n")[0]

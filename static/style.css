@@ -1712,6 +1712,19 @@ details.aff-roster > summary {
 .login-email-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .login-box .login-email-row input[type=email] { flex: 1 1 240px; width: auto; }
 .login-email .login-email-row button { margin-top: 0; white-space: nowrap; }
+/* The connector's sign-in, account and Allow pages (owner, 2026-12-23): the same box and fields as /login. */
+.login-form { margin: 6px 0 0; }
+.login-form label { margin: 10px 0 6px; }
+.login-form button { margin-top: 16px; }
+.login-form .check-row { font-weight: normal; margin: 12px 0 0; }
+.login-form .check-row input { margin: 0 8px 0 0; }
+.login-buttons { display: flex; gap: 8px; }
+.login-form .btn-plain { background: #fff; color: #000; }
+.login-form .btn-plain:hover { background: #000; color: #fff; }
+.login-more { margin: 18px 0 0; }
+.login-more summary { cursor: pointer; text-decoration: underline; }
+.login-hint { margin: 0; }
+.login-box input[type=password] { width: 100%; box-sizing: border-box; font: inherit; padding: 6px; border: 1px solid #000; }
 .login-box, .deep-box {
   border: 2px solid #000;
   padding: 8px 16px 12px;

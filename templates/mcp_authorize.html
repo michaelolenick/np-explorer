@@ -22,32 +22,34 @@
 {%- elif error == "short" %}<p class="note-big">Choose a password of at least {{ password_min }} characters.</p>
 {%- elif error == "limit" %}<p class="note-big">Too many tries for now. Please wait a while.</p>
 {%- elif error == "send" %}<p class="note-big">Our mail service didn&rsquo;t answer. Please try again in a few minutes.</p>{% endif %}
-<div class="login-box">
+<div class="login-box login-ways">
 {%- if google %}
-<a class="google-btn" href="/oauth/google?r={{ r }}" rel="nofollow">Sign in with Google</a>
+<a class="google-btn" href="/oauth/google?r={{ r }}" rel="nofollow"><span class="google-g" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg></span>Sign in with Google</a>
 <p class="login-or"><span>or</span></p>
 {%- endif %}
-<h2>Sign in</h2>
-<form class="contact-form" action="/oauth/password" method="post">
+<form class="contact-form login-form" action="/oauth/password" method="post">
 <input type="hidden" name="r" value="{{ r }}">
 <label for="p-email">Email</label><input id="p-email" name="email" type="email" maxlength="254" required autocomplete="email">
 <label for="p-pass">Password</label><input id="p-pass" name="password" type="password" maxlength="200" required autocomplete="current-password">
-<button type="submit">Sign in</button>
+<button type="submit">SIGN IN</button>
 </form>
-<h2>Create a free account</h2>
-<form class="contact-form" action="/oauth/signup" method="post">
-<input type="hidden" name="r" value="{{ r }}"><input type="hidden" name="t" value="{{ token }}">
-<label for="s-email">Email</label><input id="s-email" name="email" type="email" maxlength="254" required autocomplete="email">
-<label for="s-pass">Choose a password ({{ password_min }} characters or more)</label><input id="s-pass" name="password" type="password" minlength="{{ password_min }}" maxlength="200" required autocomplete="new-password">
-<div class="hp" aria-hidden="true"><label for="s-website">Leave this empty</label><input id="s-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
-<button type="submit">Create account</button>
-</form>
-<h2>Forgot your password?</h2>
-<form class="contact-form" action="/oauth/reset" method="post">
+<details class="login-more"{% if error == "wrong" %} open{% endif %}><summary>Forgot your password?</summary>
+<form class="contact-form login-form" action="/oauth/reset" method="post">
 <input type="hidden" name="r" value="{{ r }}"><input type="hidden" name="t" value="{{ token }}">
 <label for="f-email">Email</label><input id="f-email" name="email" type="email" maxlength="254" required autocomplete="email">
 <div class="hp" aria-hidden="true"><label for="f-website">Leave this empty</label><input id="f-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
-<button type="submit">Email me a link</button>
+<button type="submit">EMAIL ME A LINK</button>
+</form></details>
+</div>
+<h2>New here? Create a free account</h2>
+<div class="login-box login-ways">
+<p class="login-hint">{% if google %}Use the Google button above, or choose a password:{% else %}Choose a password:{% endif %}</p>
+<form class="contact-form login-form" action="/oauth/signup" method="post">
+<input type="hidden" name="r" value="{{ r }}"><input type="hidden" name="t" value="{{ token }}">
+<label for="s-email">Email</label><input id="s-email" name="email" type="email" maxlength="254" required autocomplete="email">
+<label for="s-pass">Password ({{ password_min }} characters or more)</label><input id="s-pass" name="password" type="password" minlength="{{ password_min }}" maxlength="200" required autocomplete="new-password">
+<div class="hp" aria-hidden="true"><label for="s-website">Leave this empty</label><input id="s-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
+<button type="submit">CREATE ACCOUNT</button>
 </form>
 </div>
 <p class="muted">We keep your email, the name you give us, and a record of the tools you use and when. See <a href="/privacy">Privacy</a>.</p>
@@ -60,13 +62,15 @@
 <h1>{{ "Set a new password" if purpose == "reset" else "Confirm your account" }}</h1>
 <p>{{ email }}</p>
 {%- if error == "short" %}<p class="note-big">Choose a password of at least {{ password_min }} characters.</p>{% endif %}
-<form class="contact-form" action="/oauth/verify" method="post">
+<div class="login-box login-ways">
+<form class="contact-form login-form" action="/oauth/verify" method="post">
 <input type="hidden" name="t" value="{{ t }}">
 {%- if purpose == "reset" %}
 <label for="v-pass">New password</label><input id="v-pass" name="password" type="password" minlength="{{ password_min }}" maxlength="200" required autocomplete="new-password">
 {%- endif %}
 <button type="submit">Confirm</button>
 </form>
+</div>
 
 {%- elif step == "done" %}
 <h1>Account ready</h1>
@@ -76,17 +80,19 @@
 <h1>{{ "Finish your account" if client == "FURP" else "Allow " ~ client ~ " to use FURP?" }}</h1>
 <p>Signed in as <strong>{{ email }}</strong>.{% if client != "FURP" %} {{ client }} will be able to search and read FURP&rsquo;s public records as you. It cannot change anything. You will be sent to <strong>{{ host }}</strong>.{% endif %}</p>
 {%- if error == "name" %}<p class="note-big">Please tell us your name.</p>{% endif %}
-<form class="contact-form" action="/oauth/consent" method="post">
+<div class="login-box login-ways">
+<form class="contact-form login-form" action="/oauth/consent" method="post">
 <input type="hidden" name="r" value="{{ r }}">
 {%- if first %}
 <label for="c-name">Your name</label><input id="c-name" name="name" type="text" maxlength="200" value="{{ person_name }}" required autocomplete="name">
-<p><label><input type="checkbox" name="newsletter" value="1"> Subscribe me to the FURP newsletter (on Substack)</label></p>
-<p><label><input type="checkbox" name="alliance" value="1"> I&rsquo;d like to become a member of the FURP Alliance</label></p>
+<label class="check-row"><input type="checkbox" name="newsletter" value="1"> Subscribe me to the FURP newsletter (on Substack)</label>
+<label class="check-row"><input type="checkbox" name="alliance" value="1"> I&rsquo;d like to become a member of the FURP Alliance</label>
 <p><a href="/donate#monthly" target="_blank" rel="noopener">Donate to FURP</a> (optional, opens in a new tab)</p>
 {%- endif %}
-<button type="submit" name="decision" value="allow">{{ "Finish" if client == "FURP" else "Allow" }}</button>
-<button type="submit" name="decision" value="deny">Cancel</button>
+<div class="login-buttons"><button type="submit" name="decision" value="allow">{{ "Finish" if client == "FURP" else "Allow" }}</button>
+<button type="submit" name="decision" value="deny" class="btn-plain" formnovalidate>Cancel</button></div>
 </form>
+</div>
 
 {%- elif step == "leaving" %}
 <h1>{{ "Your account is ready" if ready else "Returning you to " ~ client }}</h1>
