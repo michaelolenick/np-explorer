@@ -9,6 +9,8 @@ and after every data load.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import contextlib
 import datetime as dt
 import hashlib
@@ -57,6 +59,9 @@ def build_lock(conn):
 # calls retire_table(): the old table is renamed and registered in board_pending_drops, and the old boards keep
 # serving from it. The next boards refresh rebuilds those boards on the new table (forced, because their SQL is
 # unchanged), and only then drops the old table, WITHOUT CASCADE. Anything still depending keeps the table.
+
+DEFERRED = Path.home() / "furp-config" / "deferred_boards.txt"      # slugs waiting for the quiet hours
+
 
 class BoardDependents(RuntimeError):
     pass
@@ -262,6 +267,12 @@ def _refresh_entries(conn, status=None) -> int:
 
 def refresh(status, only: list[str] | None = None) -> None:
     from loader import offpeak
+    if os.environ.get("NP_DEFER") == "1" and os.environ.get("NP_NOW") != "1" and not offpeak.is_quiet():
+        DEFERRED.parent.mkdir(exist_ok=True)
+        with DEFERRED.open("a") as f:
+            f.write("".join(s + "\n" for s in (only or ["ALL"])))
+        print(f"boards: {len(only) if only else 'all'} queued for the quiet hours (scripts/deferred_boards.py)")
+        return
     offpeak.wait("boards", status.emit if hasattr(status, "emit") else print)   # the DROP/RENAME blocks page queries
     status.phase = "boards"
     with db.connect() as conn:

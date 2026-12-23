@@ -187,7 +187,7 @@ def main(argv=None) -> None:
         got = download(force="--force" in args)
         if "--if-changed" in args and not got:
             print("fcc: files unchanged")
-            sys.exit(3)          # nothing new: not a failure (scripts/nightly.sh)
+            sys.exit(9)          # nothing new: not a failure (scripts/nightly.sh)
     if "load" in args:
         load()
     if "summarize" in args:

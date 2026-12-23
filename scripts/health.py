@@ -755,9 +755,10 @@ def main() -> int:
         return 0
     save_state(history)
     if "--no-email" not in sys.argv:
-        if failing:
+        now_bad = [c for c in failing if c.urgent]            # the rest is in the 7:10 text, in plain words
+        if now_bad:
             from app import emergency
-            emergency.text("health", f"{len(failing)} nightly check(s) failing: {failing[0].what}: {failing[0].detail[:110]}. "
+            emergency.text("health", f"{len(now_bad)} nightly check(s) failing: {now_bad[0].what}: {now_bad[0].detail[:110]}. "
                            + ("Auto-repair tried and failed." if repairs else "No auto-repair for this.") + " Tell Claude.", hours=20)
         ok = mailer.notify_owner("Site check", subject, text) or mailer.send({"From": REPORT_FROM, "To": REPORT_TO, "Subject": mailer.report_subject(subject), "TextBody": text,
                           "MessageStream": "outbound"})

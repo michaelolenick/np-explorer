@@ -52,3 +52,14 @@ def test_a_fund_that_is_not_a_nonprofit_is_answered_from_form_d():
     got = ask._formd_issuer("Housing Impact Fund I", "NC")
     assert len(got) == 1 and got[0]["issuer_name"] == "Housing Impact Fund I, LLC" and got[0]["filing"].endswith("/000183197020000002/")
     assert ask._formd_issuer("zz") == []
+
+
+def test_nightly_board_rebuilds_are_queued_not_slept_on(tmp_path, monkeypatch):
+    from loader import boards, offpeak
+    monkeypatch.setattr(boards, "DEFERRED", tmp_path / "x" / "q.txt")
+    monkeypatch.setattr(offpeak, "is_quiet", lambda now=None: False)
+    monkeypatch.setattr(offpeak, "wait", lambda *a, **k: pytest.fail("slept"))
+    monkeypatch.setenv("NP_DEFER", "1")
+    monkeypatch.delenv("NP_NOW", raising=False)
+    boards.refresh(None, only=["a-board", "b-board"])
+    assert (tmp_path / "x" / "q.txt").read_text().split() == ["a-board", "b-board"]

@@ -2,6 +2,9 @@
 # Nightly (cron, 05:00 UTC): check IRS for new monthly zips and BMF updates, load them, re-cluster, rebuild the sitemap.
 # If the backfill loader holds the lock (exit 3), wait and retry; it re-clusters as it goes.
 cd "$(dirname "$0")/.." || exit 1
+# Leaderboard rebuilds outside the quiet hours are queued for 19:05 (scripts/deferred_boards.py) instead of sleeping until 19:00
+# with the loader lock held, which stopped every later step of the night (found 2026-12-23).
+export NP_DEFER=1
 # Every source below runs through src NAME COMMAND...: a failure logs one clear line with the exit code and the last error
 # line the loader printed (curl and urllib errors carry the HTTP status) and never stops the sources after it.
 src() {
@@ -9,7 +12,7 @@ src() {
     _t=$(mktemp)
     { { "$@" 2>&1 1>&3 3>&-; echo $? > "$_t.rc"; } | tee "$_t" >&2; } 3>&1
     _c=$(cat "$_t.rc" 2>/dev/null); _c=${_c:-1}
-    if [ "$_c" -ne 0 ] && [ "$_c" -ne 3 ]; then          # 3 = nothing new to load
+    if [ "$_c" -ne 0 ] && [ "$_c" -ne 9 ]; then          # 9 = nothing new to load (3 = the lock is held)
         echo "$_n failed (exit $_c): $(grep -iE 'HTTP|curl:|error|exception' "$_t" | tail -1 | cut -c1-300)" >&2
     fi
     rm -f "$_t" "$_t.rc"
@@ -150,27 +153,12 @@ src "uk officers enqueue" .venv/bin/python -m loader.uk_officers enqueue
 src "uk officers xref" .venv/bin/python -m loader.uk_officers_xref refresh
 src "uk officer boards" .venv/bin/python scripts/load.py boards --only uk-officers-most-appointments,uk-officers-also-trustees,uk-officers-also-us
 # Open Payments (loader/openpayments.py) is reloaded by hand when CMS publishes (June and January): 100 million rows.
-# Cross-links between the four datasets above and the rest of the site (loader/xlinks.py), after the loads and links.
-src "xlinks" .venv/bin/python -m loader.xlinks
-# The continuous cross-referencing engine (loader/xref.py, owner 2026-11-13): every record kind to every other, and to
-# its interests. Dev sweeps new records every two hours (its crontab); the full rebuild runs here weekly, Sunday night,
-# after the xlinks rebuild above (NP_NOW=1: the night already is the quiet window).
-[ "$(date -u +%u)" = 7 ] && { src "xref rebuild" env NP_NOW=1 .venv/bin/python -m loader.xref rebuild; }
-src "xref sweep" .venv/bin/python -m loader.xref sweep --budget 600
 # UK charities (loader/uk_charities.py, owner 2026-11-14): one conditional download per Charity Commission extract file (nothing is
 # fetched when Last-Modified/ETag are unchanged); only when the register changed: reload, summary, UK to US matches, xlinks rows,
 # then the UK boards (exit 10 = changed, 0 = unchanged). NP_NOW=1: the night already is the quiet window.
 NP_NOW=1 .venv/bin/python -m loader.uk_charities nightly; uk_rc=$?
 [ "$uk_rc" = 10 ] && { src "uk boards" env NP_NOW=1 .venv/bin/python scripts/load.py boards --only uk-largest-income,uk-most-trustees,uk-fastest-growing,uk-staff-over-60k,uk-with-us-counterpart,uk-us-grants,uk-income-by-region; }
 [ "$uk_rc" != 0 ] && [ "$uk_rc" != 10 ] && echo "uk charities failed (exit $uk_rc)" >&2
-# NTEE codes (loader/ntee.py): the taxonomy, nonprofit_ntee (published + inferred) and the category counts. The
-# inference run itself is by hand ("loader.ntee infer --budget N").
-src "ntee" .venv/bin/python -m loader.ntee all
-# The categories page's "across datasets" counts (app/categories.py build_cross_dataset_counts): minutes of joins.
-.venv/bin/python -c "from app import categories; categories.build_cross_dataset_counts()" || echo "category xref counts failed" >&2
-# Abbreviations and full names (loader/name_aliases.py): "IBM" = International Business Machines, after the registry
-# loads above. The registry pairs are recomputed only when the registry tables changed.
-src "name aliases" .venv/bin/python -m loader.name_aliases
 # USDA FSIS meat, poultry and egg recalls (loader/fsis_recalls.py): ONE request a night to the FSIS recall API, as agreed
 # with FSIS (owner, 2026-11-02; done-marker per day); new and changed recalls upserted, then firms, links and boards.
 src "fsis recalls" .venv/bin/python -m loader.fsis_recalls
@@ -202,6 +190,22 @@ src "press" .venv/bin/python -m loader.press nightly
 # stderr line per upload failure of the last 24 hours so the report shows it. Never affects the loaders above (they already parsed from their local copy).
 src "raw archive retry" .venv/bin/python -m loader.rawarchive retry
 src "raw archive check" .venv/bin/python -m loader.rawarchive check
+# LAST: the rebuilds that wait for the quiet hours (19:00 Central) when the night ran long; nothing after them has to wait.
+# Cross-links between the four datasets above and the rest of the site (loader/xlinks.py), after the loads and links.
+src "xlinks" .venv/bin/python -m loader.xlinks
+# The continuous cross-referencing engine (loader/xref.py, owner 2026-11-13): every record kind to every other, and to
+# its interests. Dev sweeps new records every two hours (its crontab); the full rebuild runs here weekly, Sunday night,
+# after the xlinks rebuild above (NP_NOW=1: the night already is the quiet window).
+[ "$(date -u +%u)" = 7 ] && { src "xref rebuild" env NP_NOW=1 .venv/bin/python -m loader.xref rebuild; }
+src "xref sweep" .venv/bin/python -m loader.xref sweep --budget 600
+# NTEE codes (loader/ntee.py): the taxonomy, nonprofit_ntee (published + inferred) and the category counts. The
+# inference run itself is by hand ("loader.ntee infer --budget N").
+src "ntee" .venv/bin/python -m loader.ntee all
+# The categories page's "across datasets" counts (app/categories.py build_cross_dataset_counts): minutes of joins.
+.venv/bin/python -c "from app import categories; categories.build_cross_dataset_counts()" || echo "category xref counts failed" >&2
+# Abbreviations and full names (loader/name_aliases.py): "IBM" = International Business Machines, after the registry
+# loads above. The registry pairs are recomputed only when the registry tables changed.
+src "name aliases" .venv/bin/python -m loader.name_aliases
 # The closing mark: app/report.py reads it (a night that ends without it did not finish).
 echo "=== nightly done (exit $rc) $(date -u '+%Y-%m-%d %H:%M') UTC ==="
 exit "$rc"
