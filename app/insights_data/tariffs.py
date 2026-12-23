@@ -36,14 +36,17 @@ INSIGHTS = [
         "source": DOCKETS,
         "verb": "latest filing posted",
         "fresh": [("tariff", {"sources": ["docket"]})],
-        "sql": """SELECT c.key, c.name, c.objections_filed, x.requests, x.denied, x.granted, c.last AS filed
-                 FROM tariff.companies c
-                 JOIN LATERAL (SELECT count(*) AS requests, count(*) FILTER (WHERE r.decision = 'denied') AS denied,
-                                      count(*) FILTER (WHERE r.decision = 'granted') AS granted
-                               FROM tariff.exclusions r WHERE r.kind = 'request' AND r.doc_id IN
-                                 (SELECT CASE WHEN o.docket = '232-portal' THEN 'portal-ER-' || o.request_no ELSE o.request_no END
-                                  FROM tariff.exclusions o WHERE o.objector_key = c.key AND o.kind = 'objection')) x ON true
-                 WHERE c.objections_filed >= 100 ORDER BY c.objections_filed DESC LIMIT 20""",
+        "sql": """WITH top AS (SELECT key, name, objections_filed, last FROM tariff.companies
+                              WHERE objections_filed >= 100 ORDER BY objections_filed DESC LIMIT 20),
+                 o AS (SELECT DISTINCT t.key, CASE WHEN o.docket = '232-portal' THEN 'portal-ER-' || o.request_no ELSE o.request_no END AS req
+                       FROM top t JOIN tariff.exclusions o ON o.objector_key = t.key AND o.kind = 'objection')
+                 SELECT t.key, t.name, t.objections_filed, count(r.doc_id) AS requests,
+                        count(*) FILTER (WHERE r.decision = 'denied') AS denied,
+                        count(*) FILTER (WHERE r.decision = 'granted') AS granted, t.last AS filed
+                 FROM top t LEFT JOIN o ON o.key = t.key
+                 LEFT JOIN tariff.exclusions r ON r.doc_id = o.req AND r.kind = 'request'
+                 GROUP BY t.key, t.name, t.objections_filed, t.last
+                 ORDER BY t.objections_filed DESC""",
         "cols": [("name", "Objector", "text", "/tariffs/company/{key}"), ("objections_filed", "Objections filed", "int", None),
                  ("requests", "Requests objected to", "int", None), ("denied", "Of those, denied", "int", None),
                  ("granted", "Granted anyway", "int", None)],
@@ -79,7 +82,7 @@ INSIGHTS = [
     {
         "slug": "tariff-highest-rate-imports",
         "theme": R,
-        "hook": "Imports of {hook_name} pay an ordinary tariff of {general}",
+        "hook": "Imports under HTS {htsno} pay an ordinary tariff of {general}",
         "title": "Big imports with the highest ordinary tariffs",
         "why": "Tariff lines with a general rate of 15% or more, ranked by the value imported in the latest month loaded. Special tariffs come on top and are not counted.",
         "source": "USITC HTS 2026 Revision 24; U.S. Census Bureau import file",
