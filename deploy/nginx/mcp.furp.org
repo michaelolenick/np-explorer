@@ -1,0 +1,46 @@
+# The MCP connector's own host (owner, 2026-12-23). Only the connector and its sign-in discovery live here; the
+# sign-in pages are on furp.org. nginx throttles per address before the app's per-account limits (app/mcp_store.py).
+limit_req_zone $binary_remote_addr zone=np_mcp_ip:10m rate=10r/s;
+limit_conn_zone $binary_remote_addr zone=np_mcp_conn:10m;
+limit_req_zone $server_name zone=np_mcp_all:1m rate=40r/s;
+
+server {
+    server_name mcp.furp.org;
+    listen [::]:443 ssl http2;
+    listen 443 ssl http2;
+    ssl_certificate /etc/letsencrypt/live/mcp.furp.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/mcp.furp.org/privkey.pem;
+
+    client_max_body_size 32k;
+    limit_req_status 429;
+    limit_conn_status 429;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options nosniff always;
+
+    location = / {
+        if ($request_method = GET) { return 302 https://furp.org/developers/claude; }
+        limit_req zone=np_mcp_ip burst=40 nodelay;
+        limit_req zone=np_mcp_all burst=80 nodelay;
+        limit_conn np_mcp_conn 20;
+        rewrite ^ /mcp break;
+        include /etc/nginx/snippets/np-proxy.conf;
+    }
+
+    location ~ ^/(mcp|register|token|revoke|\.well-known/oauth-(protected-resource|authorization-server)(/mcp)?)$ {
+        limit_req zone=np_mcp_ip burst=40 nodelay;
+        limit_req zone=np_mcp_all burst=80 nodelay;
+        limit_conn np_mcp_conn 20;
+        include /etc/nginx/snippets/np-proxy.conf;
+    }
+
+    location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+    location / { return 302 https://furp.org/developers/claude; }
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name mcp.furp.org;
+    location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+    location / { return 301 https://mcp.furp.org$request_uri; }
+}

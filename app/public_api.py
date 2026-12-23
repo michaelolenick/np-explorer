@@ -13,6 +13,7 @@ query). The MCP server (app/mcp.py) calls the same functions, so the API and the
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 from contextlib import contextmanager
@@ -28,7 +29,7 @@ from app.config import SITE_URL
 router = APIRouter()
 
 API = "/api/v1"
-MCP_URL = f"{SITE_URL}/mcp"
+MCP_URL = os.environ.get("MCP_BASE_URL", "https://mcp.furp.org").rstrip("/") + "/mcp"
 CONCURRENT = 3          # API and MCP calls running queries at once, per worker (4 workers: 12 at most)
 LIST_CAP = 25           # rows per list in a profile; the page has the rest
 GATE = threading.BoundedSemaphore(CONCURRENT)
@@ -829,7 +830,7 @@ def llms_txt(full: bool = False) -> str:
              f"- Search by name: {url('/search?type=name&q={name}')}",
              f"- One filing: {url('/filing/{filing_id}')}", "",
              "## Machine access", "",
-             f"- [MCP server]({MCP_URL}): remote MCP over streamable HTTP, no key. Tools: search, get_person, "
+             f"- [MCP server]({MCP_URL}): remote MCP over streamable HTTP; requires a free FURP account. Tools: search, get_entity, follow_the_money, get_person, "
              "get_organization, list_datasets, search_dataset, list_leaderboards, get_leaderboard.",
              f"- [JSON API]({url(API)}): {url(API + '/search?q=')}, {url(API + '/people/{id}')}, "
              f"{url(API + '/organizations/{ein}')}, {url(API + '/datasets/{dataset}?q=')}",
@@ -893,7 +894,7 @@ def llms_concise() -> str:
 
 - [About]({url('/about')}): who runs FURP and why
 - [Team]({url('/team')}): the people behind FURP
-- [Developers]({url('/developers')}): the read-only JSON API ({url('/api/v1')}) and MCP server ({MCP_URL}), no key needed
+- [Developers]({url('/developers')}): the read-only JSON API ({url('/api/v1')}) and MCP server ({MCP_URL}, free account required); the API needs no key
 
 ## Optional
 

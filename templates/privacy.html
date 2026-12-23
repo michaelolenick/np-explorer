@@ -1,13 +1,13 @@
 {% set page_path = "/privacy" %}
 {% set page_title = "Privacy" %}
-{% set page_description = "No accounts, no ads. Exactly what we and Google Analytics record, how long it is kept, and how to request a correction." %}
+{% set page_description = "No account needed to browse, no ads. Exactly what we and Google Analytics record, how long it is kept, and how to request a correction." %}
 {% extends "base.html" %}
 {% block content %}
 <h1>Privacy</h1>
 
 <h2>What we don't do</h2>
 <ul>
-<li>No accounts.</li>
+<li>No account needed to browse or search. (The connector for AI assistants needs a free one; see below.)</li>
 <li>No ads.</li>
 <li>One outside analytics service, Google Analytics (described below). No other trackers, no social widgets. Everything else here is recorded by our own server.</li>
 <li>We don't sell what we record, or share it except as described on this page.</li>
@@ -32,6 +32,9 @@
 
 <h2>What the server logs</h2>
 <p>The web server keeps standard access logs: IP address, time, the page requested (which includes any name you search for, since searches are part of the address) and your browser's user agent. A second log records the same details, plus how long the page took, for requests that say they are Google's or Bing's crawlers. Logs are deleted after 14 days. They are used only to keep the site running, stop abuse, and check how search engines see the site.</p>
+
+<h2>Accounts for the AI assistant connector</h2>
+<p>Using FURP from Claude or another assistant needs a free account. We keep your email, the name you give us, your two email choices, when you signed up and last signed in, and a password only as a one-way hash (none if you use Google). For each tool your assistant calls we record the tool, what it asked for, when, and whether it worked, to enforce limits and stop abuse. We don't receive your conversation. Email <a href="mailto:info@furp.org">info@furp.org</a> to have your account removed.</p>
 
 <h2>Support payments</h2>
 <p>If you support the site, Stripe processes the payment on its own page; we never see or store your card number. Stripe shares your name, email and the amount with us, so receipts and monthly support can be managed in our Stripe account. Our server keeps only Stripe's event records (ids, amounts and statuses), not your name or email.</p>

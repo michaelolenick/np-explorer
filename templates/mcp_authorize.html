@@ -1,0 +1,97 @@
+{% set page_title = "Connect FURP" %}
+{% set include_analytics = false %}
+{% extends "base.html" %}
+{% block content %}
+<p class="note-big"><strong>{{ notice }}</strong></p>
+
+{%- if step == "problem" %}
+<h1>Can&rsquo;t connect</h1>
+<p>{{ message }}</p>
+<p><a href="/developers/claude">Setup steps</a></p>
+
+{%- elif step == "signin" %}
+<h1>Connect FURP to {{ client }}</h1>
+<p>Sign in or create your free account. You will be sent back to <strong>{{ host }}</strong>.</p>
+{%- if error == "wrong" %}<p class="note-big">That email and password don&rsquo;t match an account.</p>
+{%- elif error == "email" %}<p class="note-big">Please check your email address.</p>
+{%- elif error == "short" %}<p class="note-big">Choose a password of at least {{ password_min }} characters.</p>
+{%- elif error == "limit" %}<p class="note-big">Too many tries for now. Please wait a while.</p>
+{%- elif error == "send" %}<p class="note-big">Our mail service didn&rsquo;t answer. Please try again in a few minutes.</p>{% endif %}
+<div class="login-box">
+{%- if google %}
+<a class="google-btn" href="/oauth/google?r={{ r }}" rel="nofollow">Sign in with Google</a>
+<p class="login-or"><span>or</span></p>
+{%- endif %}
+<h2>Sign in</h2>
+<form class="contact-form" action="/oauth/password" method="post">
+<input type="hidden" name="r" value="{{ r }}">
+<label for="p-email">Email</label><input id="p-email" name="email" type="email" maxlength="254" required autocomplete="email">
+<label for="p-pass">Password</label><input id="p-pass" name="password" type="password" maxlength="200" required autocomplete="current-password">
+<button type="submit">Sign in</button>
+</form>
+<h2>Create a free account</h2>
+<form class="contact-form" action="/oauth/signup" method="post">
+<input type="hidden" name="r" value="{{ r }}"><input type="hidden" name="t" value="{{ token }}">
+<label for="s-email">Email</label><input id="s-email" name="email" type="email" maxlength="254" required autocomplete="email">
+<label for="s-pass">Choose a password ({{ password_min }} characters or more)</label><input id="s-pass" name="password" type="password" minlength="{{ password_min }}" maxlength="200" required autocomplete="new-password">
+<div class="hp" aria-hidden="true"><label for="s-website">Leave this empty</label><input id="s-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
+<button type="submit">Create account</button>
+</form>
+<h2>Forgot your password?</h2>
+<form class="contact-form" action="/oauth/reset" method="post">
+<input type="hidden" name="r" value="{{ r }}"><input type="hidden" name="t" value="{{ token }}">
+<label for="f-email">Email</label><input id="f-email" name="email" type="email" maxlength="254" required autocomplete="email">
+<div class="hp" aria-hidden="true"><label for="f-website">Leave this empty</label><input id="f-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
+<button type="submit">Email me a link</button>
+</form>
+</div>
+<p class="muted">We keep your email, the name you give us, and a record of the tools you use and when. See <a href="/privacy">Privacy</a>.</p>
+
+{%- elif step == "sent" %}
+<h1>Check your email</h1>
+<p>If that address can be used, a link is on its way. It works once and expires in 30 minutes. Open it in this same browser to finish connecting.</p>
+
+{%- elif step == "verify" %}
+<h1>{{ "Set a new password" if purpose == "reset" else "Confirm your account" }}</h1>
+<p>{{ email }}</p>
+{%- if error == "short" %}<p class="note-big">Choose a password of at least {{ password_min }} characters.</p>{% endif %}
+<form class="contact-form" action="/oauth/verify" method="post">
+<input type="hidden" name="t" value="{{ t }}">
+{%- if purpose == "reset" %}
+<label for="v-pass">New password</label><input id="v-pass" name="password" type="password" minlength="{{ password_min }}" maxlength="200" required autocomplete="new-password">
+{%- endif %}
+<button type="submit">Confirm</button>
+</form>
+
+{%- elif step == "done" %}
+<h1>Account ready</h1>
+<p>Now go back to your assistant and connect FURP again, then sign in.</p>
+
+{%- elif step == "consent" %}
+<h1>Allow {{ client }} to use FURP?</h1>
+<p>Signed in as <strong>{{ email }}</strong>. {{ client }} will be able to search and read FURP&rsquo;s public records as you. It cannot change anything. You will be sent to <strong>{{ host }}</strong>.</p>
+{%- if error == "name" %}<p class="note-big">Please tell us your name.</p>{% endif %}
+<form class="contact-form" action="/oauth/consent" method="post">
+<input type="hidden" name="r" value="{{ r }}">
+{%- if first %}
+<label for="c-name">Your name</label><input id="c-name" name="name" type="text" maxlength="200" value="{{ person_name }}" required autocomplete="name">
+<p><label><input type="checkbox" name="newsletter" value="1"> Subscribe me to the FURP newsletter (on Substack)</label></p>
+<p><label><input type="checkbox" name="alliance" value="1"> I&rsquo;d like to become a member of the FURP Alliance</label></p>
+<p><a href="/donate#monthly" target="_blank" rel="noopener">Donate to FURP</a> (optional, opens in a new tab)</p>
+{%- endif %}
+<button type="submit" name="decision" value="allow">Allow</button>
+<button type="submit" name="decision" value="deny">Cancel</button>
+</form>
+
+{%- elif step == "leaving" %}
+<h1>Returning you to {{ client }}</h1>
+{%- if joined %}<p>Thanks: your wish to join the FURP Alliance was sent. Michael will be in touch.</p>{% endif %}
+{%- if wanted_news and newsletter_url %}
+<p><a href="{{ newsletter_url }}" target="_blank" rel="noopener">Finish your newsletter subscription on Substack</a></p>
+{%- elif wanted_news %}
+<p>Thanks: we noted that you want the newsletter.</p>
+{%- endif %}
+{%- if not wanted_news and not joined %}<meta http-equiv="refresh" content="0;url={{ target }}">{% endif %}
+<p><a class="explain-btn" href="{{ target }}">Continue to {{ client }}</a></p>
+{%- endif %}
+{% endblock %}

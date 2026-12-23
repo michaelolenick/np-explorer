@@ -265,6 +265,9 @@ def google_callback(request: Request, code: str = "", state: str = "", error: st
     email = normalize_email(info.get("email"))
     if not email or info.get("email_verified") is not True:
         return RedirectResponse("/login?error=google", status_code=303)
+    if saved.startswith("mcp."):                 # an MCP connector sign-in (app/mcp_oauth.py): no website session
+        from app import mcp_oauth
+        return mcp_oauth.google_finish(request, nxt, email, (info.get("name") or "")[:200] or None)
     from app import space
     if not space.login_allowed(email):
         # Same rule as the magic link (owner, 2026-11-11): only people the owner added can log in.
@@ -429,3 +432,63 @@ def apple_app_site_association():
                                                      {"/": "*"}]}]},
             "webcredentials": {"apps": [app_id]}}
     return JSONResponse(body, headers={"Cache-Control": "public, max-age=3600"})
+
+
+# --- Passwords (owner, 2026-12-23: one account system for the site and the MCP server) --------------------------
+# Used today by the MCP sign-in (app/mcp_oauth.py). The website's own login is unchanged: it issues a session only to
+# people on the list (space.login_allowed). To require login site-wide later, call check_password() here and _login().
+
+PASSWORD_MIN = 10
+PASSWORD_MAX = 200
+VERIFY_MINUTES = 30
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
+    return f"scrypt$14$8$1${salt.hex()}${digest.hex()}"
+
+
+def password_matches(password: str, stored: str | None) -> bool:
+    """Constant work whether or not the account exists."""
+    try:
+        _, ln, r, p, salt, want = (stored or _DUMMY_HASH).split("$")
+        got = hashlib.scrypt(password[:PASSWORD_MAX].encode(), salt=bytes.fromhex(salt), n=2 ** int(ln), r=int(r), p=int(p),
+                             dklen=32)
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(got.hex(), want) and bool(stored)
+
+
+_DUMMY_HASH = "scrypt$14$8$1$" + "00" * 16 + "$" + "00" * 32
+
+
+def check_password(conn, email: str, password: str) -> dict | None:
+    row = conn.execute("""SELECT u.*, p.pw_hash FROM users u JOIN user_passwords p ON p.user_id = u.id
+                          WHERE u.email = %s""", (email,)).fetchone()
+    return row if password_matches(password, row["pw_hash"] if row else None) else None
+
+
+def account_for(conn, email: str, method: str, name: str | None = None) -> dict:
+    """The users row for an address whose owner was just proved (Google, or a link sent to it)."""
+    return conn.execute("""INSERT INTO users (email, name, auth_method, last_login) VALUES (%s, %s, %s, now())
+                           ON CONFLICT (email) DO UPDATE SET last_login = now(), name = coalesce(users.name, excluded.name)
+                           RETURNING *""", (email, name, method)).fetchone()
+
+
+def send_account_link(conn, email: str, purpose: str, link_base: str, password: str | None, request_id: str | None,
+                      ip: str) -> bool:
+    """Email a one-time link that proves the address: purpose "signup" (sets the chosen password once clicked) or
+    "reset". The password is stored only as its hash, and only takes effect when the link is used."""
+    token = secrets.token_urlsafe(32)
+    conn.execute("""INSERT INTO account_email_tokens (token_hash, email, purpose, pw_hash, request_id, expires_at)
+                    VALUES (%s, %s, %s, %s, %s, now() + make_interval(mins => %s))""",
+                 (_hash(token), email, purpose, hash_password(password) if password else None, request_id, VERIFY_MINUTES))
+    link = f"{link_base}?" + urlencode({"t": token})
+    what = "confirm your new FURP account" if purpose == "signup" else "set a new FURP password"
+    return mailer.send({
+        "From": mailer.address("login", "FURP"), "To": email,
+        "Subject": "Confirm your FURP account" if purpose == "signup" else "Set your FURP password",
+        "TextBody": (f"Use this link to {what}:\n\n{link}\n\nIt works once and expires in {VERIFY_MINUTES} minutes. "
+                     "If you didn't ask for it, ignore this email: nothing changes without the link.\n\nFURP (furp.org)"),
+        "MessageStream": "outbound"})

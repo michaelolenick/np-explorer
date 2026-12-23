@@ -15,6 +15,21 @@
 {%- endif %}
 <p>One-time or monthly. Suggested amounts: $25, $50, $100, or another amount.</p>
 
+<h2 id="monthly">Give monthly</h2>
+{%- if message %}
+<p class="note-big">{{ message }}</p>
+{%- endif %}
+<form class="amounts" action="/donate" method="post">
+{%- for a in monthly %}
+<button type="submit" name="amount" value="{{ a }}">${{ a }} a month</button>
+{%- endfor %}
+</form>
+<form action="/donate" method="post">
+<label for="d-other">Or suggest your own monthly amount (0 is fine)</label>
+<p>$ <input id="d-other" name="other" type="number" inputmode="decimal" min="0" step="0.01" required> <button type="submit">Continue</button></p>
+</form>
+<p class="muted">{{ tax_text }}</p>
+
 <h2>Tax status</h2>
 <p>{{ tax_text }}</p>
 

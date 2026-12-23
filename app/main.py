@@ -276,12 +276,17 @@ def static_page(request: Request):
     return render(request, STATIC_PAGES[request.url.path])
 
 
+def donate_monthly_amounts():
+    from app.donate import MONTHLY
+    return MONTHLY
+
+
 @app.get("/donate", response_class=HTMLResponse)
 def donate_page(request: Request):
     """Donate (owner, 2026-12-03): a short pitch, one Stripe Payment Link button (placeholder until the real link is set in
     config: DONATE_PAYMENT_LINK), plain tax-status text. /support keeps its own Checkout buttons."""
     link = DONATE_PAYMENT_LINK if DONATE_PAYMENT_LINK.startswith("https://") else ""
-    return render(request, "donate.html", link=link, tax_text=DONATE_TAX_TEXT, email=DONATE_EMAIL)
+    return render(request, "donate.html", link=link, tax_text=DONATE_TAX_TEXT, email=DONATE_EMAIL, monthly=donate_monthly_amounts())
 
 
 @app.get("/collective")
@@ -1525,7 +1530,7 @@ async def usage_beacon(request: Request):
 @app.middleware("http")
 async def api_rate_limit(request: Request, call_next):
     if (request.url.path.startswith("/api/") and not request.url.path.startswith("/api/docs")
-            and request.url.path != "/api/openapi.json") or request.url.path == "/mcp":
+            and request.url.path != "/api/openapi.json"):
         if not limiter.allow(_client_ip(request)):
             return JSONResponse({"error": "rate limited; this is an extreme-volume ceiling, please slow down (contact info@furp.org if this is a mistake)"},
                                 status_code=429, headers={"Retry-After": "5"})
@@ -2103,12 +2108,16 @@ app.include_router(tmmod.router)
 
 # The public API (/api/v1), llms.txt, /developers and the MCP server (/mcp) for AI assistants (owner, 2026-10-27).
 from app import mcp as mcp_server, public_api  # noqa: E402
+from app import donate as donate_monthly, mcp_admin, mcp_oauth  # noqa: E402
 
 app.include_router(roles.router)
 app.include_router(public_api.router)
 from app import humans as _humans  # noqa: E402  (POST /_m)
 app.include_router(_humans.router)
 app.include_router(mcp_server.router)
+app.include_router(mcp_oauth.router)
+app.include_router(mcp_admin.router)
+app.include_router(donate_monthly.router)
 templates.env.globals.update(pat=patmod, tmk=tmmod)
 from app import ip_firms as ipfmod  # noqa: E402  (firms derived from USPTO records: app/ip_firms.py)
 

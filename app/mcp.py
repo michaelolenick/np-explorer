@@ -2,37 +2,46 @@
 
 Streamable HTTP transport (MCP spec 2025-06-18, also answering 2025-03-26 and 2024-11-05 clients), stateless and
 read-only: each POST carries one JSON-RPC message (or a batch) and gets a JSON reply; notifications get 202. There
-is no session, no server-to-client stream (GET is 405, as the spec allows) and no login. The tools call the same
-functions as the JSON API (app/public_api.py), so they share its caching, its limits on database load and its
-canonical furp.org URLs; the app's per-IP token bucket covers /mcp too (main.py).
+is no session and no server-to-client stream (GET is 405, as the spec allows). The tools call the same functions as
+the JSON API (app/public_api.py), so they share its caching, its limits on database load and its canonical furp.org URLs.
+
+Since 2026-12-23 (owner): served at https://mcp.furp.org/mcp, and every request needs a free FURP account (OAuth,
+app/mcp_oauth.py). The old furp.org/mcp redirects there. Calls are limited and logged per account (app/mcp_store.py).
+Figures go out only through the freshness gate, each with its source and filing date (app/mcp_figures.py).
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
+import time
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from app import public_api as api
+from app import db, mcp_figures as figures, mcp_oauth as oauth, mcp_store as store, public_api as api
+from app.config import SITE_URL
 
 log = logging.getLogger("np.mcp")
 router = APIRouter()
 
 VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")       # newest first
-SERVER = {"name": "furp", "title": "FURP public records", "version": "1.0.0", "websiteUrl": api.SITE_URL}
+SERVER = {"name": "furp", "title": "FURP public records (free account required)", "version": "2.0.0",
+          "websiteUrl": api.SITE_URL}
 CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, Mcp-Session-Id, Mcp-Protocol-Version",
         "Access-Control-Expose-Headers": "Mcp-Session-Id"}
-INSTRUCTIONS = (api.ABOUT + "\n\n" + api.FOR_AI + "\n\n"
-                "Start with `search` (a person's or organization's name), then `get_person` or `get_organization` for "
-                "everything linked to that result. Use `search_dataset` for one dataset (lobbying clients, Form D "
-                "offerings, patents, recalls, state business registries...) and `list_datasets` to see them all. "
-                "Leaderboards rank people and organizations across the whole database. Every result has a `url` on "
-                "furp.org: link to it when you cite a fact, and credit \"Data: furp.org\". Two people with the same "
-                "name may be different people; each person result says how its records were matched.")
+INSTRUCTIONS = (oauth.NOTICE + "\n\n" + api.ABOUT + "\n\n" + api.FOR_AI + "\n\n"
+                "Start with `search` (a name, or a keyword with a dataset), then `get_entity` for one record and everything "
+                "cross-linked to it, and `follow_the_money` for grants, donations and fund filings. `ask` answers a "
+                "plain-English question; `deep_query_estimate` then `deep_query_run` handles research questions for "
+                "accounts that have Deep queries on furp.org. HOW TO CITE: every figure is in `figures`, with `source` "
+                "(the filing and its date), `furp_url` and `original_url`. Quote a figure only together with its source "
+                "and date, link both URLs, and credit \"Data: furp.org\". A figure marked `held` was not released because "
+                "FURP could not confirm no newer filing exists: say so and link the original; never estimate it. Numbers "
+                "are left out of other results on purpose. Two people with the same name may be different people.")
 
 _RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 _DATASET_IDS = [d["id"] for d in api.DATASETS if d["search"]]
@@ -129,19 +138,233 @@ TOOLS = [
          "gisjoin": {"type": "string", "description": "An NHGIS GISJOIN from an earlier result (e.g. G4804530)."}},
          "additionalProperties": False}},
 ]
+_STR = {"type": "string"}
+TOOLS += [
+    {"name": "get_entity", "title": "Get one record with all its cross-links",
+     "description": "A person, nonprofit, company, fund or other record: who or what it is, its figures (each with source, "
+                    "filing date and links) and every record cross-referenced to it. kind: org (key: EIN), person (key: id "
+                    "from search), company (a company in FURP's tariff data; key from search_dataset), formd (CIK), sec "
+                    "(CIK), contractor, fec_committee, lda_client and the other kinds listed under get_links.",
+     "inputSchema": {"type": "object", "properties": {"kind": _STR, "key": _STR}, "required": ["kind", "key"],
+                     "additionalProperties": False}},
+    {"name": "follow_the_money", "title": "Follow the money",
+     "description": "Money ties for one nonprofit or person. Organization (kind org, key EIN): grants received, grants "
+                    "made and Form D fund filings. Person (kind person, key id): reported nonprofit pay and campaign "
+                    "contributions. Each figure carries its source and filing date, or is marked held.",
+     "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["org", "person"]}, "key": _STR},
+                     "required": ["kind", "key"], "additionalProperties": False}},
+    {"name": "ask", "title": "Ask a plain-English question",
+     "description": "FURP reads the question, runs the matching search and returns the matching records with their furp.org "
+                    "links. Call get_entity on a result for its figures. Counts against a daily limit.",
+     "inputSchema": {"type": "object", "properties": {"question": {"type": "string", "maxLength": 300}},
+                     "required": ["question"], "additionalProperties": False}},
+    {"name": "deep_query_estimate", "title": "Plan a deep query (nothing runs yet)",
+     "description": "For research questions over the whole database (plain English in, fixed query recipes out). Only for "
+                    "accounts that have Deep queries on furp.org, under the same rules: this returns the plan and its "
+                    "estimated cost and time; run it with deep_query_run only after the person agrees.",
+     "inputSchema": {"type": "object", "properties": {"question": {"type": "string", "maxLength": 1000}},
+                     "required": ["question"], "additionalProperties": False}},
+    {"name": "deep_query_run", "title": "Run a planned deep query",
+     "description": "Start a query planned by deep_query_estimate, after the person has agreed to its cost.",
+     "inputSchema": {"type": "object", "properties": {"query_id": {"type": "integer"}}, "required": ["query_id"],
+                     "additionalProperties": False}},
+    {"name": "deep_query_result", "title": "Get a deep query's result",
+     "description": "The state of a deep query and, once done, its tables.",
+     "inputSchema": {"type": "object", "properties": {"query_id": {"type": "integer"}}, "required": ["query_id"],
+                     "additionalProperties": False}},
+]
 for _t in TOOLS:
     _t["annotations"] = {"title": _t["title"], **_RO}
+
+
+class Refused(Exception):
+    """A tool error the model should read."""
+
+
+def _org(a) -> dict:
+    ein = api.entity_key("org", str(a["organization"]))
+    data = figures.scrub(api.organization(str(a["organization"])))
+    return data | figures.org_figures(ein)
+
+
+def _person(a) -> dict:
+    data = figures.scrub(api.person(str(a["person"])))
+    return data | figures.person_pay(data["id"])
+
+
+def _entity(a) -> dict:
+    kind, key = str(a["kind"]), str(a["key"])
+    if kind == "org":
+        return _org({"organization": key}) | {"cross_links": figures.scrub(api.xlinks_view("org", key))}
+    if kind == "person":
+        return _person({"person": key}) | {"cross_links": figures.scrub(api.xlinks_view("person", key))}
+    if kind == "company":
+        with db.conn() as conn:
+            c = conn.execute("SELECT key, name, first, last FROM tariff.companies WHERE key = %s", (key.lower(),)).fetchone()
+            if not c:
+                raise Refused("no such company; search_dataset (tariffs) gives the key")
+            links = conn.execute("SELECT dst_kind, dst_key, dst_name, how FROM tariff.company_links WHERE key = %s LIMIT 100",
+                                 (c["key"],)).fetchall()
+        from urllib.parse import quote
+        return api.plain({"name": c["name"], "key": c["key"], "url": api.url("/tariffs/company/" + quote(c["key"])),
+                          "first_filing": c["first"], "last_filing": c["last"], "cross_links": [dict(x) for x in links],
+                          "figures_note": "Tariff filings and donation totals are on the page, each with its source."})
+    return figures.scrub(api.xlinks_view(kind, key))
+
+
+def _money_trail(a) -> dict:
+    kind, key = a["kind"], str(a["key"])
+    if kind == "org":
+        ein = api.entity_key("org", key)
+        if not ein:
+            raise Refused("no such organization; pass an EIN from search")
+        return {"ein": ein, "url": api.url("/org/" + ein), **figures.org_grants(ein), "fund_filings": figures.org_formd(ein)}
+    cid = api.entity_key("person", key)
+    if not cid:
+        raise Refused("no such person; pass an id from search")
+    base = figures.scrub(api.person(key))
+    return {"name": base["name"], "url": base["url"], **figures.person_pay(base["id"]),
+            "campaign_contributions": figures.person_donations(base["id"]),
+            "matching_note": "Contributions are matched to people by name and place; a shared name is not proof."}
+
+
+def _leaderboard(a) -> dict:
+    """Boards stay live with their notice and data date, as on the site (owner, 2026-12-22)."""
+    from app.freshness import boards as fresh_boards
+    data = api.leaderboard(a["slug"], a.get("page") or 1)
+    with db.conn() as conn:
+        row = conn.execute("SELECT label FROM board_as_of WHERE board = %s", (data["slug"],)).fetchone()
+    return data | {"source": f"FURP leaderboard, computed from {data.get('coverage_window') or 'public filings'}",
+                   "data_as_of": row["label"] if row else "data date not recorded", "freshness_notice": fresh_boards.NOTICE,
+                   "original_filings": "Each row links to its furp.org page, which links the filing."}
+
+
+def _area(a) -> dict:
+    from app import census
+    from app.freshness import release
+    data = census.api_area(a.get("query"), a.get("zip"), a.get("city"), a.get("state"), a.get("gisjoin"))
+    held = [why for why in (release.status("census_acs"), release.status("fred")) if why]
+    if held:
+        return figures.scrub(api.plain(data)) | {"held": "Figures not released: " + "; ".join(held)}
+    return api.plain(data) | {"source": "US Census Bureau ACS 2020-2024 five-year estimates (IPUMS NHGIS); FRED series, "
+                                        "each with its period. Publishers checked for a newer release."}
+
+
+def _plain_question(a, user) -> dict:
+    from app import ask
+    question = " ".join(str(a["question"]).split())[:ask.MAX_QUESTION]
+    if store.over(f"ask{user['id']}", 86400, store.limit("ask_per_user_day")):
+        raise Refused(f"Daily limit reached: {store.limit('ask_per_user_day')} questions a day.")
+    intent = ask.parse(question, f"mcp-{user['id']}")
+    link = api.url("/search?q=" + __import__("urllib.parse").parse.quote(question))
+    if intent.get("intent") == "unknown" and intent.get("how") == "fallback":
+        return {"reading": "FURP's question reader is unavailable right now", "url": link, "try": "search or search_dataset"}
+    if intent.get("intent") in ("unknown", "documents"):
+        return {"reading": "not understood as a structured question", "url": link, "try": "search or search_dataset"}
+    if intent.get("intent") == "plain":
+        return figures.scrub(api.search(question)) | {"url": link}
+    res = ask.run_page(intent)
+    return figures.scrub(api.link(api.plain({"reading": ask.describe(intent), "rows": res.get("rows") or [],
+                                             "kind": res.get("kind")}))) | {"url": link}
+
+
+def _deep_user(user) -> None:
+    from app import deep
+    if not deep.deep_allowed(user):
+        raise Refused("Deep queries are for accounts that have them on furp.org (the same rule as the site). "
+                      "Email info@furp.org to ask. `ask` and `search` are open to every account.")
+
+
+def _deep_estimate(a, user) -> dict:
+    from app import deep
+    _deep_user(user)
+    question = " ".join(str(a["question"]).split())[:deep.QUESTION_MAX]
+    if len(question) < 8:
+        raise Refused("Ask a fuller question.")
+    if store.over(f"deepplan{user['id']}", 86400, store.limit("deep_per_user_day") * 3):
+        raise Refused("Daily limit for planning deep queries reached.")
+    p, tin, tout = deep.plan(question)
+    e = deep.estimate(p, tin, tout) if not p["unsupported"] else {"ok": False, "why": p["unsupported"]}
+    with db.conn() as conn:
+        qid = conn.execute("""INSERT INTO deep_queries (user_id, question, plan, estimate, status, input_tokens,
+                                  output_tokens, cost_usd) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                           (user["id"], question, json.dumps(p), json.dumps(e, default=str),
+                            "estimated" if e.get("ok") else "not_run", tin, tout,
+                            round(deep.cost(deep.PLAN_MODEL, tin, tout), 6))).fetchone()["id"]
+    if not e.get("ok"):
+        return {"query_id": qid, "can_run": False, "why": e.get("why")}
+    return {"query_id": qid, "can_run": True, "plan": deep.plain(e), "url": api.url(f"/deep/q/{qid}"),
+            "next": "Show the person this plan and its cost. Run deep_query_run only if they agree."}
+
+
+def _own_query(qid, user) -> dict:
+    with db.conn() as conn:
+        row = conn.execute("SELECT * FROM deep_queries WHERE id = %s AND user_id = %s", (int(qid), user["id"])).fetchone()
+    if not row:
+        raise Refused("no such query of yours")
+    return row
+
+
+def _deep_run(a, user) -> dict:
+    from app import deep
+    _deep_user(user)
+    row = _own_query(a["query_id"], user)
+    if row["status"] != "estimated":
+        return {"query_id": row["id"], "status": row["status"]}
+    if store.over(f"deep{user['id']}", 86400, store.limit("deep_per_user_day")):
+        raise Refused(f"Daily limit reached: {store.limit('deep_per_user_day')} deep queries a day.")
+    with db.conn() as conn:
+        spent = conn.execute("""SELECT coalesce(sum(cost_usd), 0) AS d FROM deep_queries
+                                WHERE confirmed_at >= date_trunc('day', now())""").fetchone()["d"]
+        if float(spent) >= store.limit("deep_dollars_day"):
+            raise Refused("Today's budget for deep queries is used up. Try tomorrow.")
+        started = conn.execute("""UPDATE deep_queries SET status = 'running', confirmed_at = now()
+                                  WHERE id = %s AND status = 'estimated' RETURNING id""", (row["id"],)).fetchone()
+    if started:
+        deep._pool.submit(deep.run, row["id"])
+    return {"query_id": row["id"], "status": "running", "next": "Call deep_query_result in a little while."}
+
+
+def _deep_result(a, user) -> dict:
+    from app import freshness
+    row = _own_query(a["query_id"], user)
+    out = {"query_id": row["id"], "status": row["status"], "question": row["question"], "url": api.url(f"/deep/q/{row['id']}")}
+    if row["status"] != "done":
+        return out
+    tables = []
+    for t in (row["result"] or {}).get("tables") or []:
+        rows = t.get("rows") or []
+        entry = {"title": t.get("title"), "rows": figures.scrub(rows[:25])}
+        with_ein = [r for r in rows[:25] if r.get("ein")]
+        if with_ein:                        # each organization's numbers: released only if its return is still the latest
+            reasons = freshness.check([{**r, "filed": r.get("filed") or r.get("filed_date")} for r in with_ein],
+                                      [("irs990", {"ein": "ein"})])
+            entry["figures"] = [{"ein": r["ein"], "furp_url": api.url(f"/org/{r['ein']}"),
+                                 **({"held": why} if why or not (r.get("filed") or r.get("filed_date")) else
+                                    {"values": api.plain(r), "source": freshness.cite("IRS Form 990", r.get("filed") or r["filed_date"])})}
+                                for r, why in zip(with_ein, reasons)]
+        else:
+            entry["note"] = "Totals across many filings are not released here; see them on the query's page."
+        tables.append(entry)
+    return out | {"tables": tables}
+
+
 _RUN = {
-    "search": lambda a: api.search(a["query"], a.get("type") or "all", a.get("limit") or 10),
-    "get_person": lambda a: api.person(str(a["person"])),
-    "get_organization": lambda a: api.organization(str(a["organization"])),
-    "list_datasets": lambda a: {"datasets": api.datasets(), "license": api.LICENSE},
-    "search_dataset": lambda a: api.dataset_search(a["dataset"], a["query"], a.get("limit") or 10),
-    "list_leaderboards": lambda a: api.leaderboards(),
-    "get_leaderboard": lambda a: api.leaderboard(a["slug"], a.get("page") or 1),
-    "get_links": lambda a: api.xlinks_view(a["kind"], str(a["key"])),
-    "get_area": lambda a: __import__("app.census", fromlist=["x"]).api_area(a.get("query"), a.get("zip"), a.get("city"),
-                                                                          a.get("state"), a.get("gisjoin")),
+    "search": lambda a, u: figures.scrub(api.search(a["query"], a.get("type") or "all", a.get("limit") or 10)),
+    "get_person": lambda a, u: _person(a),
+    "get_organization": lambda a, u: _org(a),
+    "get_entity": lambda a, u: _entity(a),
+    "follow_the_money": lambda a, u: _money_trail(a),
+    "list_datasets": lambda a, u: {"datasets": api.datasets(), "license": api.LICENSE},
+    "search_dataset": lambda a, u: figures.scrub(api.dataset_search(a["dataset"], a["query"], a.get("limit") or 10)),
+    "list_leaderboards": lambda a, u: api.leaderboards(),
+    "get_leaderboard": lambda a, u: _leaderboard(a),
+    "get_links": lambda a, u: figures.scrub(api.xlinks_view(a["kind"], str(a["key"]))),
+    "get_area": lambda a, u: _area(a),
+    "ask": _plain_question,
+    "deep_query_estimate": _deep_estimate,
+    "deep_query_run": _deep_run,
+    "deep_query_result": _deep_result,
 }
 
 
@@ -153,22 +376,41 @@ def _err(i, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": i, "error": {"code": code, "message": message}}
 
 
-def _call(name: str, args: dict) -> dict:
-    """A tool result: the data as JSON text (for every client) and as structuredContent. Bad input or a record
-    that isn't there is a tool error the model can read and correct, not a protocol error."""
+def _tool_error(text: str) -> dict:
+    return {"content": [{"type": "text", "text": text}], "isError": True}
+
+
+def _call(name: str, args: dict, user: dict, client_id: str | None) -> dict:
+    """A tool result: the data as JSON text (for every client) and as structuredContent. Every call is limited and
+    logged. Bad input or a record that isn't there is a tool error the model can read, not a protocol error."""
+    t0, status = time.monotonic(), "ok"
     try:
-        data = _RUN[name](args)
+        store.check_call(user["id"])
+        with store.slot():
+            data = api.plain(_RUN[name](args, user))
+        return {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, default=str)}],
+                "structuredContent": data, "isError": False}
+    except store.Throttled as ex:
+        status = "throttled"
+        return _tool_error(f"{ex} (retry after {ex.retry_after} seconds)")
+    except Refused as ex:
+        status = "refused"
+        return _tool_error(str(ex))
     except HTTPException as ex:
-        msg = ex.detail if ex.status_code != 503 else "FURP is busy; try again in a few seconds."
-        return {"content": [{"type": "text", "text": str(msg)}], "isError": True}
+        status = f"error {ex.status_code}"
+        return _tool_error(str(ex.detail) if ex.status_code != 503 else "FURP is busy; try again in a few seconds.")
     except (KeyError, TypeError, ValueError) as ex:
-        return {"content": [{"type": "text", "text": f"bad arguments: {type(ex).__name__}: {ex}"}], "isError": True}
-    data = api.plain(data)
-    return {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, default=str)}],
-            "structuredContent": data, "isError": False}
+        status = "bad arguments"
+        return _tool_error(f"bad arguments: {type(ex).__name__}: {ex}")
+    except Exception:  # noqa: BLE001
+        status = "failed"
+        log.exception("mcp: %s failed", name)
+        return _tool_error("FURP hit an error running this tool; try again shortly.")
+    finally:
+        store.record(user["id"], client_id, name, args, status, int((time.monotonic() - t0) * 1000))
 
 
-async def handle(msg) -> dict | None:
+async def handle(msg, user: dict, client_id: str | None = None) -> dict | None:
     """One JSON-RPC message: its response, or None for a notification."""
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
         return _err(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid Request")
@@ -190,37 +432,63 @@ async def handle(msg) -> dict | None:
             return _err(i, -32602, f"Unknown tool: {name}")
         if not isinstance(args, dict):
             return _err(i, -32602, "arguments must be an object")
-        try:
-            return _ok(i, await run_in_threadpool(_call, name, args))
-        except Exception:  # noqa: BLE001
-            log.exception("mcp: %s failed", name)
-            return _ok(i, {"content": [{"type": "text", "text": "FURP hit an error running this tool; try again "
-                                                                   "shortly."}], "isError": True})
+        return _ok(i, await run_in_threadpool(_call, name, args, user, client_id))
     if method in ("resources/list", "prompts/list"):
         return _ok(i, {method.split("/")[0]: []})
     return _err(i, -32601, f"Method not found: {method}")
 
 
+def on_connector_host(request: Request) -> bool:
+    """True on mcp.furp.org. furp.org/mcp, the old address, redirects there (owner, 2026-12-23)."""
+    host = (request.headers.get("host") or "").split(":")[0].lower()
+    return host not in ("furp.org", "www.furp.org")
+
+
+def _moved() -> Response:
+    return Response(status_code=308, headers={**CORS, "Location": oauth.RESOURCE})
+
+
+def _unauthorized(request: Request) -> JSONResponse:
+    return JSONResponse({"error": "invalid_token", "error_description": oauth.NOTICE}, status_code=401,
+                        headers={**CORS, "WWW-Authenticate": oauth.challenge_header(request.url.path),
+                                 "Access-Control-Expose-Headers": "Mcp-Session-Id, WWW-Authenticate"})
+
+
 @router.post("/mcp", include_in_schema=False)
 async def mcp_post(request: Request):
+    if not on_connector_host(request):
+        return _moved()
+    ip = request.client.host if request.client else "unknown"
+    user, client_id = await run_in_threadpool(oauth.bearer_user, request)
+    if not user:
+        if await run_in_threadpool(store.over, f"noauth:{ip}", 60, 120):
+            return JSONResponse({"error": "too many requests"}, status_code=429, headers={**CORS, "Retry-After": "60"})
+        return _unauthorized(request)
+    if await run_in_threadpool(store.over, f"msg{user['id']}", 60, store.limit("user_per_minute") * 4):
+        return JSONResponse({"error": "rate limited"}, status_code=429, headers={**CORS, "Retry-After": "60"})
+    raw = await request.body()
+    if len(raw) > 20000:
+        return JSONResponse(_err(None, -32600, "Request too large"), status_code=413, headers=CORS)
     try:
-        body = await request.json()
-    except Exception:  # noqa: BLE001
+        body = json.loads(raw)
+    except ValueError:
         return JSONResponse(_err(None, -32700, "Parse error"), status_code=400, headers=CORS)
     if isinstance(body, list):
         if not body:
             return JSONResponse(_err(None, -32600, "Invalid Request"), status_code=400, headers=CORS)
-        replies = [r for r in [await handle(m) for m in body[:20]] if r is not None]
+        replies = [r for r in [await handle(m, user, client_id) for m in body[:5]] if r is not None]
         return JSONResponse(replies, headers=CORS) if replies else Response(status_code=202, headers=CORS)
-    reply = await handle(body)
+    reply = await handle(body, user, client_id)
     return JSONResponse(reply, headers=CORS) if reply is not None else Response(status_code=202, headers=CORS)
 
 
 @router.get("/mcp", include_in_schema=False)
-async def mcp_get():
+async def mcp_get(request: Request):
+    if not on_connector_host(request):
+        return _moved()
     # No server-initiated stream (the spec allows 405 here). People who open the URL get a pointer to the docs.
-    return JSONResponse({"error": "This is FURP's MCP server: add https://furp.org/mcp to your assistant as a remote "
-                                  "MCP server (streamable HTTP). Setup: https://furp.org/developers"},
+    return JSONResponse({"error": f"This is FURP's MCP server. {oauth.NOTICE} Add {oauth.RESOURCE} to your assistant "
+                                  f"as a remote MCP server. Setup: {SITE_URL}/developers/claude"},
                         status_code=405, headers={**CORS, "Allow": "POST, OPTIONS"})
 
 
@@ -232,3 +500,10 @@ async def mcp_delete():
 @router.options("/mcp", include_in_schema=False)
 async def mcp_options():
     return Response(status_code=204, headers=CORS)
+
+
+@router.get("/developers/claude", include_in_schema=False)
+def setup_page(request: Request):
+    from app.main import render
+    return render(request, "developers_claude.html", mcp_url=oauth.RESOURCE, notice=oauth.NOTICE,
+                  limits={k: store.limit(k) for k in ("user_per_minute", "user_per_day", "ask_per_user_day")}, tools=TOOLS)

@@ -1,0 +1,49 @@
+{% set page_title = "MCP connector admin" %}
+{% set include_analytics = false %}
+{% extends "base.html" %}
+{% block content %}
+<h1>MCP connector</h1>
+{%- if msg %}<p class="note-big">Saved. Changes apply within 20 seconds.</p>{% endif %}
+{%- if busy %}<p class="note-big">The server is overloaded right now: connector calls are being refused.</p>{% endif %}
+<p>Last 24 hours: {{ totals.calls }} calls by {{ totals.people }} accounts; {{ totals.not_ok }} refused or failed.</p>
+
+<h2>Limits</h2>
+<form class="contact-form" action="/admin/mcp" method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="limits">
+{%- for l in limits %}
+<label for="l-{{ l.key }}">{{ l.label }} (default {{ l.default }}, most {{ l.ceiling }})</label>
+<input id="l-{{ l.key }}" name="{{ l.key }}" type="number" min="0" max="{{ l.ceiling }}" value="{{ l.value }}">
+{%- endfor %}
+<button type="submit">Save limits</button>
+</form>
+<p class="muted">The most values and the overload cut-off are fixed: throttling cannot be switched off. 0 turns that kind of call off.</p>
+
+<h2>Settings</h2>
+<form class="contact-form" action="/admin/mcp" method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="settings">
+<label for="s-news">Newsletter (Substack) address</label>
+<input id="s-news" name="newsletter_url" type="url" value="{{ texts.newsletter_url }}" placeholder="https://...substack.com/subscribe">
+<p><label><input type="checkbox" name="donate_checkout" value="1"{% if donate_on %} checked{% endif %}> Take monthly donations on /donate through Stripe (turn on once Stripe is set up)</label></p>
+{%- if super_ %}
+<label for="s-admins">Other people who may change these limits (emails, comma separated)</label>
+<input id="s-admins" name="admin_emails" type="text" value="{{ texts.admin_emails }}">
+{%- endif %}
+<button type="submit">Save settings</button>
+</form>
+
+<h2>Accounts using the connector</h2>
+<div class="scroll"><table>
+<thead><tr><th>Email</th><th>Calls, 24 h</th><th>Calls, all</th><th>Last call</th><th></th></tr></thead>
+<tbody>
+{%- for p in people %}
+<tr><td>{{ p.email }}</td><td>{{ p.today }}</td><td>{{ p.calls }}</td><td>{{ p.last.strftime("%Y-%m-%d %H:%M") if p.last else "" }}</td>
+<td><form action="/admin/mcp" method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="user_id" value="{{ p.id }}">
+<button type="submit" name="action" value="{{ 'unblock' if p.blocked else 'block' }}">{{ "Unblock" if p.blocked else "Block" }}</button></form></td></tr>
+{%- endfor %}
+</tbody></table></div>
+
+<h2>Tools, last 7 days</h2>
+<div class="scroll"><table><thead><tr><th>Tool</th><th>Outcome</th><th>Calls</th></tr></thead><tbody>
+{%- for t in tools %}<tr><td>{{ t.tool }}</td><td>{{ t.status }}</td><td>{{ t.n }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

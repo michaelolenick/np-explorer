@@ -107,7 +107,15 @@ def test_api_org_and_person_profiles_carry_canonical_urls():
 
 def _rpc(method, params=None, i=1):
     body = {"jsonrpc": "2.0", "method": method, **({"id": i} if i is not None else {}), **({"params": params} if params else {})}
-    return client.post("/mcp", json=body, headers={"Accept": "application/json, text/event-stream"})
+    from app import mcp_oauth, mcp_store
+    user = {"id": 0, "email": "pytest@example.org", "status": "active"}
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(mcp_oauth, "bearer_user", lambda request: (user, "pytest"))
+        mp.setattr(mcp_store, "check_call", lambda uid: None)
+        mp.setattr(mcp_store, "record", lambda *a: None)
+        mp.setattr(mcp_store, "over", lambda *a: False)
+        mp.setattr(mcp_store, "overloaded", lambda: False)
+        return client.post("/mcp", json=body, headers={"Accept": "application/json, text/event-stream", "host": "mcp.furp.org"})
 
 
 def test_mcp_handshake_and_tools():
@@ -125,7 +133,7 @@ def test_mcp_handshake_and_tools():
     bad = _rpc("tools/call", {"name": "get_person", "arguments": {"person": "nobody"}}).json()["result"]
     assert bad["isError"]
     assert _rpc("nope").json()["error"]["code"] == -32601
-    assert client.get("/mcp").status_code == 405
+    assert client.get("/mcp", headers={"host": "mcp.furp.org"}).status_code == 405
 
 
 def test_developers_page_uses_the_site_layout():

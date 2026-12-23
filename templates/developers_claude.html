@@ -1,0 +1,43 @@
+{% set page_path = "/developers/claude" %}
+{% set page_title = "Use FURP in Claude" %}
+{% set page_description = "Connect FURP to Claude and other AI assistants: search public records, follow the money and cite the filings. Requires a free account." %}
+{% extends "base.html" %}
+{% block content %}
+<div class="dev-docs">
+<h1>Use FURP in Claude</h1>
+<p class="note-big"><strong>{{ notice }}</strong></p>
+<p>FURP is a remote MCP server: once connected, Claude can search people, organizations, funds and companies, follow grants and donations, read leaderboards, and cite the filings.</p>
+
+<h2>Address</h2>
+<pre><code>{{ mcp_url }}</code></pre>
+
+<h2>Claude (claude.ai and the desktop app)</h2>
+<ol>
+<li>Open Settings, then Connectors.</li>
+<li>Choose <strong>Add custom connector</strong>. Name it FURP and paste the address above.</li>
+<li>Choose <strong>Connect</strong>. FURP&rsquo;s page opens: sign in with Google, or with email and password, or create a free account.</li>
+<li>Choose <strong>Allow</strong>. In a chat, turn FURP on from the tools menu and ask, for example: &ldquo;Using FURP, who funds the American Red Cross?&rdquo;</li>
+</ol>
+<p class="muted">On Team and Enterprise plans an owner adds the connector under organization settings first.</p>
+
+<h2>Claude Code</h2>
+<pre><code>claude mcp add --transport http furp {{ mcp_url }}</code></pre>
+<p>Then type <code>/mcp</code>, choose furp and sign in.</p>
+
+<h2>Other assistants</h2>
+<p>ChatGPT (developer mode), Cursor, VS Code and other MCP clients: add the address above as a remote (streamable HTTP) server and sign in when asked (OAuth).</p>
+
+<h2>What you get</h2>
+<p>Every figure comes with its source and filing date and links to the FURP page and the original filing. FURP checks for a newer filing first; if it can&rsquo;t, the figure is held and you get the link instead.</p>
+<dl class="board-defs">
+{%- for t in tools %}
+<dt><code>{{ t.name }}</code></dt>
+<dd>{{ t.description }}</dd>
+{%- endfor %}
+</dl>
+
+<h2>Limits</h2>
+<p>Per account: {{ limits.user_per_minute }} calls a minute, {{ "{:,}".format(limits.user_per_day) }} a day, {{ limits.ask_per_user_day }} plain-English questions a day. Deep queries follow the same rules as on the site. When FURP is very busy, calls are refused for a few minutes.</p>
+<p><a href="/developers">Developers: the JSON API</a></p>
+</div>
+{% endblock %}

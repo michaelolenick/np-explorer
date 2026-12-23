@@ -8,15 +8,16 @@
 
 <p>{{ about }}</p>
 <p>{{ for_ai }}</p>
-<p>Everything here is free, read-only and needs no key. The index is &copy; the FURP Alliance and the public records in it are public domain (<a href="/data#license">details</a>): credit <strong>Data: furp.org</strong> with a link. Every result includes the record's furp.org URL; please link to it when you cite a fact.</p>
+<p>Everything here is free and read-only. The JSON API needs no key; the MCP server needs a free account. The index is &copy; the FURP Alliance and the public records in it are public domain (<a href="/data#license">details</a>): credit <strong>Data: furp.org</strong> with a link. Every result includes the record's furp.org URL; please link to it when you cite a fact.</p>
 
 <h2 id="mcp">MCP server</h2>
-<p>Add FURP to an AI assistant as a remote MCP server (streamable HTTP, no login):</p>
+<p><strong>FURP requires a free account to use this connector.</strong> <a href="/developers/claude">Use FURP in Claude: setup steps</a>.</p>
+<p>Add FURP to an AI assistant as a remote MCP server (streamable HTTP, sign in with OAuth):</p>
 <pre><code>{{ mcp_url }}</code></pre>
 <ul>
 <li><strong>Claude</strong> (claude.ai and the desktop app): Settings &rarr; Connectors &rarr; Add custom connector. Name it FURP and paste the URL above.</li>
 <li><strong>Claude Code</strong>: <code>claude mcp add --transport http furp {{ mcp_url }}</code></li>
-<li><strong>ChatGPT</strong>: Settings &rarr; Apps &amp; Connectors &rarr; Advanced settings &rarr; turn on Developer mode, then Create, and paste the URL above (no authentication).</li>
+<li><strong>ChatGPT</strong>: Settings &rarr; Apps &amp; Connectors &rarr; Advanced settings &rarr; turn on Developer mode, then Create, and paste the URL above (authentication: OAuth).</li>
 <li><strong>Cursor, VS Code and other clients</strong>: add it to the client's MCP settings, for example:
 <pre><code>{"mcpServers": {"furp": {"url": "{{ mcp_url }}"}}}</code></pre></li>
 </ul>

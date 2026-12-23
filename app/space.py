@@ -100,7 +100,9 @@ def login_allowed(email: str) -> bool:
     e = (email or "").lower()
     if e in SUPER_ADMINS:
         return True
-    from app import deep, roles
+    from app import deep, mcp_store, roles
+    if e in mcp_store.admin_emails():                                    # the connector's limit admins (app/mcp_admin.py)
+        return True
     if e in deep.allow_list() or roles.is_member(e):      # roles: an appointed Contributor, Curator, Admin ... (app/roles.py)
         return True
     try:

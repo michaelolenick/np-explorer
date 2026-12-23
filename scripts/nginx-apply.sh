@@ -12,6 +12,9 @@ gzip.conf:/etc/nginx/conf.d/gzip.conf
 np-proxy.conf:/etc/nginx/snippets/np-proxy.conf
 np-bad-agents.conf:/etc/nginx/np-bad-agents.conf
 furp.org:/etc/nginx/sites-available/furp.org"
+# the connector host, once its certificate exists (2026-12-23)
+[ -f /etc/letsencrypt/live/mcp.furp.org/fullchain.pem ] || sudo test -f /etc/letsencrypt/live/mcp.furp.org/fullchain.pem && FILES="$FILES
+mcp.furp.org:/etc/nginx/sites-available/mcp.furp.org"
 [ -f /etc/nginx/np-cloudflare.conf ] || sudo cp deploy/nginx/np-cloudflare.conf /etc/nginx/np-cloudflare.conf   # live copy is written weekly by scripts/cf_refresh.py
 [ -f /etc/nginx/np-dc-ranges.conf ] || echo "# written by scripts/update_dc_ranges.py" | sudo tee /etc/nginx/np-dc-ranges.conf >/dev/null
 sudo mkdir -p /var/cache/nginx/furp /var/cache/nginx/furp-sitemaps && sudo chown www-data:www-data /var/cache/nginx/furp /var/cache/nginx/furp-sitemaps
