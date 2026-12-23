@@ -32,5 +32,5 @@ def test_translation_goes_to_openrouter_with_the_openai_model(monkeypatch):
     assert ask.search_enabled() and ask.translate_enabled()
     r = ask.translate_post({"model": "claude-sonnet-5-5", "max_tokens": 50, "messages": [{"role": "user", "content": "q"}]}, 5)
     assert r.status_code == 200
-    assert seen["url"] == openai_compat.OPENROUTER_CHAT and seen["model"] == ask.TRANSLATE_MODEL and seen["model"].startswith("openai/")
+    assert seen["url"] == openai_compat.OPENROUTER_CHAT and seen["model"] == ask.TRANSLATE_MODEL and not seen["model"].startswith("anthropic/")   # which model is the owner's choice (.env)
     assert seen["auth"] == "Bearer k"

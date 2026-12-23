@@ -847,8 +847,11 @@ def parse(question: str, ip: str, trusted: bool = False) -> dict:
         if fb["body"]:
             t = fallback.tool_use(fb["body"])
             intent, note, u = validate(t["name"], t.get("input")), fb["note"], fb["body"].get("usage") or {}
+            first_error = None                       # a backup answered: use it (it was being thrown away until 2026-12-23)
         elif first_error or refused:
             error = fb["error"]          # every model failed: the real error, never a rewritten suggestion
+    from app import nl_health
+    nl_health.note(not (error or first_error), first_error)
     _usage(calls=1, input_tokens=int(u.get("input_tokens") or 0), output_tokens=int(u.get("output_tokens") or 0),
            fallbacks=1 if intent["intent"] == "unknown" else 0)
     if error:

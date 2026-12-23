@@ -27,6 +27,9 @@ def _used_tool(resp) -> bool:
 
 
 def record(question: str, model: str, resp, used: bool) -> None:
+    from app import nl_health
+    if not nl_health.live():
+        return
     try:
         u = (resp.json().get("usage") or {}) if resp is not None else {}
         with db.conn() as conn:
