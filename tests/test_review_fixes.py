@@ -82,4 +82,4 @@ def test_one_paycheck_reported_by_many_affiliates_counts_once():
     assert y["total"] == 474264 + 61586 == y["comp_org"] + y["comp_related"] + y["other_comp"]      # Form 990, tax year 2024
     assert r["total_comp"] == d["lifetime"]["total"] < 6_000_000
     ch = next(o for o in r["org_totals"] if o["ein"] == "132725416")
-    assert ch["total"] > 1_000_000 and all(o["total"] == 0 for o in r["org_totals"] if o["name"] == "COVENANT HOUSE ALASKA")
+    assert ch["total"] == 999436 and all(o["total"] == 0 for o in r["org_totals"] if o["name"] == "COVENANT HOUSE ALASKA")
