@@ -39,7 +39,7 @@ def test_team_page_and_footer_links():
     t = c.get("/team").text
     for who in ("Michael Olenick, founder (Bloomington, Indiana)", "Mike Leidig, news and media (Vienna, Austria)",
                 "Artur Nunes, development (Brazil)", "Ella Norton, design and mission (South Africa / Thailand)",
-                "Kevin Koym, Tech Ranch (Austin, Texas)", "Kelly Carnahan and Jim, Write Design Group"):
+                "Kevin Koym, Tech Ranch (Austin, Texas)", "Kelly Carnahan and Jim Stowers, Write Design Group"):
         assert who in re.sub(r"\s+", " ", t), who
     assert 'href="/join"' in t
     for path in ("/", "/about"):
