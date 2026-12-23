@@ -1,3 +1,10 @@
+## First rules (owner, 2026-12-23)
+
+- Anything broken goes FIRST, alone, in one line. Never bury it.
+- Short answers, short questions. No reports unless asked.
+- Emergencies go to me by text: what, and what you're doing about it.
+- Don't argue. If you disagree, one line, then do what I asked.
+- Check the original source before stating any number or claim.
 
 ## Front page category grid: every new dataset or page gets a link
 
