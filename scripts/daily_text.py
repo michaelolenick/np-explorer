@@ -86,7 +86,7 @@ def build() -> str:
         cur, prev, base = (traffic_report.LAST[k] for k in ("cur", "prev", "base"))
         bad, total = search_counts(conn, *report.window(day))
         row = conn.execute("""SELECT body, (created AT TIME ZONE 'America/Chicago')::date AS d FROM owner_notices
-                              WHERE topic = 'Site check' AND created > now() - interval '36 hours' AND body LIKE '%%checks%%'
+                              WHERE topic = 'Site check' AND created > now() - interval '26 hours' AND body LIKE '%Checked: %'
                               ORDER BY created DESC LIMIT 1""").fetchone()
         stuck = plain_stuck(row["body"], json.loads(NOTES.read_text()) if NOTES.exists() else {}, row["d"]) if row else []
     left = watch.key_remaining()

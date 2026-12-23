@@ -23,3 +23,10 @@ def test_stuck_is_said_in_plain_words():
     assert any(x.startswith("federal contractor registry (SAM)") and "nobody is fixing it" in x for x in out)
     later = d.plain_stuck(body, {"uk companies": ["fixed", "2026-12-23"]}, dt.date(2026, 12, 26))
     assert any("still failing after the fix" in x for x in later)
+
+
+def test_the_words_the_site_check_writes_are_the_words_looked_for():
+    """2026-12-23: the text looked for "checks" while the site check writes "Checked:", so every stuck item was missed."""
+    from pathlib import Path
+    assert '"Checked: ' in Path("scripts/health.py").read_text() or "Checked: {" in Path("scripts/health.py").read_text()
+    assert "LIKE '%Checked: %'" in Path("scripts/daily_text.py").read_text()

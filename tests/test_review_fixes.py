@@ -64,3 +64,10 @@ def test_nightly_board_rebuilds_are_queued_not_slept_on(tmp_path, monkeypatch):
     monkeypatch.delenv("NP_NOW", raising=False)
     boards.refresh(None, only=["a-board", "b-board"])
     assert (tmp_path / "x" / "q.txt").read_text().split() == ["a-board", "b-board"]
+
+
+def test_tariff_page_of_a_company_with_a_form_d():
+    from fastapi.testclient import TestClient
+    from app import db
+    db.pool.open(wait=True)
+    assert TestClient(main.app, base_url="https://testserver").get("/tariffs/company/proampac").status_code == 200

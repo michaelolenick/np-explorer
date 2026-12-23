@@ -86,7 +86,7 @@ def report() -> None:
             return
         rows = conn.execute("""SELECT question, min(at) AS first, sum(cost_usd) AS cost, bool_or(used) AS ok,
                                       count(*) AS calls, bool_or(model = %s) AS fell_back
-                               FROM nl_model_log WHERE cost_usd IS NOT NULL GROUP BY question ORDER BY first LIMIT %s""", (FALLBACK, REPORT_AFTER)).fetchall()
+                               FROM nl_model_log WHERE cost_usd IS NOT NULL AND at >= '2026-12-23 17:00+00' GROUP BY question ORDER BY first LIMIT %s""", (FALLBACK, REPORT_AFTER)).fetchall()
     if len(rows) < REPORT_AFTER:
         return
     cost = sum(float(r["cost"] or 0) for r in rows)

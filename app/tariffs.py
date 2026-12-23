@@ -230,7 +230,7 @@ def company(request: Request, key: str):
         sec = [r["dst_key"] for r in links if r["dst_kind"] in ("sec", "ipo_company")]
         people = []
         if formd:
-            people = conn.execute("""SELECT p.name, max(array_to_string(p.relationships, ', ')) AS role, max(f.filing_date) AS filed
+            people = conn.execute("""SELECT p.name, max(p.relationships) AS role, max(f.filing_date) AS filed
                                      FROM sec_formd f JOIN sec_formd_people p USING (accession) WHERE f.cik = ANY(%s)
                                      GROUP BY p.name ORDER BY 3 DESC LIMIT 25""", (formd,)).fetchall()
         insiders = []
