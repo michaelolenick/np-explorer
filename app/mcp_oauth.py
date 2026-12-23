@@ -210,8 +210,29 @@ def _step(request: Request, flow: dict, error: str = "") -> HTMLResponse:
         return _page(request, "signin", r=flow["id"], client=flow["client_name"], host=host, error=error[:20])
     with db.conn() as conn:
         user = conn.execute("SELECT * FROM users WHERE id = %s", (flow["user_id"],)).fetchone()
+        # The person already allowed this same client and it is still connected: not asked again. A client that registered anew
+        # always gets the Allow page (owner, 2026-12-23).
+        allowed = conn.execute("""SELECT 1 FROM mcp_tokens WHERE client_id = %s AND user_id = %s AND kind = 'refresh'
+                                  AND revoked_at IS NULL AND expires_at > now() LIMIT 1""", (flow["client_id"], flow["user_id"])).fetchone()
+    if allowed and user["status"] == "active" and flow["client_id"] != WEB_CLIENT:
+        return _leave(request, flow, user["id"])
     return _page(request, "consent", r=flow["id"], client=flow["client_name"], host=host, email=user["email"],
                  first=user["status"] == "new", person_name=user["name"] or "", subscribed=user["newsletter"], error=error[:20])
+
+
+def _leave(request: Request, flow: dict, user_id: int, **ctx) -> HTMLResponse:
+    """Issue the code and send the browser back to the assistant."""
+    code = secrets.token_urlsafe(32)
+    with db.conn() as conn:
+        if not conn.execute("DELETE FROM mcp_auth_requests WHERE id = %s RETURNING 1", (flow["id"],)).fetchone():
+            return _page(request, "problem", 400, message=EXPIRED)
+        conn.execute("""INSERT INTO mcp_codes (code_hash, client_id, user_id, redirect_uri, challenge, expires_at)
+                        VALUES (%s,%s,%s,%s,%s, now() + make_interval(secs => %s))""",
+                     (_hash(code), flow["client_id"], user_id, flow["redirect_uri"], flow["challenge"], CODE_SECONDS))
+    target = _with(flow["redirect_uri"], {"code": code, "state": flow["state"], "iss": BASE})
+    # A page that moves on by itself, not a redirect: the site's form-action policy would block a redirected form post.
+    # When there is something to click first (the newsletter link), it waits for the person.
+    return _page(request, "leaving", target=target, client=flow["client_name"], **ctx)
 
 
 def _back(rid: str, error: str = "") -> RedirectResponse:
@@ -409,18 +430,8 @@ async def consent(request: Request):
             conn.execute("DELETE FROM mcp_auth_requests WHERE id = %s", (rid,))
         return _page(request, "leaving", target=flow["redirect_uri"], client="FURP", wanted_news=subscribe,
                      newsletter_url=store.text_setting("newsletter_url") if subscribe else "", joined=alliance_wanted, ready=True)
-    code = secrets.token_urlsafe(32)
-    with db.conn() as conn:
-        conn.execute("""INSERT INTO mcp_codes (code_hash, client_id, user_id, redirect_uri, challenge, expires_at)
-                        VALUES (%s,%s,%s,%s,%s, now() + make_interval(secs => %s))""",
-                     (_hash(code), flow["client_id"], user["id"], flow["redirect_uri"], flow["challenge"], CODE_SECONDS))
-        conn.execute("DELETE FROM mcp_auth_requests WHERE id = %s", (rid,))
-    target = _with(flow["redirect_uri"], {"code": code, "state": flow["state"], "iss": BASE})
-    # A page that moves on by itself, not a redirect: the site's form-action policy would block a redirected form post.
-    # When there is something to click first (the newsletter link), it waits for the person.
-    return _page(request, "leaving", target=target, client=flow["client_name"],
-                 newsletter_url=store.text_setting("newsletter_url") if subscribe else "", wanted_news=subscribe,
-                 joined=alliance_wanted)
+    return _leave(request, flow, user["id"], newsletter_url=store.text_setting("newsletter_url") if subscribe else "",
+                  wanted_news=subscribe, joined=alliance_wanted)
 
 
 def _with(uri: str, params: dict) -> str:

@@ -12,13 +12,15 @@ def _page(request):
     if request.query_params.get("chat"):
         r.set_cookie("furp_chat", "x")
         r.set_cookie("ssv", "y")
+    if request.query_params.get("nostore"):
+        r.headers["Cache-Control"] = "no-store"
     if request.query_params.get("own"):
         r.set_cookie("furp_forder", "old")
     return r
 
 
 def _client():
-    paths = ["/org/x", "/admin", "/search", "/", "/login", "/space/a", "/api/v1/x", "/categories", "/sitemap.xml", "/static/a.css"]
+    paths = ["/org/x", "/admin", "/search", "/", "/login", "/space/a", "/api/v1/x", "/categories", "/oauth/authorize", "/token", "/sitemap.xml", "/static/a.css"]
     app = Starlette(routes=[Route(p, _page, methods=["GET", "POST"]) for p in paths])
     app.add_middleware(EdgeCache)
     return TestClient(app, follow_redirects=False)
@@ -32,7 +34,7 @@ def test_public_page_is_cacheable_and_cookieless():
 
 def test_dynamic_paths_are_private():
     c = _client()
-    for p in ("/admin", "/search", "/", "/login", "/space/a", "/api/v1/x", "/categories"):
+    for p in ("/admin", "/search", "/", "/login", "/space/a", "/api/v1/x", "/categories", "/oauth/authorize", "/token"):
         assert c.get(p).headers["cache-control"] == "private, no-store", p
 
 
@@ -56,3 +58,7 @@ def test_other_cookies_do_not_make_a_page_private():
 def test_skipped_paths_are_untouched():
     c = _client()
     assert "cache-control" not in c.get("/sitemap.xml").headers and "cache-control" not in c.get("/static/a.css").headers
+
+
+def test_a_page_that_says_no_store_is_never_stored():
+    assert _client().get("/org/x?nostore=1").headers["cache-control"] == "no-store"

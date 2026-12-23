@@ -4,7 +4,8 @@ Outermost middleware, so it sees the final headers of every response:
 - A public page (GET or HEAD, no session cookie, a 200 or a redirect, no cookie being set) gets
   `Cache-Control: public, max-age=300, s-maxage=86400` and no Set-Cookie. Two passive cookies would stop Cloudflare caching it, so they are
   dropped here and set by static/site.js instead: ssv (the analytics visitor id) and furp_chat (the "viewed ..." chat context).
-- Everything else gets `Cache-Control: private, no-store`: any non-GET, any path in DYNAMIC, any request carrying a session cookie
+- Everything else gets `Cache-Control: private, no-store`: any non-GET, any path in DYNAMIC, any page that itself says no-store
+  (2026-12-23: the connector sign-in pages were stored by browsers and Cloudflare, so sign-in looped), any request carrying a session cookie
   (furp_session, furp_admin, furp_oauth_state), and any response that still sets a cookie of its own (a chosen sort order, a saved view).
 - Left alone: /static, the sitemaps (app/sitemapserve.py sets its own), robots.txt and the llms files.
 `X-Accel-Expires` keeps nginx's own 15-minute page cache at 15 minutes (nginx would otherwise follow max-age=300; it is not sent to clients).
@@ -21,7 +22,8 @@ HOME = b"public, max-age=60, s-maxage=300, stale-while-revalidate=600, stale-if-
 SESSION_COOKIES = ("furp_session", "furp_admin", "furp_oauth_state")
 PASSIVE_COOKIES = ("ssv", "furp_chat")          # set by site.js on public pages instead
 SKIP = ("/static/", "/sitemap", "/robots.txt", "/llms", "/favicon", "/apple-touch-icon")
-DYNAMIC = ("/admin", "/auth", "/login", "/logout", "/signup", "/me", "/space", "/unsubscribe", "/opt-out", "/get-ideas", "/contact",
+DYNAMIC = ("/admin", "/auth", "/oauth", "/account", "/token", "/register", "/revoke", "/.well-known/oauth-protected-resource",
+           "/.well-known/oauth-authorization-server", "/login", "/logout", "/signup", "/me", "/space", "/unsubscribe", "/opt-out", "/get-ideas", "/contact",
            "/comments", "/contribute", "/records-request", "/donate", "/support", "/stripe", "/search", "/ask", "/chat", "/explain",
            "/deep", "/linkedin", "/nearby", "/topics", "/more", "/api", "/mcp", "/segments", "/developers",
            # added by us: pages whose content depends on a cookie or a signed-in owner, and beacons
@@ -72,7 +74,7 @@ class EdgeCache:
                     return await send({**message, "headers": base + [(b"cache-control", HOME)]})
                 return await send({**message, "headers": base + [(b"cache-control", PRIVATE)]})
             own = next((v for k, v in message["headers"] if k == b"cache-control"), b"")
-            if not private:
+            if not private and b"no-store" not in own:
                 stripped = [(k, v) for k, v in base
                             if not (k == b"set-cookie" and v.split(b"=", 1)[0].strip().decode("latin-1") in PASSIVE_COOKIES)]
                 if status in (200, 301, 308) and not any(k == b"set-cookie" for k, _ in stripped):

@@ -112,6 +112,74 @@ def test_sign_up_consent_token_and_a_call(monkeypatch):
     assert again.status_code == 400                             # a reused refresh token ends the chain
 
 
+def _start(state="st", cid=None):
+    cid = cid or client.post("/register", json={"client_name": "pytest client", "redirect_uris": ["http://localhost:9999/cb"]}, headers=HOST).json()["client_id"]
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    r = client.get("/oauth/authorize", follow_redirects=False, params={
+        "client_id": cid, "redirect_uri": "http://localhost:9999/cb", "response_type": "code", "state": state,
+        "code_challenge": challenge, "code_challenge_method": "S256"})
+    return cid, verifier, r.headers["location"]
+
+
+def _allow(url):
+    """A newly registered client: the Allow page, then its button."""
+    page = client.get(url)
+    assert "Allow pytest client" in page.text and "no-store" in page.headers["cache-control"]
+    return client.post("/oauth/consent", data={"r": parse_qs(urlsplit(url).query)["r"][0], "decision": "allow"})
+
+
+def _finish(cid, verifier, page):
+    assert 'http-equiv="refresh"' in page.text and "no-store" in page.headers["cache-control"]
+    target = page.text.split('class="explain-btn" href="')[1].split('"')[0].replace("&amp;", "&")
+    q = parse_qs(urlsplit(target).query)
+    tok = client.post("/token", headers=HOST, data={"grant_type": "authorization_code", "code": q["code"][0], "client_id": cid,
+                                                    "redirect_uri": "http://localhost:9999/cb", "code_verifier": verifier})
+    assert tok.status_code == 200 and q["state"] == ["st"]
+    return _rpc(tok.json()["access_token"], "tools/list")["result"]["tools"]
+
+
+def test_password_sign_in_asks_a_new_client_once_and_pages_are_never_stored():
+    """The account made above. 2026-12-23: the stored sign-in page was shown again after sign-in."""
+    cid, verifier, url = _start()
+    page = client.get(url)
+    assert "no-store" in page.headers["cache-control"] and "public" not in page.headers["cache-control"]
+    form = {"email": EMAIL, "password": "correct horse battery"}
+    r = client.post("/oauth/password", data={**form, "r": parse_qs(urlsplit(url).query)["r"][0]}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == url      # the same address: a stored copy would loop
+    assert _finish(cid, verifier, _allow(url))
+    _, verifier, url = _start(cid=cid)                                 # the same client again, still connected: not asked again
+    client.post("/oauth/password", data={**form, "r": parse_qs(urlsplit(url).query)["r"][0]}, follow_redirects=False)
+    assert _finish(cid, verifier, client.get(url))
+    with db.conn() as conn:                                            # disconnected: asked again
+        conn.execute("UPDATE mcp_tokens SET revoked_at = now() WHERE client_id = %s", (cid,))
+    _, verifier, url = _start(cid=cid)
+    client.post("/oauth/password", data={**form, "r": parse_qs(urlsplit(url).query)["r"][0]}, follow_redirects=False)
+    assert _finish(cid, verifier, _allow(url))
+
+
+def test_google_sign_in_then_allow(monkeypatch):
+    class Answer:
+        status_code = 200
+
+        def __init__(self, body):
+            self.body = body
+
+        def json(self):
+            return self.body
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "x")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "y")
+    monkeypatch.setattr(accounts.httpx, "post", lambda *a, **k: Answer({"access_token": "t"}))
+    monkeypatch.setattr(accounts.httpx, "get", lambda *a, **k: Answer({"email": EMAIL, "email_verified": True, "name": "T"}))
+    cid, verifier, url = _start()
+    assert client.get(url).status_code == 200
+    r = client.get("/oauth/google", params={"r": parse_qs(urlsplit(url).query)["r"][0]}, follow_redirects=False)
+    state = parse_qs(urlsplit(r.headers["location"]).query)["state"][0]
+    r = client.get("/auth/google/callback", params={"code": "c", "state": state}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == url
+    assert _finish(cid, verifier, _allow(url)) and accounts.COOKIE not in client.cookies
+
+
 def test_limits_cannot_pass_their_ceiling_and_overload_refuses(monkeypatch):
     monkeypatch.setattr(mcp_store, "settings", lambda: {"user_per_minute": "999999"})
     assert mcp_store.limit("user_per_minute") == mcp_store.LIMITS["user_per_minute"][1]
