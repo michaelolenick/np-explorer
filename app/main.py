@@ -25,6 +25,7 @@ from app import affiliation, analytics, ask, boards, colleges, contact, db, drea
 from app import cite, csvfoot  # source credit: Cite this panel, CSV footers
 from app.cache import ttl_lru
 from app.config import BETA, GA_MEASUREMENT_ID, CORRECTIONS_EMAIL, GITHUB_URL, INFO_EMAIL, ROOT, SITE_URL, SUPPORT_EMAIL
+from app import alliance
 from app import event_spending
 from app.fmt import FILTERS, current_year, propublica_filing
 from app.names import normalize_org
@@ -431,6 +432,36 @@ async def contact_submit(request: Request):
         return render(request, "contact.html", status_code=502, sent=False, failed=True, form={}, errors=[])
     analytics.event(request, "contact_submit", {"topic": form["topic"]})
     return RedirectResponse("/contact?sent=1", status_code=303)
+
+
+join_limit = contact.HourlyLimit()
+
+
+def _join_form(request: Request, form: dict | None = None, errors: list | None = None, status_code: int = 200, sent: bool = False):
+    return render(request, "join.html", status_code=status_code, sent=sent, form=form or {}, errors=errors or [],
+                  token=contact.issue_token())
+
+
+@app.get("/join", response_class=HTMLResponse)
+def join_page(request: Request, sent: int = 0):
+    return _join_form(request, sent=bool(sent))
+
+
+@app.post("/join", response_class=HTMLResponse)
+async def join_submit(request: Request):
+    body = (await request.body())[:60000].decode("utf-8", "replace")
+    raw = {k: v[0] for k, v in parse_qs(body, keep_blank_values=True).items()}
+    if contact.is_bot(raw):                                     # honeypot or too fast: drop it, but look like it worked
+        return RedirectResponse("/join?sent=1", status_code=303)
+    form, errors = alliance.validate(raw)
+    if errors:
+        return _join_form(request, form, errors, status_code=400)
+    if not join_limit.allow(_client_ip(request)):
+        return _join_form(request, form, ["Too many applications from your connection. Please try again in an hour."], status_code=429)
+    if not await run_in_threadpool(alliance.submit, form):
+        return _join_form(request, form, ["Sorry, that didn't go through. Please try again in a few minutes."], status_code=502)
+    analytics.event(request, "alliance_apply", {})
+    return RedirectResponse("/join?sent=1", status_code=303)
 
 
 def search_results(request: Request, q: str, page: int = 1, chosen: str = "ask", nl_note=None) -> dict:

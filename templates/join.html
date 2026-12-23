@@ -1,0 +1,33 @@
+{% set page_path = "/join" %}
+{% set page_title = "Join the FURP Open Data Alliance" %}
+{% set page_description = "Apply to join the FURP Open Data Alliance. The only requirement is a devotion to sunshine in public records." %}
+{% set nav_section = "/about" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Join the FURP Open Data Alliance</h1>
+{% if sent %}
+<p><strong>Thanks - Michael will be in touch.</strong></p>
+<p><a href="/">Back to search</a></p>
+{% else %}
+<p>The only requirement is a devotion to sunshine in public records.</p>
+{% if errors %}<div class="form-errors" role="alert"><p><strong>Please fix the following:</strong></p><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
+<form class="contact-form" action="/join" method="post">
+<label for="j-name">Name</label>
+<input id="j-name" name="name" type="text" maxlength="200" required autocomplete="name" value="{{ form.name | default('') }}">
+<label for="j-email">Email</label>
+<input id="j-email" name="email" type="email" maxlength="254" required autocomplete="email" value="{{ form.email | default('') }}">
+<label for="j-location">Location</label>
+<input id="j-location" name="location" type="text" maxlength="200" required value="{{ form.location | default('') }}">
+<label for="j-org">Organization <span class="muted">(optional)</span></label>
+<input id="j-org" name="organization" type="text" maxlength="200" autocomplete="organization" value="{{ form.organization | default('') }}">
+<label for="j-how">How you'd like to help</label>
+<textarea id="j-how" name="how" rows="5" maxlength="5000" required>{{ form.how | default('') }}</textarea>
+<label for="j-why">Why public records matter to you</label>
+<textarea id="j-why" name="why" rows="5" maxlength="5000" required>{{ form.why | default('') }}</textarea>
+<input type="hidden" name="t" value="{{ token }}">
+<div class="hp" aria-hidden="true"><label for="j-website">Leave this empty</label><input id="j-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
+<button type="submit">APPLY</button>
+</form>
+<p class="muted">Your application is saved by FURP and emailed to Michael. See the <a href="/privacy">privacy page</a>.</p>
+{% endif %}
+{% endblock %}
