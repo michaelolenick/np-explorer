@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from app import accounts, contact, db, mcp_store as store
+from app import accounts, contact, db, mcp_store as store, signups
 from app.config import SITE_URL
 
 router = APIRouter()
@@ -134,6 +134,29 @@ def _same_redirect(given: str, registered: list[str]) -> bool:
 
 # --- the sign-in pages (furp.org) ----------------------------------------------------------------
 
+WEB_CLIENT = "furp-web"                      # a plain sign-up from the website (/for-ai)
+
+
+@router.get("/oauth/join", include_in_schema=False)
+def join_account(request: Request):
+    from psycopg.types.json import Jsonb
+    if store.over(f"authz:{_ip(request)}", 3600, 60):
+        return _page(request, "problem", 429, message="Too many sign-in attempts. Try again in an hour.")
+    rid, browser = secrets.token_urlsafe(24), request.cookies.get(BROWSER_COOKIE) or secrets.token_urlsafe(24)
+    back = f"{SITE_URL}/developers/claude"
+    with db.conn() as conn:
+        store.ensure(conn)
+        conn.execute("INSERT INTO mcp_clients (client_id, name, redirect_uris) VALUES (%s, 'FURP', %s) ON CONFLICT DO NOTHING",
+                     (WEB_CLIENT, Jsonb([back])))
+        conn.execute("""INSERT INTO mcp_auth_requests (id, client_id, redirect_uri, state, challenge, resource, browser_hash,
+                            expires_at) VALUES (%s,%s,%s,'','-','',%s, now() + make_interval(mins => %s))""",
+                     (rid, WEB_CLIENT, back, _hash(browser), REQUEST_MINUTES))
+    resp = RedirectResponse(f"/oauth/authorize?r={rid}", status_code=303)
+    resp.set_cookie(BROWSER_COOKIE, browser, max_age=REQUEST_MINUTES * 60, httponly=True, secure=accounts._secure(),
+                    samesite="lax", path="/")
+    return resp
+
+
 def _page(request: Request, step: str, status: int = 200, **ctx) -> HTMLResponse:
     from app.main import render
     resp = render(request, "mcp_authorize.html", status_code=status, step=step, notice=NOTICE,
@@ -164,7 +187,7 @@ def authorize(request: Request, client_id: str = "", redirect_uri: str = "", res
     with db.conn() as conn:
         store.ensure(conn)
         client = conn.execute("SELECT * FROM mcp_clients WHERE client_id = %s", (client_id[:64],)).fetchone()
-    if not client or not _same_redirect(redirect_uri, client["redirect_uris"]) or not redirect_ok(redirect_uri):
+    if not client or client_id == WEB_CLIENT or not _same_redirect(redirect_uri, client["redirect_uris"]) or not redirect_ok(redirect_uri):
         return _page(request, "problem", 400, message="This connection request isn't valid. Remove FURP in your assistant and add it again.")
     if response_type != "code" or code_challenge_method != "S256" or not 40 <= len(code_challenge) <= 128:
         return _page(request, "problem", 400, message="Your assistant asked for a sign-in method FURP doesn't support.")
@@ -248,8 +271,15 @@ async def _email_link(request: Request, purpose: str):
         exists = conn.execute("""SELECT 1 FROM users u JOIN user_passwords p ON p.user_id = u.id WHERE u.email = %s""",
                               (email,)).fetchone()
         kind = "reset" if purpose == "reset" or exists else "signup"     # never replace a password without its owner's click
+        new_id = None
+        if kind == "signup" and purpose == "signup":                      # kept even if the link is never used
+            row = conn.execute("""INSERT INTO users (email, auth_method, status) VALUES (%s, 'password', 'unverified')
+                                  ON CONFLICT (email) DO NOTHING RETURNING id""", (email,)).fetchone()
+            new_id = row["id"] if row else None
         sent = accounts.send_account_link(conn, email, kind, f"{SITE_URL}/oauth/verify",
                                           password if kind == "signup" else None, rid, _ip(request))
+    if new_id:
+        signups.backup(new_id)
     return _page(request, "sent", r=rid) if sent else _back(rid, "send")
 
 
@@ -304,6 +334,7 @@ async def verify(request: Request):
         flow = _flow(conn, request, row["request_id"] or "")
         if flow:
             _signed_in(conn, flow["id"], user["id"])
+    signups.backup(user["id"])
     if flow:
         return _back(flow["id"])
     return _page(request, "done")
@@ -333,6 +364,7 @@ def google_finish(request: Request, rid: str, email: str, name: str | None):
             return _page(request, "problem", 400, message=EXPIRED)
         user = accounts.account_for(conn, email, "google", name)
         _signed_in(conn, rid, user["id"])
+    signups.backup(user["id"])
     resp = _back(rid)
     resp.delete_cookie(accounts.STATE_COOKIE, path="/auth/google")
     return resp
@@ -361,8 +393,9 @@ async def consent(request: Request):
         news = form.get("newsletter") == "1"
         alliance_wanted = form.get("alliance") == "1"
         with db.conn() as conn:
-            conn.execute("""UPDATE users SET name = %s, status = 'active', newsletter = %s, newsletter_at = now()
-                            WHERE id = %s""", (name, news, user["id"]))
+            conn.execute("""UPDATE users SET name = %s, status = 'active', newsletter = %s, newsletter_at = now(),
+                                alliance = %s, alliance_at = now() WHERE id = %s""", (name, news, alliance_wanted, user["id"]))
+        signups.backup(user["id"])
         if alliance_wanted:
             from app import alliance
             alliance.submit({"name": name, "email": user["email"], "location": "(not asked)", "organization": None,
@@ -371,6 +404,11 @@ async def consent(request: Request):
         subscribe = news
     else:
         subscribe = False
+    if flow["client_id"] == WEB_CLIENT:                  # signed up from the website: there is no assistant to go back to
+        with db.conn() as conn:
+            conn.execute("DELETE FROM mcp_auth_requests WHERE id = %s", (rid,))
+        return _page(request, "leaving", target=flow["redirect_uri"], client="FURP", wanted_news=subscribe,
+                     newsletter_url=store.text_setting("newsletter_url") if subscribe else "", joined=alliance_wanted, ready=True)
     code = secrets.token_urlsafe(32)
     with db.conn() as conn:
         conn.execute("""INSERT INTO mcp_codes (code_hash, client_id, user_id, redirect_uri, challenge, expires_at)

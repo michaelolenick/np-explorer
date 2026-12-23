@@ -3,6 +3,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>MCP connector</h1>
+<p><a href="/admin/signups">Sign-ups: list and export</a></p>
 {%- if msg %}<p class="note-big">Saved. Changes apply within 20 seconds.</p>{% endif %}
 {%- if busy %}<p class="note-big">The server is overloaded right now: connector calls are being refused.</p>{% endif %}
 <p>Last 24 hours: {{ totals.calls }} calls by {{ totals.people }} accounts; {{ totals.not_ok }} refused or failed.</p>

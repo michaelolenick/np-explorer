@@ -270,6 +270,10 @@ def _plain_question(a, user) -> dict:
 
 def _deep_user(user) -> None:
     from app import deep
+    from app import ask
+    if ask.paused():                                  # the owner's pause on model spend covers the connector too
+        if deep.deep_allowed(user):
+            raise Refused("Deep queries are paused on FURP for now.")
     if not deep.deep_allowed(user):
         raise Refused("Deep queries are for accounts that have them on furp.org (the same rule as the site). "
                       "Email info@furp.org to ask. `ask` and `search` are open to every account.")
@@ -503,6 +507,12 @@ async def mcp_delete():
 @router.options("/mcp", include_in_schema=False)
 async def mcp_options():
     return Response(status_code=204, headers=CORS)
+
+
+@router.get("/for-ai", include_in_schema=False)
+def for_ai_page(request: Request):
+    from app.main import render
+    return render(request, "for_ai.html", mcp_url=oauth.RESOURCE)
 
 
 @router.get("/developers/claude", include_in_schema=False)

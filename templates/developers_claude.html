@@ -11,21 +11,7 @@
 <h2>Address</h2>
 <pre><code>{{ mcp_url }}</code></pre>
 
-<h2>Claude (claude.ai and the desktop app)</h2>
-<ol>
-<li>Open Settings, then Connectors.</li>
-<li>Choose <strong>Add custom connector</strong>. Name it FURP and paste the address above.</li>
-<li>Choose <strong>Connect</strong>. FURP&rsquo;s page opens: sign in with Google, or with email and password, or create a free account.</li>
-<li>Choose <strong>Allow</strong>. In a chat, turn FURP on from the tools menu and ask, for example: &ldquo;Using FURP, who funds the American Red Cross?&rdquo;</li>
-</ol>
-<p class="muted">On Team and Enterprise plans an owner adds the connector under organization settings first.</p>
-
-<h2>Claude Code</h2>
-<pre><code>claude mcp add --transport http furp {{ mcp_url }}</code></pre>
-<p>Then type <code>/mcp</code>, choose furp and sign in.</p>
-
-<h2>Other assistants</h2>
-<p>ChatGPT (developer mode), Cursor, VS Code and other MCP clients: add the address above as a remote (streamable HTTP) server and sign in when asked (OAuth).</p>
+{% include "_claude_setup.html" %}
 
 <h2>What you get</h2>
 <p>Every figure comes with its source and filing date and links to the FURP page and the original filing. FURP checks for a newer filing first; if it can&rsquo;t, the figure is held and you get the link instead.</p>

@@ -621,9 +621,9 @@ def translate_enabled() -> bool:
 
 
 def translate_post(payload: dict, timeout: float):
-    """The question-to-search call: an OpenAI model through OpenRouter, never Anthropic."""
-    from app import openai_compat
-    return openai_compat.post(payload, timeout, use_model=TRANSLATE_MODEL, via="openrouter")
+    """The question-to-search call, through OpenRouter, never Anthropic: TRANSLATE_MODEL, then TRANSLATE_FALLBACK."""
+    from app import nl_models
+    return nl_models.post(payload, timeout)
 
 
 def enabled() -> bool:

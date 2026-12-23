@@ -103,7 +103,8 @@ def to_messages(data: dict) -> dict:
     u = data.get("usage") or {}
     return {"id": data.get("id", ""), "type": "message", "role": "assistant", "model": data.get("model", ""),
             "content": content, "stop_reason": stop,
-            "usage": {"input_tokens": int(u.get("prompt_tokens") or 0), "output_tokens": int(u.get("completion_tokens") or 0)}}
+            "usage": {"input_tokens": int(u.get("prompt_tokens") or 0), "output_tokens": int(u.get("completion_tokens") or 0),
+                      **({"cost": u["cost"]} if u.get("cost") is not None else {})}}
 
 
 def post(payload: dict, timeout: float, use_model: str | None = None, via: str | None = None) -> Resp:
@@ -116,7 +117,7 @@ def post(payload: dict, timeout: float, use_model: str | None = None, via: str |
     else:
         url, key, extra = URL, os.environ["OPENAI_API_KEY"], {}
     r = httpx.post(url, timeout=timeout, headers={"Authorization": "Bearer " + key, "content-type": "application/json", **extra},
-                   json=to_openai(payload, use_model))
+                   json=to_openai(payload, use_model) | ({"usage": {"include": True}} if via == "openrouter" else {}))
     try:
         data = r.json()
     except ValueError:

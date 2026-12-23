@@ -79,8 +79,10 @@ def test_sign_up_consent_token_and_a_call(monkeypatch):
     assert r.status_code == 200 and len(sent) == 1
     link = sent[0]["TextBody"].split("account:\n\n")[1].split("\n")[0]
     t = parse_qs(urlsplit(link).query)["t"][0]
-    with db.conn() as conn:                                    # nothing exists until the link is used
-        assert not conn.execute("SELECT 1 FROM users WHERE email = %s", (EMAIL,)).fetchone()
+    with db.conn() as conn:                                    # the sign-up is kept at once, with no password yet
+        row = conn.execute("SELECT id, status, auth_method FROM users WHERE email = %s", (EMAIL,)).fetchone()
+        assert row["status"] == "unverified" and row["auth_method"] == "password"
+        assert not conn.execute("SELECT 1 FROM user_passwords WHERE user_id = %s", (row["id"],)).fetchone()
     assert client.post("/oauth/verify", data={"t": t}, follow_redirects=False).status_code == 303
     assert "Allow pytest client" in client.get("/oauth/authorize", params={"r": rid}).text
     r = client.post("/oauth/consent", data={"r": rid, "name": "Test Person", "decision": "allow"})

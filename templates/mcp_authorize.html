@@ -10,8 +10,13 @@
 <p><a href="/developers/claude">Setup steps</a></p>
 
 {%- elif step == "signin" %}
+{%- if client == "FURP" %}
+<h1>Your free FURP account</h1>
+<p>Sign in or create your free account.</p>
+{%- else %}
 <h1>Connect FURP to {{ client }}</h1>
 <p>Sign in or create your free account. You will be sent back to <strong>{{ host }}</strong>.</p>
+{%- endif %}
 {%- if error == "wrong" %}<p class="note-big">That email and password don&rsquo;t match an account.</p>
 {%- elif error == "email" %}<p class="note-big">Please check your email address.</p>
 {%- elif error == "short" %}<p class="note-big">Choose a password of at least {{ password_min }} characters.</p>
@@ -68,8 +73,8 @@
 <p>Now go back to your assistant and connect FURP again, then sign in.</p>
 
 {%- elif step == "consent" %}
-<h1>Allow {{ client }} to use FURP?</h1>
-<p>Signed in as <strong>{{ email }}</strong>. {{ client }} will be able to search and read FURP&rsquo;s public records as you. It cannot change anything. You will be sent to <strong>{{ host }}</strong>.</p>
+<h1>{{ "Finish your account" if client == "FURP" else "Allow " ~ client ~ " to use FURP?" }}</h1>
+<p>Signed in as <strong>{{ email }}</strong>.{% if client != "FURP" %} {{ client }} will be able to search and read FURP&rsquo;s public records as you. It cannot change anything. You will be sent to <strong>{{ host }}</strong>.{% endif %}</p>
 {%- if error == "name" %}<p class="note-big">Please tell us your name.</p>{% endif %}
 <form class="contact-form" action="/oauth/consent" method="post">
 <input type="hidden" name="r" value="{{ r }}">
@@ -79,19 +84,19 @@
 <p><label><input type="checkbox" name="alliance" value="1"> I&rsquo;d like to become a member of the FURP Alliance</label></p>
 <p><a href="/donate#monthly" target="_blank" rel="noopener">Donate to FURP</a> (optional, opens in a new tab)</p>
 {%- endif %}
-<button type="submit" name="decision" value="allow">Allow</button>
+<button type="submit" name="decision" value="allow">{{ "Finish" if client == "FURP" else "Allow" }}</button>
 <button type="submit" name="decision" value="deny">Cancel</button>
 </form>
 
 {%- elif step == "leaving" %}
-<h1>Returning you to {{ client }}</h1>
+<h1>{{ "Your account is ready" if ready else "Returning you to " ~ client }}</h1>
 {%- if joined %}<p>Thanks: your wish to join the FURP Alliance was sent. Michael will be in touch.</p>{% endif %}
 {%- if wanted_news and newsletter_url %}
 <p><a href="{{ newsletter_url }}" target="_blank" rel="noopener">Finish your newsletter subscription on Substack</a></p>
 {%- elif wanted_news %}
 <p>Thanks: we noted that you want the newsletter.</p>
 {%- endif %}
-{%- if not wanted_news and not joined %}<meta http-equiv="refresh" content="0;url={{ target }}">{% endif %}
-<p><a class="explain-btn" href="{{ target }}">Continue to {{ client }}</a></p>
+{%- if not wanted_news and not joined and not ready %}<meta http-equiv="refresh" content="0;url={{ target }}">{% endif %}
+<p><a class="explain-btn" href="{{ target }}">{{ "Connect FURP to your assistant" if ready else "Continue to " ~ client }}</a></p>
 {%- endif %}
 {% endblock %}

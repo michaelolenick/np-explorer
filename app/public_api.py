@@ -873,6 +873,10 @@ def llms_concise() -> str:
 
 > FURP (Find UR People) is a free public records explorer run by FURP Inc., an Indiana nonprofit. It covers nonprofit 990 filings and much more public data, with search, leaderboards and insights.
 
+## For bots and AI assistants
+
+- [Use the MCP server instead of scraping]({url('/for-ai')}): https://mcp.furp.org, every FURP dataset with sources and filing dates (free account required)
+
 ## Search and records
 
 - [Search]({url('/search')}): search people, nonprofits and companies by name, e.g. {url('/search?type=name&q=red+cross')}

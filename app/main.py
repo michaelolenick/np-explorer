@@ -2117,6 +2117,8 @@ app.include_router(_humans.router)
 app.include_router(mcp_server.router)
 app.include_router(mcp_oauth.router)
 app.include_router(mcp_admin.router)
+from app import signups  # noqa: E402
+app.include_router(signups.router)
 app.include_router(donate_monthly.router)
 templates.env.globals.update(pat=patmod, tmk=tmmod)
 from app import ip_firms as ipfmod  # noqa: E402  (firms derived from USPTO records: app/ip_firms.py)

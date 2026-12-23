@@ -42,6 +42,8 @@ SCHEMA = [
     "CREATE INDEX IF NOT EXISTS mcp_calls_user ON mcp_calls (user_id, at)",
     "CREATE TABLE IF NOT EXISTS mcp_settings (key text PRIMARY KEY, value text NOT NULL, updated_by text, updated timestamptz NOT NULL DEFAULT now())",
     "CREATE TABLE IF NOT EXISTS mcp_counters (key text NOT NULL, window_start bigint NOT NULL, n integer NOT NULL, PRIMARY KEY (key, window_start))",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS alliance boolean NOT NULL DEFAULT false",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS alliance_at timestamptz",
     "CREATE TABLE IF NOT EXISTS mcp_blocked (user_id integer PRIMARY KEY, blocked_by text, at timestamptz NOT NULL DEFAULT now())",
 ]
 _ready = False

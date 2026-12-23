@@ -1,0 +1,14 @@
+{% set page_title = "Sign-ups" %}
+{% set include_analytics = false %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Sign-ups</h1>
+<p>{{ rows | length }} accounts. <a href="/admin/signups.csv">Download as CSV</a> &middot; <a href="/admin/mcp">Connector limits and usage</a></p>
+<div class="scroll"><table>
+<thead><tr><th>Email</th><th>Name</th><th>Method</th><th>Signed up (UTC)</th><th>Confirmed</th><th>Newsletter</th><th>Alliance</th></tr></thead>
+<tbody>
+{%- for r in rows %}
+<tr><td>{{ r.email }}</td><td>{{ r.name or "" }}</td><td>{{ r.auth_method }}</td><td>{{ r.created_at.strftime("%Y-%m-%d %H:%M") }}</td><td>{{ "no" if r.status == "unverified" else "yes" }}</td><td>{{ "yes" if r.newsletter else "no" }}</td><td>{{ "yes" if r.alliance or r.applied else "no" }}</td></tr>
+{%- endfor %}
+</tbody></table></div>
+{% endblock %}
