@@ -242,18 +242,26 @@ def _add_fund_roles(rows: list[dict]) -> None:
             r["fund_roles"] = by[r["id"]]
 
 
+# One paycheck, many filings: every affiliate of a group lists its shared officers and repeats, as "from related organizations",
+# the pay one of them gave (2026-12-23: 16 Covenant House filings turned $0.5M a year into $8.6M). OWN is what the filer itself paid.
+# A year's pay is the larger of the sum of OWN and the largest single filing (which already includes related pay).
+FULL = "(coalesce(p.comp_org, 0) + coalesce(p.comp_related, 0) + coalesce(p.other_comp, 0))"
+OWN_OTHER = "(CASE WHEN coalesce(p.comp_org, 0) > 0 OR coalesce(p.comp_related, 0) <= 0 THEN coalesce(p.other_comp, 0) ELSE 0 END)"
+OWN = f"(coalesce(p.comp_org, 0) + {OWN_OTHER})"
+
+
 def _add_org_totals(rows: list[dict]) -> None:
     """Per-organization pay for a page of search results, newest organization first.
 
-    Adds `org_totals` (name, ein, total, first/last year) and `total_comp` (the sum,
-    excluding superseded returns) to each result row.
+    Adds `org_totals` (name, ein, total = paid by that organization itself, related = pay from its affiliates that it
+    reports, first/last year) and `total_comp` (each paycheck counted once, excluding superseded returns) to each row.
     """
     ids = [r["id"] for r in rows]
     with db.conn() as conn:
-        agg = conn.execute("""
+        agg = conn.execute(f"""
             SELECT m.cluster_id, p.ein, (array_agg(coalesce(o.name, f.org_name) ORDER BY p.tax_year DESC NULLS LAST))[1] AS name,
-                   sum(coalesce(p.comp_org, 0) + coalesce(p.comp_related, 0) + coalesce(p.other_comp, 0))
-                       FILTER (WHERE NOT f.superseded) AS total,
+                   sum({OWN}) FILTER (WHERE NOT f.superseded) AS total,
+                   sum({FULL} - {OWN}) FILTER (WHERE NOT f.superseded) AS related,
                    min(p.tax_year) AS first_year, max(p.tax_year) AS last_year
             FROM person_cluster_members m
             JOIN people p ON p.id = m.person_id
@@ -261,14 +269,20 @@ def _add_org_totals(rows: list[dict]) -> None:
             LEFT JOIN organizations o ON o.ein = p.ein
             WHERE m.cluster_id = ANY(%s) AND NOT p.is_duplicate
             GROUP BY m.cluster_id, p.ein""", (ids,)).fetchall()
+        lifetime = {r["cluster_id"]: r["total"] for r in conn.execute(f"""
+            SELECT cluster_id, sum(total) AS total FROM (
+                SELECT m.cluster_id, p.tax_year, greatest(sum({OWN}), max({FULL})) AS total
+                FROM person_cluster_members m JOIN people p ON p.id = m.person_id JOIN filings f ON f.id = p.filing_id
+                WHERE m.cluster_id = ANY(%s) AND NOT p.is_duplicate AND NOT f.superseded
+                GROUP BY 1, 2) y GROUP BY 1""", (ids,)).fetchall()}
     by_cluster: dict[int, list] = {}
     for a in agg:
         by_cluster.setdefault(a["cluster_id"], []).append(a)
     for r in rows:
         orgs = sorted(by_cluster.get(r["id"], []), key=lambda a: (-(a["last_year"] or 0), -(a["total"] or 0)))
-        r["org_totals"] = [{"ein": a["ein"], "name": a["name"], "total": a["total"] or 0,
+        r["org_totals"] = [{"ein": a["ein"], "name": a["name"], "total": a["total"] or 0, "related": a["related"] or 0,
                             "first_year": a["first_year"], "last_year": a["last_year"]} for a in orgs]
-        r["total_comp"] = sum(a["total"] or 0 for a in orgs)
+        r["total_comp"] = lifetime.get(r["id"]) or 0
 
 
 def looks_institutional(tokens) -> bool:
@@ -673,10 +687,10 @@ def person(cluster_id: int, full: bool = True, year: int | None = None, show_all
                 n_rows = sum(y["n_rows"] for y in summary) if summary else conn.execute(
                     "SELECT count(*) FROM person_cluster_members WHERE cluster_id = %(id)s", params).fetchone()["count"]
         # Year and lifetime totals over every row, excluding superseded returns.
-        totals = [y for y in summary if y["n"]] if summary else conn.execute("""
-            SELECT p.tax_year, sum(coalesce(p.comp_org, 0)) AS comp_org, sum(coalesce(p.comp_related, 0)) AS comp_related,
-                   sum(coalesce(p.other_comp, 0)) AS other_comp,
-                   sum(coalesce(p.comp_org, 0) + coalesce(p.comp_related, 0) + coalesce(p.other_comp, 0)) AS total,
+        totals = [y for y in summary if y["n"]] if summary else conn.execute(f"""
+            SELECT p.tax_year, sum(coalesce(p.comp_org, 0)) AS comp_org,
+                   greatest(sum({OWN}), max({FULL})) - sum({OWN}) AS comp_related, sum({OWN_OTHER}) AS other_comp,
+                   greatest(sum({OWN}), max({FULL})) AS total,
                    count(*) AS n
             FROM person_cluster_members m JOIN people p ON p.id = m.person_id JOIN filings f ON f.id = p.filing_id
             WHERE m.cluster_id = %(id)s AND NOT f.superseded AND NOT p.is_duplicate

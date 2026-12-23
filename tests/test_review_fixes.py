@@ -71,3 +71,15 @@ def test_tariff_page_of_a_company_with_a_form_d():
     from app import db
     db.pool.open(wait=True)
     assert TestClient(main.app, base_url="https://testserver").get("/tariffs/company/proampac").status_code == 200
+
+
+def test_one_paycheck_reported_by_many_affiliates_counts_once():
+    from app import db, queries
+    db.pool.open(wait=True)
+    r = next(x for x in queries.search_people("William Bedrossian", {}, 1)["results"] if x["display_name"] == "William Bedrossian")
+    d = queries.person(r["id"], full=False)
+    y = d["by_year"][2024]
+    assert y["total"] == 474264 + 61586 == y["comp_org"] + y["comp_related"] + y["other_comp"]      # Form 990, tax year 2024
+    assert r["total_comp"] == d["lifetime"]["total"] < 6_000_000
+    ch = next(o for o in r["org_totals"] if o["ein"] == "132725416")
+    assert ch["total"] > 1_000_000 and all(o["total"] == 0 for o in r["org_totals"] if o["name"] == "COVENANT HOUSE ALASKA")

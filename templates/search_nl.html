@@ -82,9 +82,10 @@
 
 {% elif r.kind == "person_orgs" %}
 <h2><a href="/person/{{ r.person.id }}">{{ r.person.display_name }}</a></h2>
-<div class="scroll"><table><thead><tr><th>Organization</th><th class="n">Total pay from it</th><th>Years</th></tr></thead><tbody>
-{% for o in r.orgs %}<tr><td><a href="/org/{{ o.ein }}">{{ o.name }}</a></td><td class="n">{{ o.total | money }}</td><td>{{ o.first_year | years(o.last_year) }}</td></tr>{% endfor %}
+<div class="scroll"><table><thead><tr><th>Organization</th><th class="n">Paid by it</th><th class="n">Reported from affiliates</th><th>Years</th></tr></thead><tbody>
+{% for o in r.orgs %}<tr><td><a href="/org/{{ o.ein }}">{{ o.name }}</a></td><td class="n">{{ o.total | money }}</td><td class="n">{{ o.related | money }}</td><td>{{ o.first_year | years(o.last_year) }}</td></tr>{% endfor %}
 </tbody></table></div>
+<p class="muted">Total pay, each paycheck counted once: {{ r.person.total_comp | money }}. Affiliates each report the same pay again.</p>
 
 {% elif r.kind == "compare" %}
 <div class="scroll"><table><thead><tr><th></th><th>{% if r.a %}<a href="/person/{{ r.a.id }}">{{ r.a.display_name }}</a>{% else %}Not found{% endif %}</th><th>{% if r.b %}<a href="/person/{{ r.b.id }}">{{ r.b.display_name }}</a>{% else %}Not found{% endif %}</th></tr></thead><tbody>

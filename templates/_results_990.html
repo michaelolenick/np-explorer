@@ -76,7 +76,7 @@
 &middot; total pay {{ (r.total_comp or 0) | money }}{% if r.max_comp %} &middot; max in one filing {{ r.max_comp | money }}{% endif %}
 {%- set nb = on_boards.person.get(r.id | string) %}{% if nb %} &middot; <a href="/boards?q={{ r.display_name | urlencode }}">appears on {{ nb }} leaderboard{{ "s" if nb != 1 }}</a>{% endif %}<br>
 {%- set orgs = r.org_totals or [] %}
-<span class="org-totals">{% for o in orgs[:3] %}<a href="/org/{{ o.ein }}">{{ o.name }}</a> <span class="muted">{{ o.total | money }}, {{ o.first_year | years(o.last_year) }}</span>{% if not loop.last %}; {% endif %}{% endfor %}{% if orgs | length > 3 %} <span class="muted">+{{ orgs | length - 3 }} more</span>{% endif %}</span>
+<span class="org-totals">{% for o in orgs[:3] %}<a href="/org/{{ o.ein }}">{{ o.name }}</a> <span class="muted">{% if o.total or not o.related %}{{ o.total | money }}{% else %}paid by an affiliate{% endif %}, {{ o.first_year | years(o.last_year) }}</span>{% if not loop.last %}; {% endif %}{% endfor %}{% if orgs | length > 3 %} <span class="muted">+{{ orgs | length - 3 }} more</span>{% endif %}</span>
 {%- for f in r.fund_roles or [] %}<br><span class="fund-roles">{{ fund_line(f) }} <span class="muted">({{ f.first_year | years(f.last_year) }})</span></span>{% endfor %}
 {% endif %}
 </li>
