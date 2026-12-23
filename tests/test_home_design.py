@@ -26,3 +26,10 @@ def test_front_page_layout_and_menu():
                  ">Browse</a>", ">Leaderboards</a>", ">Deep queries</a>", ">Support FURP</a>"):
         assert want in html, want
     assert "2,494,073,899" not in html                       # the mock's figure is never typed in
+
+
+def test_counts_never_look_negative():
+    # owner, 2026-12-22: "~5.7M" read as -5.7M in Courier. No tilde or minus sign in front of a count.
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "templates" / "index.html").read_text()
+    assert not re.search(r"""["\x27>]\s*[~\u2212-]\s*(\{|\d)""", src)
