@@ -108,15 +108,6 @@ def main() -> int:
         subject, traffic = traffic_report.build(conn, day)
         (report.REPORTS / f"{stem}.traffic.txt").write_text(traffic)
         ok, info = traffic_report.send(conn, subject, traffic)
-        try:
-            import importlib.util
-            spec = importlib.util.spec_from_file_location("search_watch", ROOT / "scripts" / "search_watch.py")
-            watch = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(watch)
-            from app import sms
-            log.info("daily text sent: %s", sms.send(traffic_report.three_lines(conn, watch.key_remaining())))
-        except Exception:  # noqa: BLE001 - the email matters more than the text
-            log.exception("daily text failed")
         log.info("report email: %s", info) if ok else log.error("report email failed (report kept on disk): %s", info)
         conn.execute("""INSERT INTO report_history (day, status, metrics, recommendations, narrative)
                         VALUES (%s, %s, %s, %s, %s)

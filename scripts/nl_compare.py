@@ -68,15 +68,12 @@ def compare(questions: list[str], new_models: list[str]) -> tuple[str, dict]:
 
 
 def cached_questions(n: int) -> list[str]:
+    """The latest real questions people typed (the cache keeps only fingerprints)."""
     with db.conn() as conn:
-        rows = conn.execute("SELECT key FROM nl_cache ORDER BY created DESC LIMIT %s", (n * 5,)).fetchall()
-    seen, out = set(), []
-    for r in rows:
-        q = r["key"].rsplit("|", 1)[0]
-        if q not in seen and not ask.is_plain_name(q) and len(q) > 12:
-            seen.add(q)
-            out.append(q)
-    return out[:n]
+        rows = conn.execute("""SELECT q, max(ts) AS t FROM searches WHERE search_type = 'nl' AND ua_class = 'human'
+                               AND length(q) > 15 AND q LIKE '%% %% %%' AND ts > now() - interval '30 days'
+                               GROUP BY q ORDER BY t DESC LIMIT %s""", (n * 5,)).fetchall()
+    return [r["q"] for r in rows if not ask.is_plain_name(r["q"])][:n]
 
 
 def report() -> None:
@@ -89,7 +86,7 @@ def report() -> None:
             return
         rows = conn.execute("""SELECT question, min(at) AS first, sum(cost_usd) AS cost, bool_or(used) AS ok,
                                       count(*) AS calls, bool_or(model = %s) AS fell_back
-                               FROM nl_model_log GROUP BY question ORDER BY first LIMIT %s""", (FALLBACK, REPORT_AFTER)).fetchall()
+                               FROM nl_model_log WHERE cost_usd IS NOT NULL GROUP BY question ORDER BY first LIMIT %s""", (FALLBACK, REPORT_AFTER)).fetchall()
     if len(rows) < REPORT_AFTER:
         return
     cost = sum(float(r["cost"] or 0) for r in rows)

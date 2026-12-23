@@ -193,21 +193,6 @@ def text_of(day: date, cur: dict, prev: dict, base: dict) -> str:
 LAST: dict = {}                                                   # what build() last computed, for the text
 
 
-def three_lines(conn, left: float | None) -> str:
-    """The daily text (owner, 2026-12-23)."""
-    from app import nl_health
-    day, cur, prev, base = (LAST[k] for k in ("day", "cur", "prev", "base"))
-    p, m = cur["people"], cur["mcp"]
-    bad, total = nl_health.window(conn, *report.window(day))
-    up = len(jumps(cur, prev, base))
-    return "\n".join([
-        f"FURP {day:%a %b} {day.day}: {p['visitors']:,} people, {p['page_views']:,} pages, {p['searches']:,} searches.",
-        f"New: {p['accounts']} accounts, {p['email_signups']} email. MCP: {m['users']} users, {m['calls']} calls. "
-        f"Requests {cur['log']['requests']:,} ({change(cur['log']['requests'], prev['log']['requests'])}).",
-        f"Search errors {bad}/{total}. OpenRouter " + ("?" if left is None else f"${left:.2f}") + " left. "
-        + (f"{up} sudden jump(s), see email." if up else "No sudden jumps.")])
-
-
 def build(conn, day: date) -> tuple[str, str]:
     before = day - timedelta(days=1)
     logs = read_logs([before, day])
