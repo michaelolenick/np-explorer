@@ -19,7 +19,7 @@ def test_stuck_is_said_in_plain_words():
     body = ("1 STUCK\n\n- STUCK, failing 4 nights in a row since 2026-12-19: Nightly loads: other errors: sam failed (exit 1): ; "
             "Traceback; uk companies failed (exit 1)  [data]\n  Repair: none\n\nChecked: 126 items")
     out = d.plain_stuck(body, {"uk companies": ["fixed today", "2026-12-23"]}, dt.date(2026, 12, 23))
-    assert "UK companies not updating 4 nights - fixed today" in out
+    assert "UK companies data not updating 4 nights, fixed today" in out
     assert any(x.startswith("federal contractor registry (SAM)") and "nobody is fixing it" in x for x in out)
     later = d.plain_stuck(body, {"uk companies": ["fixed", "2026-12-23"]}, dt.date(2026, 12, 26))
     assert any("still failing after the fix" in x for x in later)

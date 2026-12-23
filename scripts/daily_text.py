@@ -31,7 +31,7 @@ RECORDED_FROM = dt.datetime(2026, 12, 23, 18, 0, tzinfo=dt.timezone.utc)   # bef
 
 def plain_stuck(body: str, notes: dict, day_of_check: dt.date) -> list[str]:
     """'UK companies data not updating (4 nights): <what is being done>' for each failing load in the last site check."""
-    out = []
+    out, false = [], []
     for block in re.findall(r"- STUCK, failing (\d+) nights[^\n]*", body) and re.split(r"\n(?=- )", body):
         m = re.match(r"- STUCK, failing (\d+) nights in a row[^:]*: (.*)", block, re.S)
         if not m:
@@ -42,8 +42,11 @@ def plain_stuck(body: str, notes: dict, day_of_check: dt.date) -> list[str]:
             note, when = notes.get(n, ["nobody is fixing it yet: tell Claude", None])
             if when and day_of_check > dt.date.fromisoformat(when) + dt.timedelta(days=1):
                 note = "still failing after the fix: tell Claude"
-            out.append(f"{NAMES.get(n, n)} not updating {nights} nights - {note}")
-    return out
+            if note.startswith("false alarm"):
+                false.append(f"{NAMES.get(n, n)}: {note}")
+            else:
+                out.append(f"{NAMES.get(n, n)} data not updating {nights} nights, {note}")
+    return out + false          # what is really broken comes first
 
 
 def search_counts(conn, start, end) -> tuple[int, int]:
