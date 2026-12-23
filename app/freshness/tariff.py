@@ -9,6 +9,7 @@ cols: {"sources": ["docket" | "census", ...]} -- every named source must pass or
 from __future__ import annotations
 
 import datetime as dt
+import os
 
 from app import db
 from loader import fetch
@@ -27,7 +28,7 @@ def _as_of(name: str) -> dt.date:
 
 def _docket() -> str | None:
     for docket in DOCKETS:
-        r = fetch.get(API, params={"filter[docketId]": docket, "sort": "-postedDate", "page[size]": 5, "api_key": "DEMO_KEY"},
+        r = fetch.get(API, params={"filter[docketId]": docket, "sort": "-postedDate", "page[size]": 5, "api_key": os.environ.get("REGULATIONS_API_KEY") or "DEMO_KEY"},
                       crawl=False, interactive=True)
         if r.status_code != 200:
             raise ValueError(f"regulations.gov answered HTTP {r.status_code}")
