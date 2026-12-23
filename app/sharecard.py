@@ -12,9 +12,10 @@ from app.config import SITE_URL
 
 W, H = 1200, 630
 MARGIN = 48
-FONT_DIRS = [Path("/usr/share/fonts/truetype/liberation"), Path("/usr/share/fonts/truetype/freefont")]
-REGULAR = ["LiberationMono-Regular.ttf", "FreeMono.ttf"]
-BOLD = ["LiberationMono-Bold.ttf", "FreeMonoBold.ttf"]
+# Courier (owner, 2026-12-22): Nimbus Mono PS is URW's Courier; FreeMono, also a Courier design, is the fallback.
+FONT_DIRS = [Path("/usr/share/fonts/opentype/urw-base35"), Path("/usr/share/fonts/truetype/freefont")]
+REGULAR = ["NimbusMonoPS-Regular.otf", "FreeMono.ttf"]
+BOLD = ["NimbusMonoPS-Bold.otf", "FreeMonoBold.ttf"]
 
 _cache: dict = {}
 

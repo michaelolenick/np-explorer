@@ -225,7 +225,7 @@ def alert_text(rep: dict, link: str) -> tuple[str, str]:
     lines += ["", "Continue generating (one click, signed, works once):", link, "",
               "Do you want to continue? Click the link to resume; otherwise generation stays off (it does not resume at midnight)."]
     text = "\n".join(lines)
-    html = "<pre style=\"font: 14px/1.5 monospace; white-space: pre-wrap\">" + text.replace("&", "&amp;").replace("<", "&lt;") \
+    html = "<pre style=\"font: 14px/1.5 'Courier New', Courier, monospace; white-space: pre-wrap\">" + text.replace("&", "&amp;").replace("<", "&lt;") \
         .replace(link, f'<a href="{link}">{link}</a>') + "</pre>"
     return text, html
 

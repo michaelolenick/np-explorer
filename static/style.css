@@ -23,6 +23,11 @@ body {
   overflow-wrap: break-word;
 }
 
+/* FURP is Courier everywhere (owner, 2026-12-22): these elements do not inherit the page font by themselves. */
+button, input, select, textarea, pre, code, kbd, samp, tt {
+  font-family: "Courier New", Courier, monospace;
+}
+
 a {
   color: #000;
   text-decoration: underline;
@@ -1971,7 +1976,7 @@ details.admin-add > form { margin-top: 8px; max-width: 420px; }
 .foia-nav { display: flex; align-items: center; gap: 14px; margin: 18px 0; }
 .foia-send { background: #f6f6f6; border: 1px solid #ddd; padding: 4px 12px 8px; margin: 10px 0; border-radius: 4px; }
 .foia-warn { color: #8a4b00; }
-#foia-letter { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.85em; }
+#foia-letter { width: 100%; box-sizing: border-box; font-family: "Courier New", Courier, monospace; font-size: 0.85em; }
 .foia-btn { display: inline-block; padding: 6px 14px; background: #1a3c6e; color: #fff; font-weight: 700; border-radius: 4px; text-decoration: none; }
 .foia-link { margin: 10px 0; }
 /* S-1 strategic profile (app/s1profile.py, dev only) */
@@ -2030,9 +2035,9 @@ details.admin-add > form { margin-top: 8px; max-width: 420px; }
 .choose-box .choose-list li{margin:0 0 .4em;padding:.35em .6em}
 
 /* Front page to Ella's design (2026-12-22), inside the same column as every page. */
-.hx { --hx-sans: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; --hx-mono: ui-monospace, Menlo, Consolas, "Courier New", monospace; font-family: var(--hx-sans); margin-top: 3vh; text-align: left; }
-.site-header .site-nav { font-family: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
-.hx .hx-headline { font-family: var(--hx-mono); font-size: clamp(1.4rem, 3.4vw, 1.78rem); line-height: 1.2; text-align: center; text-transform: none; letter-spacing: -0.02em; margin: 0 0 8px; }
+.hx { font-family: "Courier New", Courier, monospace; margin-top: 3vh; text-align: left; }
+.site-header .site-nav { font-family: "Courier New", Courier, monospace; }
+.hx .hx-headline { font-family: "Courier New", Courier, monospace; font-size: clamp(1.4rem, 3.4vw, 1.78rem); line-height: 1.2; text-align: center; text-transform: none; letter-spacing: -0.02em; margin: 0 0 8px; }
 .hx .home-sub { text-align: center; margin: 0 0 20px; color: #333; }
 .hx-search { display: flex; align-items: center; gap: 10px; max-width: 620px; margin: 0 auto; border: 1px solid #bbb; border-radius: 999px; padding: 6px 6px 6px 18px; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
 .hx-search svg { flex: none; color: #666; }
@@ -2040,7 +2045,7 @@ details.admin-add > form { margin-top: 8px; max-width: 420px; }
 .hx-search:focus-within { border-color: #000; }
 .hx-search input:focus-visible { outline: 0; }
 .hx-search kbd { border: 1px solid #ccc; border-radius: 4px; padding: 0 7px; color: #777; font-size: 12px; }
-.hx-search button { border: 2px solid #000; border-radius: 999px; background: #000; color: #fff; font: bold 13px var(--hx-mono); padding: 10px 20px; cursor: pointer; }
+.hx-search button { border: 2px solid #000; border-radius: 999px; background: #000; color: #fff; font: bold 13px "Courier New", Courier, monospace; padding: 10px 20px; cursor: pointer; }
 .hx-try { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: 14px 0 0; font-size: 13px; color: #666; }
 .hx-try ul { display: contents; }
 .hx-try li { list-style: none; }
@@ -2049,24 +2054,24 @@ details.admin-add > form { margin-top: 8px; max-width: 420px; }
 .hx-stats { display: grid; grid-template-columns: repeat(4, 1fr); margin: 26px 0 0; border: 1px solid #ddd; border-radius: 8px; background: #f6f6f3; }
 .hx-stats > div { display: flex; flex-direction: column-reverse; align-items: center; padding: 12px 6px; border-left: 1px solid #ddd; }
 .hx-stats > div:first-child { border-left: 0; }
-.hx-stats dd { margin: 0; font: bold 1.15rem var(--hx-mono); }
+.hx-stats dd { margin: 0; font: bold 1.15rem "Courier New", Courier, monospace; }
 .hx-stats dt { font-size: 12px; color: #666; }
 .hx-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #1a8f3c; vertical-align: middle; }
 .hx-asof { font-size: 11px; color: #777; text-align: right; margin: 4px 0 0; }
 .hx-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 34px 0 14px; padding: 0 0 8px; border-bottom: 2px solid #000; scroll-margin-top: 12px; }
-.hx-bar h2 { font: bold 14px var(--hx-mono); letter-spacing: .06em; margin: 0; margin-right: auto; }
+.hx-bar h2 { font: bold 14px "Courier New", Courier, monospace; letter-spacing: .06em; margin: 0; margin-right: auto; }
 .hx-key { font-size: 12px; color: #666; }
 .hx-bar input { font: inherit; font-size: 13px; padding: 5px 10px; border: 1px solid #ccc; border-radius: 4px; width: 200px; }
 .hx .cl-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 28px; margin: 0; }
 .hx .cl-grid .cl-sec { margin: 0 0 22px; }
-.hx .cl-grid .cl-head { display: flex; justify-content: space-between; gap: 8px; font: bold 13px var(--hx-mono); text-transform: uppercase; background: none; border-bottom: 1px solid #ccc; padding: 0 0 4px; margin: 0 0 6px; }
+.hx .cl-grid .cl-head { display: flex; justify-content: space-between; gap: 8px; font: bold 13px "Courier New", Courier, monospace; text-transform: uppercase; background: none; border-bottom: 1px solid #ccc; padding: 0 0 4px; margin: 0 0 6px; }
 .hx .cl-grid .cl-head .hx-n { font-weight: normal; }
 .hx .cl-grid .cl-links { padding: 0; line-height: 1.8; }
 .hx .cl-grid .cl-links li { display: flex; align-items: baseline; gap: 6px; }
 .hx .cl-grid .cl-links a { color: #1a3fb0; }
 .hx-lead { flex: 1 1 12px; border-bottom: 1px dotted #ccc; }
-.hx-n { font: 11px var(--hx-mono); color: #666; white-space: nowrap; }
-.hx-badge { font: bold 9px var(--hx-mono); padding: 1px 4px; border-radius: 3px; white-space: nowrap; }
+.hx-n { font: 11px "Courier New", Courier, monospace; color: #666; white-space: nowrap; }
+.hx-badge { font: bold 9px "Courier New", Courier, monospace; padding: 1px 4px; border-radius: 3px; white-space: nowrap; }
 .hx-new { background: #dff2e3; color: #14692d; }
 .hx-loading { background: #fdf0d5; color: #8a5a00; }
 .hx [hidden] { display: none !important; }
