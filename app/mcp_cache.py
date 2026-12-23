@@ -26,7 +26,7 @@ VERSION = "1"                                   # change when a result's shape c
 HOUR = 3600
 TTL = {"search": 24 * HOUR, "search_dataset": 24 * HOUR, "list_datasets": 24 * HOUR, "list_leaderboards": 24 * HOUR,
        "get_links": 24 * HOUR, "get_person": 6 * HOUR, "get_organization": 6 * HOUR, "get_entity": 6 * HOUR,
-       "follow_the_money": 6 * HOUR, "get_leaderboard": 6 * HOUR, "get_area": 6 * HOUR}
+       "follow_the_money": 6 * HOUR, "find_funders": 6 * HOUR, "get_leaderboard": 6 * HOUR, "get_area": 6 * HOUR}
 UNCHECKED_TTL = 15 * 60                         # a source couldn't be asked: try again soon
 MEMORY_ITEMS = 300
 MAX_BYTES = 2_000_000

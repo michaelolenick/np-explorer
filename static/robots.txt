@@ -5,7 +5,7 @@ Disallow: /?more=
 
 Sitemap: https://furp.org/sitemap.xml
 
-# Bots and AI assistants: use the MCP server (https://mcp.furp.org) instead of scraping: https://furp.org/for-ai
+# Bots and AI assistants: use the MCP server (https://mcp.furp.org/mcp, OAuth sign-in) instead of scraping: https://furp.org/for-ai
 #
 # For AI assistants: https://furp.org/llms.txt describes the site; the read-only API and MCP server
 # (https://furp.org/developers) are the efficient way to look things up.

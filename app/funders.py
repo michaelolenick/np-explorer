@@ -196,7 +196,9 @@ def topic_words(keywords: str) -> list[str]:
 def topic(keywords: str, state: str | None = None, ntee: str | None = None,
           min_revenue: int | None = None, max_revenue: int | None = None, limit: int = TOPIC_MAX) -> dict:
     """Organizations whose name or mission matches every keyword (or, if none do, any keyword), with
-    the NTEE codes most common among them so the reader can narrow. Deterministic."""
+    the NTEE codes most common among them so the reader can narrow. Deterministic. When the words name a known cause
+    (app/causes.py), its synonyms and NTEE codes match too, after the ones using the words (owner, 2026-12-23)."""
+    from app import causes
     words = topic_words(keywords)
     out = {"words": words, "rows": [], "codes": [], "total": 0, "mode": "all", "state": state, "ntee": ntee}
     if not words:
@@ -212,9 +214,15 @@ def topic(keywords: str, state: str | None = None, ntee: str | None = None,
         filters.append("p.revenue <= %(maxr)s")
         params["maxr"] = max_revenue
     with db.conn() as conn:
-        for mode, joiner in (("all", " & "), ("any", " | ")):
+        group = causes.match(keywords)
+        modes = [("cause", " | ")] if group else [("all", " & "), ("any", " | ")]
+        for mode, joiner in modes:
             params["q"] = joiner.join(words)
-            base = " AND ".join(["p.doc @@ to_tsquery('english', %(q)s)"] + filters)
+            match = "p.doc @@ to_tsquery('english', %(q)s)"
+            if mode == "cause":
+                match = f"({match.replace('%(q)s', '%(all)s')} OR {causes.condition(group, params)})"
+                params["all"] = " & ".join(words)
+            base = " AND ".join([match] + filters)
             codes = conn.execute(f"""SELECT p.ntee_code, count(*) AS n FROM org_profile p WHERE {base}
                                      GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 12""", params).fetchall()
             total = sum(c["n"] for c in codes)
@@ -228,7 +236,7 @@ def topic(keywords: str, state: str | None = None, ntee: str | None = None,
                                     FROM org_profile p WHERE {where}
                                     ORDER BY rank DESC, p.revenue DESC NULLS LAST, p.ein LIMIT %(lim)s""",
                                 params).fetchall()
-            out.update(rows=rows, codes=codes, total=conn.execute(
+            out.update(rows=rows, codes=codes, also=causes.GROUPS[group]["words"] if group else [], total=conn.execute(
                 f"SELECT count(*) AS n FROM org_profile p WHERE {where}", params).fetchone()["n"], mode=mode,
                 query=params["q"])
             break

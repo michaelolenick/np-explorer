@@ -128,7 +128,9 @@ def test_mcp_handshake_and_tools():
     assert _rpc("notifications/initialized", i=None).status_code == 202
     tools = {t["name"]: t for t in _rpc("tools/list").json()["result"]["tools"]}
     assert {"search", "get_person", "get_organization", "list_datasets", "search_dataset"} <= set(tools)
-    assert all(t["annotations"]["readOnlyHint"] for t in tools.values())
+    writes = {n for n, t in tools.items() if not t["annotations"]["readOnlyHint"]}
+    assert writes == {"deep_query_estimate", "deep_query_run"}          # they save a plan and start a job
+    assert all(t["annotations"][h] is False for t in tools.values() for h in ("destructiveHint", "openWorldHint"))
     res = _rpc("tools/call", {"name": "get_organization", "arguments": {"organization": "53-0196605"}}).json()["result"]
     assert not res["isError"] and res["structuredContent"]["url"].endswith(f"-{RED_CROSS}")
     assert json.loads(res["content"][0]["text"])["ein"] == "53-0196605"

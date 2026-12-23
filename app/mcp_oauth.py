@@ -15,10 +15,11 @@ import hmac
 import logging
 import os
 import secrets
+from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 from app import accounts, contact, db, mcp_store as store, signups
 from app.config import SITE_URL
@@ -57,6 +58,18 @@ def _resource_doc(resource: str) -> dict:
     return {"resource": resource, "authorization_servers": [BASE], "bearer_methods_supported": ["header"],
             "scopes_supported": ["furp:read"], "resource_name": "FURP public records (free account required)",
             "resource_documentation": f"{SITE_URL}/developers/claude"}
+
+
+OPENAI_CHALLENGE = Path.home() / "furp-config" / "openai-apps-challenge.txt"
+
+
+@router.get("/.well-known/openai-apps-challenge", include_in_schema=False)
+def openai_challenge():
+    """OpenAI's proof that we own this host: the token its plugin portal shows, as plain text (owner, 2026-12-23)."""
+    try:
+        return PlainTextResponse(OPENAI_CHALLENGE.read_text().strip(), headers={"Cache-Control": "no-store"})
+    except OSError:
+        return PlainTextResponse("no token set", status_code=404, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/.well-known/oauth-protected-resource", include_in_schema=False)

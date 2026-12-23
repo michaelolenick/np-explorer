@@ -34,10 +34,14 @@ CORS = {"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POS
         "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, Mcp-Session-Id, Mcp-Protocol-Version",
         "Access-Control-Expose-Headers": "Mcp-Session-Id"}
 INSTRUCTIONS = (oauth.NOTICE + "\n\n" + api.ABOUT + "\n\n" + api.FOR_AI + "\n\n"
-                "Start with `search` (a name, or a keyword with a dataset), then `get_entity` for one record and everything "
-                "cross-linked to it, and `follow_the_money` for grants, donations and fund filings. `ask` answers a "
-                "plain-English question; `deep_query_estimate` then `deep_query_run` handles research questions for "
-                "accounts that have Deep queries on furp.org. HOW TO CITE: every figure is in `figures`, with `source` "
+                "WHICH TOOL. Finding funders, donors, grants or foundations for a cause or a nonprofit (\"find donors for a "
+                "nonprofit for new mothers\", \"who funds groups like ours\"): call `find_funders` first. It finds the "
+                "nonprofits doing the same work and ranks everyone who funds them; don't try to do that with `search`, which "
+                "matches names only. Then `follow_the_money` on a funder's EIN for its individual grants. "
+                "Looking up a named person or organization: `search`, then `get_entity` for the record and everything "
+                "cross-linked to it. A named record in one dataset (lobbying, Form D, patents...): `search_dataset`. "
+                "Rankings: `list_leaderboards`. Other plain-English questions: `ask`. Research over the whole database that no "
+                "other tool answers: `deep_query_estimate` then `deep_query_run`, for accounts that have Deep queries. HOW TO CITE: every figure is in `figures`, with `source` "
                 "(the filing and its date), `furp_url` and `original_url`. Quote a figure only together with its source "
                 "and date, link both URLs, and credit \"Data: furp.org\". A figure marked `held` was not released because "
                 "FURP could not confirm no newer filing exists: say so and link the original; never estimate it. Numbers "
@@ -47,7 +51,8 @@ _RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "
 _DATASET_IDS = [d["id"] for d in api.DATASETS if d["search"]]
 TOOLS = [
     {"name": "search", "title": "Search people and organizations",
-     "description": "Find people and organizations in FURP's cross-referenced public records by name: people on "
+     "description": "Look up a person or organization BY NAME (or EIN). Not for topics or causes: to find funders, donors or "
+                    "foundations for a cause use find_funders. Covers people on "
                     "nonprofit tax returns (officers, directors, key employees), nonprofits (by name or EIN), "
                     "nonprofit contractors and colleges. Returns each match's furp.org URL and its id for get_person "
                     "or get_organization, and `areas`: the counties and cities most of the matches are in, each with "
@@ -147,19 +152,50 @@ TOOLS += [
                     "(CIK), contractor, fec_committee, lda_client and the other kinds listed under get_links.",
      "inputSchema": {"type": "object", "properties": {"kind": _STR, "key": _STR}, "required": ["kind", "key"],
                      "additionalProperties": False}},
+    {"name": "find_funders", "title": "Find funders for a cause, or funders of organizations like X",
+     "description": "Find funders, donors, grants or foundations for a cause or a nonprofit: \"find donors for a "
+                    "nonprofit for new mothers\", \"who funds food banks in Ohio\", \"funders of organizations like X\". It "
+                    "finds the nonprofits doing the same work, traces everyone who gave them grants, and ranks those funders by "
+                    "total given, how recent, and how many grants. Give `cause` (plain words), or `organization` (an EIN or name) "
+                    "for funders of organizations like it, or both. Add `keywords`: 5 to 20 synonyms and phrases such "
+                    "nonprofits use in their name or mission (for new mothers: maternal, postpartum, doula, lactation, newborn...), "
+                    "because a nonprofit is found only by its own words; avoid words so broad they fit any charity (health, "
+                    "children, community). Each funder comes with its EIN, the similar nonprofits it funds, and figures with source "
+                    "and filing date (or held). Up to 100 a page; pass next_offset as offset for more. Community foundations and "
+                    "donor-advised fund sponsors are a separate list: funder_type donor_advised. Next: follow_the_money on a "
+                    "funder's EIN for its individual grants.",
+     "inputSchema": {"type": "object", "properties": {
+         "cause": {"type": "string", "maxLength": 300, "description": "What the nonprofit does and for whom, in plain words."},
+         "organization": {"type": "string", "maxLength": 200, "description": "An EIN, furp.org/org URL or name: funders of nonprofits like it."},
+         "keywords": {"type": "array", "items": {"type": "string", "maxLength": 60}, "maxItems": 40,
+                      "description": "Synonyms and phrases; an organization using any one of them counts as similar."},
+         "ntee_codes": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z][0-9]{2}$"}, "maxItems": 20,
+                        "description": "NTEE codes whose organizations all count as similar (e.g. K31 food banks). Optional."},
+         "state": {"type": "string", "description": "Two-letter code: only funders of similar nonprofits in this state."},
+         "funder_type": {"type": "string", "enum": ["foundations", "donor_advised", "all"],
+                         "description": "foundations (default): private foundations and grantmaking charities."},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Funders per page (default 25)."},
+         "offset": {"type": "integer", "minimum": 0, "description": "next_offset from the page before."}},
+         "additionalProperties": False}},
     {"name": "follow_the_money", "title": "Follow the money",
-     "description": "Money ties for one nonprofit or person. Organization (kind org, key EIN): grants received, grants "
-                    "made and Form D fund filings. Person (kind person, key id): reported nonprofit pay and campaign "
+     "description": "Money ties for ONE nonprofit, foundation or person you already have the id of. Use it on a funder from "
+                    "find_funders to see its individual grants (who, how much, what for). Organization (kind org, key EIN): "
+                    "grants received, grants made and Form D fund filings, newest first, a page at a time (limit, offset). Person (kind person, key id): reported nonprofit pay and campaign "
                     "contributions. Each figure carries its source and filing date, or is marked held.",
-     "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["org", "person"]}, "key": _STR},
+     "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["org", "person"]}, "key": _STR,
+         "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Grants per side (default 25)."},
+         "offset": {"type": "integer", "minimum": 0, "description": "next_offset from the page before."}},
                      "required": ["kind", "key"], "additionalProperties": False}},
     {"name": "ask", "title": "Ask a plain-English question",
      "description": "FURP reads the question, runs the matching search and returns the matching records with their furp.org "
-                    "links. Call get_entity on a result for its figures. Counts against a daily limit.",
+                    "links. For structured questions about FURP's records that no other tool fits; for funders of a cause use "
+                    "find_funders, which takes synonyms, pages and gives figures. Call get_entity on a result for its "
+                    "figures. Counts against a daily limit.",
      "inputSchema": {"type": "object", "properties": {"question": {"type": "string", "maxLength": 300}},
                      "required": ["question"], "additionalProperties": False}},
     {"name": "deep_query_estimate", "title": "Plan a deep query (nothing runs yet)",
-     "description": "For research questions over the whole database (plain English in, fixed query recipes out). Only for "
+     "description": "For research questions over the whole database that the other tools can't answer (plain English in, "
+                    "fixed query recipes out). Not needed to find funders: use find_funders. Only for "
                     "accounts that have Deep queries on furp.org, under the same rules: this returns the plan and its "
                     "estimated cost and time; run it with deep_query_run only after the person agrees.",
      "inputSchema": {"type": "object", "properties": {"question": {"type": "string", "maxLength": 1000}},
@@ -175,6 +211,8 @@ TOOLS += [
 ]
 for _t in TOOLS:
     _t["annotations"] = {"title": _t["title"], **_RO}
+    if _t["name"] in ("deep_query_estimate", "deep_query_run"):     # they save a plan and start a job: not read-only
+        _t["annotations"] |= {"readOnlyHint": False, "idempotentHint": False}
 
 
 class Refused(Exception):
@@ -218,7 +256,8 @@ def _money_trail(a) -> dict:
         ein = api.entity_key("org", key)
         if not ein:
             raise Refused("no such organization; pass an EIN from search")
-        return {"ein": ein, "url": api.url("/org/" + ein), **figures.org_grants(ein), "fund_filings": figures.org_formd(ein)}
+        limit, offset = max(1, min(int(a.get("limit") or 25), 100)), max(0, int(a.get("offset") or 0))
+        return {"ein": ein, "url": api.url("/org/" + ein), **figures.org_grants(ein, limit, offset), "fund_filings": figures.org_formd(ein)}
     cid = api.entity_key("person", key)
     if not cid:
         raise Refused("no such person; pass an id from search")
@@ -226,6 +265,65 @@ def _money_trail(a) -> dict:
     return {"name": base["name"], "url": base["url"], **figures.person_pay(base["id"]),
             "campaign_contributions": figures.person_donations(base["id"]),
             "matching_note": "Contributions are matched to people by name and place; a shared name is not proof."}
+
+
+def _find_funders(a) -> dict:
+    """Funders of a cause, or of organizations like one (app/find_funders.py); figures through the gate."""
+    from app import find_funders as ff, funders, slugs
+    cause = " ".join(str(a.get("cause") or "").split())[:300]
+    keywords = [a["keywords"]] if isinstance(a.get("keywords"), str) else a.get("keywords")
+    codes = tuple(sorted({str(c).strip().upper()[:3] for c in a.get("ntee_codes") or ()}))
+    state = (str(a.get("state") or "").strip().upper()[:2]) or None
+    kind = a.get("funder_type") or "foundations"
+    if kind not in ff.KINDS:
+        raise Refused("funder_type: foundations, donor_advised or all")
+    limit, offset = max(1, min(int(a.get("limit") or 25), 100)), max(0, int(a.get("offset") or 0))
+    ein, like = None, None
+    if a.get("organization"):
+        ein = api.entity_key("org", str(a["organization"]))
+        with db.conn() as conn:
+            like = conn.execute("SELECT ein, name FROM org_profile WHERE ein = %s", (ein,)).fetchone() if ein else None
+        if not like:
+            like, several = funders.resolve_org(str(a["organization"]), state)
+            if several:
+                return {"which_organization": [{"ein": c["ein"], "name": c["name"], "state": c.get("state")} for c in several],
+                        "next": "Several organizations have that name: call again with the EIN."}
+        if not like and not (cause or keywords or codes):
+            raise Refused("No such organization on file. Describe what it does in `cause`, with synonyms in `keywords`.")
+        ein = like["ein"] if like else None
+    if not (cause or ein or ff._clean(keywords) or codes):
+        raise Refused("Give a cause, an organization or keywords.")
+    group = ff.cohort(cause, ff._clean(keywords), codes, state, ein)
+    if not group["eins"]:
+        raise Refused("No nonprofits matched. Add more synonyms in `keywords` (words such nonprofits use in their name or mission).")
+    got = ff.ranked(tuple(group["eins"]), kind)
+    page = got["rows"][offset:offset + limit]
+    grantors = [r["grantor_ein"] for r in page]
+    figs = figures.funder_rows(page, ff.returns(grantors, got["since"]), got["since"]) if page else {}
+    funded = ff.examples(grantors, group["eins"], got["since"]) if page else {}
+    already = set()
+    if ein:
+        with db.conn() as conn:
+            already = {r["grantor_ein"] for r in conn.execute("SELECT grantor_ein FROM org_funders WHERE recipient_ein = %s",
+                                                              (ein,)).fetchall()}
+    rows = [{"rank": offset + i, "name": r["name"], "ein": r["grantor_ein"], "type": ff.LABEL[r["kind"]],
+             "url": api.url(slugs.canonical("org", r["grantor_ein"], r["name"])), "last_grant_tax_year": r["last_year"],
+             "funds_similar": [{"name": x["name"], "ein": x["recipient_ein"]} for x in funded.get(r["grantor_ein"], [])],
+             **({"already_funds": like["name"]} if r["grantor_ein"] in already else {}),
+             "figures": figs.get(r["grantor_ein"])} for i, r in enumerate(page, 1)]
+    more = offset + limit < len(got["rows"])
+    return {"cause": cause or None, **({"organizations_like": like["name"]} if like else {}),
+            "similar_nonprofits_found": len(group["eins"]), "matched_on": group["matched_on"],
+            "funders_found": got["found"], "funders_ranked": len(got["rows"]), "funders": rows,
+            **({"next_offset": offset + limit} if more else {}),
+            "ranking": f"Grants to the similar nonprofits since tax year {got['since']}: half total cash given, a quarter how "
+                       "recent the last grant is, a quarter number of grants (one per nonprofit per year, so matched employee gifts "
+                       "don't count hundreds of times; dollars and counts on a log scale). Goods given in "
+                       "kind are shown, not ranked on.",
+            "note": ("Counts are FURP's, from IRS Form 990 filings. Similar nonprofits are matched by the words in their name and "
+                     "mission; check a funder's grants with follow_the_money before recommending it. "
+                     + (f"{got['donor_advised']} community foundations and donor-advised fund sponsors also gave: "
+                        "funder_type donor_advised." if kind == "foundations" else ""))}
 
 
 def _leaderboard(a) -> dict:
@@ -263,17 +361,18 @@ def _plain_question(a, user) -> dict:
         return {"reading": "not understood as a structured question", "url": link, "try": "search or search_dataset"}
     if intent.get("intent") == "plain":
         return figures.scrub(api.search(question)) | {"url": link}
+    if intent.get("intent") == "funders_of_similar" and not intent.get("describe"):
+        asked = {"organization": intent["org"]} if intent.get("org") else {"cause": question}
+        return {"reading": ask.describe(intent)} | _find_funders({**asked, "state": intent.get("state")}) | {
+            "url": link, "next": "Call find_funders for more pages, synonyms or figures."}
     res = ask.run_page(intent)
     return figures.scrub(api.link(api.plain({"reading": ask.describe(intent), "rows": res.get("rows") or [],
                                              "kind": res.get("kind")}))) | {"url": link}
 
 
 def _deep_user(user) -> None:
-    from app import deep
-    from app import ask
-    if ask.paused():                                  # the owner's pause on model spend covers the connector too
-        if deep.deep_allowed(user):
-            raise Refused("Deep queries are paused on FURP for now.")
+    from app import deep                    # on for the connector while the site's AI pause lasts (owner, 2026-12-23);
+                                            # deep_dollars_day and deep_per_user_day cap the spend
     if not deep.deep_allowed(user):
         raise Refused("Deep queries are for accounts that have them on furp.org (the same rule as the site). "
                       "Email info@furp.org to ask. `ask` and `search` are open to every account.")
@@ -359,6 +458,7 @@ _RUN = {
     "get_organization": lambda a, u: _org(a),
     "get_entity": lambda a, u: _entity(a),
     "follow_the_money": lambda a, u: _money_trail(a),
+    "find_funders": lambda a, u: _find_funders(a),
     "list_datasets": lambda a, u: {"datasets": api.datasets(), "license": api.LICENSE},
     "search_dataset": lambda a, u: figures.scrub(api.dataset_search(a["dataset"], a["query"], a.get("limit") or 10)),
     "list_leaderboards": lambda a, u: api.leaderboards(),

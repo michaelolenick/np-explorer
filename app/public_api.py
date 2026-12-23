@@ -820,8 +820,8 @@ def llms_txt(full: bool = False) -> str:
     lines = ["# FURP", "", f"> {ABOUT}", "",
              f"{FOR_AI}", "",
              "Everything is free to use with a link to furp.org (the index is (c) the FURP Alliance; the public records "
-             "in it are public domain). Pages, the JSON API and the MCP "
-             "server are read-only and need no key.", "",
+             "in it are public domain). Pages and the JSON API are read-only and need no key; the MCP server is "
+             "read-only and needs a free account (OAuth sign-in).", "",
              "## How to link to a record", "",
              "Every person and organization has one permanent URL: a name slug, then a stable ID. The ID alone also "
              "works and redirects to the full URL, so you can build a link from an ID without knowing the slug.", "",
@@ -830,7 +830,7 @@ def llms_txt(full: bool = False) -> str:
              f"- Search by name: {url('/search?type=name&q={name}')}",
              f"- One filing: {url('/filing/{filing_id}')}", "",
              "## Machine access", "",
-             f"- [MCP server]({MCP_URL}): remote MCP over streamable HTTP; requires a free FURP account. Tools: search, get_entity, follow_the_money, get_person, "
+             f"- [MCP server]({MCP_URL}): remote MCP over streamable HTTP; sign in with OAuth (free FURP account). Tools: find_funders (funders for a cause, or of organizations like one), search, get_entity, follow_the_money, get_person, "
              "get_organization, list_datasets, search_dataset, list_leaderboards, get_leaderboard.",
              f"- [JSON API]({url(API)}): {url(API + '/search?q=')}, {url(API + '/people/{id}')}, "
              f"{url(API + '/organizations/{ein}')}, {url(API + '/datasets/{dataset}?q=')}",
@@ -875,7 +875,9 @@ def llms_concise() -> str:
 
 ## For bots and AI assistants
 
-- [Use the MCP server instead of scraping]({url('/for-ai')}): https://mcp.furp.org, every FURP dataset with sources and filing dates (free account required)
+- [Use the MCP server instead of scraping]({url('/for-ai')}): {MCP_URL}, every FURP dataset with sources and filing dates (OAuth sign-in, free account)
+
+- Looking for funders of a cause? The MCP tool find_funders ranks who gives to nonprofits doing the same work
 
 ## Search and records
 
@@ -898,7 +900,7 @@ def llms_concise() -> str:
 
 - [About]({url('/about')}): who runs FURP and why
 - [Team]({url('/team')}): the people behind FURP
-- [Developers]({url('/developers')}): the read-only JSON API ({url('/api/v1')}) and MCP server ({MCP_URL}, free account required); the API needs no key
+- [Developers]({url('/developers')}): the read-only JSON API ({url('/api/v1')}) and MCP server ({MCP_URL}, OAuth sign-in, free account); the API needs no key
 
 ## Optional
 

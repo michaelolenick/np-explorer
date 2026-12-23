@@ -97,18 +97,20 @@ def org_figures(ein: str) -> dict:
             "earlier_years": f"Earlier years are on the page: {api.url('/org/' + ein)}"}
 
 
-def org_grants(ein: str) -> dict:
+def org_grants(ein: str, limit: int = MAX_FIGURE_ROWS, offset: int = 0) -> dict:
     """Grants to and from the organization, each from the grantor's own return."""
     sql = """SELECT l.grantor_ein, l.recipient_ein, l.amount, l.purpose, l.filed_name, f.id AS fid, f.object_id, f.filed_date,
                     f.tax_year, f.org_name AS grantor_name
              FROM grant_links l JOIN filings f ON f.id = l.grantor_filing_id
-             WHERE l.{side} = %s AND NOT coalesce(f.superseded, false) ORDER BY f.tax_year DESC, l.amount DESC NULLS LAST LIMIT %s"""
+             WHERE l.{side} = %s AND NOT coalesce(f.superseded, false) ORDER BY f.tax_year DESC, l.amount DESC NULLS LAST, l.grant_id LIMIT %s OFFSET %s"""
     out = {}
     for side, key in (("recipient_ein", "grants_received"), ("grantor_ein", "grants_made")):
         with db.conn() as conn:
-            found = conn.execute(sql.format(side=side), (ein, MAX_FIGURE_ROWS)).fetchall()
+            found = conn.execute(sql.format(side=side), (ein, limit + 1, offset)).fetchall()
+        if len(found) > limit:
+            out["next_offset"] = offset + limit
         rows = []
-        for g in found:
+        for g in found[:limit]:
             to = g["filed_name"] or g["recipient_ein"]
             row = _990(g["grantor_ein"], {"id": g["fid"], "object_id": g["object_id"], "filed_date": g["filed_date"],
                                           "tax_year": g["tax_year"]},
@@ -119,6 +121,24 @@ def org_grants(ein: str) -> dict:
     out["note"] = ("Only figures from a grantor's latest return are released; older grants are listed without amounts. "
                    f"All years: {api.url('/org/' + ein + '/funders')}")
     return out
+
+
+def funder_rows(rows: list[dict], returns: dict[str, list[dict]], since: int) -> dict[str, dict]:
+    """What each funder (app/find_funders.py) gave to the similar nonprofits, from all its linked returns since `since`.
+    The gate holds a funder's figures when any newer return exists than the ones added up."""
+    out = []
+    for r in rows:
+        used = returns.get(r["grantor_ein"]) or []
+        latest = used[0] if used else {"id": 0, "object_id": None}
+        row = _990(r["grantor_ein"], latest, r["grantor_ein"], cash_given=int(r["total"] or 0), in_kind_given=int(r["in_kind"] or 0) or None,
+                   grants=int(r["n_grants"]), similar_nonprofits_funded=int(r["recipients"]))
+        form = "990-PF" if latest.get("form_type") == "990PF" else "990"
+        years = sorted({f["tax_year"] for f in used})
+        row.update(object_id=[f["object_id"] for f in used], source=f"IRS Form {form}, tax years {years[0]} to {years[-1]}, latest"
+                   if len(years) > 1 else f"IRS Form {form}, tax year {years[0]}" if years else f"IRS Form {form}")
+        out.append(row)
+    got = release(out, ("cash_given", "in_kind_given", "grants", "similar_nonprofits_funded"), _990_CHECK, "IRS Form 990")
+    return {g.pop("label"): g for g in got}
 
 
 def person_pay(cid: int) -> dict:
