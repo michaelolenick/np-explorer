@@ -69,29 +69,32 @@ def build_big_summaries(status=None) -> int:
     on every view."""
     if status:
         status.phase = "big person summaries"
+    from app import paytotals
+    pay = paytotals.year("big.inst")          # each paycheck counted once
     with db.connect() as conn:
         conn.execute("SET work_mem = '256MB'")
         conn.execute("DROP TABLE IF EXISTS person_big_summary_new")
         conn.execute(f"""
             CREATE TABLE person_big_summary_new AS
-            WITH big AS (SELECT id FROM person_clusters WHERE n_filings > {BIG_CLUSTER}),
+            WITH big AS (SELECT id, coalesce(is_institution, false) AS inst FROM person_clusters WHERE n_filings > {BIG_CLUSTER}),
             per_year AS (
                 SELECT m.cluster_id, p.tax_year,
-                       sum(coalesce(p.comp_org, 0)) FILTER (WHERE NOT f.superseded) AS comp_org,
-                       sum(coalesce(p.comp_related, 0)) FILTER (WHERE NOT f.superseded) AS comp_related,
-                       sum(coalesce(p.other_comp, 0)) FILTER (WHERE NOT f.superseded) AS other_comp,
-                       sum(coalesce(p.comp_org, 0) + coalesce(p.comp_related, 0) + coalesce(p.other_comp, 0))
-                           FILTER (WHERE NOT f.superseded) AS total,
-                       count(*) FILTER (WHERE NOT f.superseded) AS n,
-                       count(*) AS n_rows
+                       {pay['comp_org']} AS comp_org, {pay['comp_related']} AS comp_related,
+                       {pay['other_comp']} AS other_comp, {pay['total']} AS total, count(*) AS n
+                FROM big JOIN person_cluster_members m ON m.cluster_id = big.id
+                JOIN people p ON p.id = m.person_id AND NOT p.is_duplicate JOIN filings f ON f.id = p.filing_id
+                WHERE NOT f.superseded GROUP BY m.cluster_id, p.tax_year),
+            per_all AS (
+                SELECT m.cluster_id, p.tax_year, count(*) AS n_rows
                 FROM big JOIN person_cluster_members m ON m.cluster_id = big.id
                 JOIN people p ON p.id = m.person_id AND NOT p.is_duplicate JOIN filings f ON f.id = p.filing_id
                 GROUP BY m.cluster_id, p.tax_year)
-            SELECT cluster_id, sum(n_rows)::bigint AS n_rows,
-                   jsonb_agg(jsonb_build_object('tax_year', tax_year, 'comp_org', comp_org,
-                             'comp_related', comp_related, 'other_comp', other_comp, 'total', total, 'n', n,
-                             'n_rows', n_rows) ORDER BY tax_year DESC NULLS LAST) AS years
-            FROM per_year GROUP BY cluster_id""")
+            SELECT a.cluster_id, sum(n_rows)::bigint AS n_rows,
+                   jsonb_agg(jsonb_build_object('tax_year', a.tax_year, 'comp_org', comp_org,
+                             'comp_related', comp_related, 'other_comp', other_comp, 'total', total, 'n', coalesce(n, 0),
+                             'n_rows', n_rows) ORDER BY a.tax_year DESC NULLS LAST) AS years
+            FROM per_all a LEFT JOIN per_year y ON y.cluster_id = a.cluster_id AND y.tax_year IS NOT DISTINCT FROM a.tax_year
+            GROUP BY a.cluster_id""")
         conn.execute("ALTER TABLE person_big_summary_new ADD PRIMARY KEY (cluster_id)")
         conn.commit()
         conn.execute("SET lock_timeout = '30s'")

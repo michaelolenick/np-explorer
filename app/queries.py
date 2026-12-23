@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 
 import psycopg
 
-from app import address, db
+from app import address, db, paytotals
 from app.names import distinctive, normalize_name, normalize_org, query_tokens
 from app.titles import clean_title
 
@@ -242,14 +242,6 @@ def _add_fund_roles(rows: list[dict]) -> None:
             r["fund_roles"] = by[r["id"]]
 
 
-# One paycheck, many filings: every affiliate of a group lists its shared officers and repeats, as "from related organizations",
-# the pay one of them gave (2026-12-23: 16 Covenant House filings turned $0.5M a year into $8.6M). OWN is what the filer itself paid.
-# A year's pay is the larger of the sum of OWN and the largest single filing (which already includes related pay).
-FULL = "(coalesce(p.comp_org, 0) + coalesce(p.comp_related, 0) + coalesce(p.other_comp, 0))"
-OWN_OTHER = "(CASE WHEN coalesce(p.comp_org, 0) > 0 OR coalesce(p.comp_related, 0) <= 0 THEN coalesce(p.other_comp, 0) ELSE 0 END)"
-OWN = f"(coalesce(p.comp_org, 0) + {OWN_OTHER})"
-
-
 def _add_org_totals(rows: list[dict]) -> None:
     """Per-organization pay for a page of search results, newest organization first.
 
@@ -260,8 +252,8 @@ def _add_org_totals(rows: list[dict]) -> None:
     with db.conn() as conn:
         agg = conn.execute(f"""
             SELECT m.cluster_id, p.ein, (array_agg(coalesce(o.name, f.org_name) ORDER BY p.tax_year DESC NULLS LAST))[1] AS name,
-                   sum({OWN}) FILTER (WHERE NOT f.superseded) AS total,
-                   sum({FULL} - {OWN}) FILTER (WHERE NOT f.superseded) AS related,
+                   sum({paytotals.OWN}) FILTER (WHERE NOT f.superseded) AS total,
+                   sum({paytotals.FULL} - {paytotals.OWN}) FILTER (WHERE NOT f.superseded) AS related,
                    min(p.tax_year) AS first_year, max(p.tax_year) AS last_year
             FROM person_cluster_members m
             JOIN people p ON p.id = m.person_id
@@ -271,8 +263,8 @@ def _add_org_totals(rows: list[dict]) -> None:
             GROUP BY m.cluster_id, p.ein""", (ids,)).fetchall()
         lifetime = {r["cluster_id"]: r["total"] for r in conn.execute(f"""
             SELECT cluster_id, sum(total) AS total FROM (
-                SELECT m.cluster_id, p.tax_year, greatest(sum({OWN}), max({FULL})) AS total
-                FROM person_cluster_members m JOIN people p ON p.id = m.person_id JOIN filings f ON f.id = p.filing_id
+                SELECT m.cluster_id, p.tax_year, {paytotals.year('coalesce(c.is_institution, false)')['total']} AS total
+                FROM person_cluster_members m JOIN person_clusters c ON c.id = m.cluster_id JOIN people p ON p.id = m.person_id JOIN filings f ON f.id = p.filing_id
                 WHERE m.cluster_id = ANY(%s) AND NOT p.is_duplicate AND NOT f.superseded
                 GROUP BY 1, 2) y GROUP BY 1""", (ids,)).fetchall()}
     by_cluster: dict[int, list] = {}
@@ -687,10 +679,10 @@ def person(cluster_id: int, full: bool = True, year: int | None = None, show_all
                 n_rows = sum(y["n_rows"] for y in summary) if summary else conn.execute(
                     "SELECT count(*) FROM person_cluster_members WHERE cluster_id = %(id)s", params).fetchone()["count"]
         # Year and lifetime totals over every row, excluding superseded returns.
+        pay = paytotals.year("true" if c.get("is_institution") else "false")
         totals = [y for y in summary if y["n"]] if summary else conn.execute(f"""
-            SELECT p.tax_year, sum(coalesce(p.comp_org, 0)) AS comp_org,
-                   greatest(sum({OWN}), max({FULL})) - sum({OWN}) AS comp_related, sum({OWN_OTHER}) AS other_comp,
-                   greatest(sum({OWN}), max({FULL})) AS total,
+            SELECT p.tax_year, {pay['comp_org']} AS comp_org, {pay['comp_related']} AS comp_related,
+                   {pay['other_comp']} AS other_comp, {pay['total']} AS total,
                    count(*) AS n
             FROM person_cluster_members m JOIN people p ON p.id = m.person_id JOIN filings f ON f.id = p.filing_id
             WHERE m.cluster_id = %(id)s AND NOT f.superseded AND NOT p.is_duplicate

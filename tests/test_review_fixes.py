@@ -83,3 +83,17 @@ def test_one_paycheck_reported_by_many_affiliates_counts_once():
     assert r["total_comp"] == d["lifetime"]["total"] < 6_000_000
     ch = next(o for o in r["org_totals"] if o["ein"] == "132725416")
     assert ch["total"] == 999436 and all(o["total"] == 0 for o in r["org_totals"] if o["name"] == "COVENANT HOUSE ALASKA")
+
+
+def test_very_large_records_count_each_paycheck_once():
+    """The precomputed totals (loader/search_table.py) and the live ones agree; figures from the filed 990s."""
+    from app import db, queries
+    db.pool.open(wait=True)
+    for cid, year, filed in ((296451, 2024, 5867706 + 75656), (93426, 2025, 685700 + 186235)):      # Northwell; Volunteers of America
+        d = queries.person(cid, full=False)
+        assert d["big"] and d["by_year"][year]["total"] == filed
+        y = d["by_year"][year]
+        assert y["comp_org"] + y["comp_related"] + y["other_comp"] == y["total"]
+        rows = [{"id": cid}]
+        queries._add_org_totals(rows)
+        assert rows[0]["total_comp"] == d["lifetime"]["total"]
