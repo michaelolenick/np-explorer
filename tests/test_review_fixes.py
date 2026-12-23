@@ -35,6 +35,7 @@ def test_interactive_fetch_does_not_sleep_out_a_backoff(tmp_path, monkeypatch):
 def test_a_backup_models_answer_is_used(monkeypatch):
     """First model fails, the backup answers: the visitor gets the backup's reading, not an error."""
     from app import llm_fallback, openai_compat
+    ask._cache.clear()
     monkeypatch.setattr(ask, "search_enabled", lambda: True)
     monkeypatch.setattr(ask, "translate_enabled", lambda: True)
     monkeypatch.setattr(ask, "_shared_get", lambda key: None)
