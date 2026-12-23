@@ -8,6 +8,7 @@ import re
 
 import pytest
 
+from tests import connector
 from app import census, census_map
 from loader import census as lc
 
@@ -290,7 +291,7 @@ def test_api_dataset_endpoint_and_mcp_tool(client):
     assert "IPUMS NHGIS" in d["source"] and "18128" in d["source_url"] + d.get("citation", "")
     r = client.get("/api/v1/datasets")
     assert r.status_code == 200 and any(x["id"] == "census" for x in r.json()["datasets"])
-    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    r = connector.post(client, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     tools = {t["name"] for t in r.json()["result"]["tools"]}
     assert "get_area" in tools
     assert "IPUMS NHGIS" in client.get("/llms-full.txt").text
@@ -303,7 +304,7 @@ def test_api_dataset_endpoint_and_mcp_tool(client):
     assert body["level"] == "county" and body["name"] == "Travis County, TX" and "population" in body["facts"]
     assert body["facts"]["population"]["table"] == "B01003" and body["citation"].startswith("Jonathan Schroeder")
     assert body["url"].endswith("/census/tx/travis-county") and "furp_records" in body
-    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+    r = connector.post(client, json={"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                                   "params": {"name": "get_area", "arguments": {"city": "Austin", "state": "TX"}}})
     res = r.json()["result"]
     assert not res["isError"] and res["structuredContent"]["level"] == "place"

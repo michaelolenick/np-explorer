@@ -115,6 +115,8 @@ def _rpc(method, params=None, i=1):
         mp.setattr(mcp_store, "record", lambda *a: None)
         mp.setattr(mcp_store, "over", lambda *a: False)
         mp.setattr(mcp_store, "overloaded", lambda: False)
+        mp.setattr(mcp.mcp_cache, "get", lambda *a: None)
+        mp.setattr(mcp.mcp_cache, "put", lambda *a: None)
         return client.post("/mcp", json=body, headers={"Accept": "application/json, text/event-stream", "host": "mcp.furp.org"})
 
 

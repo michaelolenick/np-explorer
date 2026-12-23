@@ -21,7 +21,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from app import db, mcp_figures as figures, mcp_oauth as oauth, mcp_store as store, public_api as api
+from app import db, mcp_cache, mcp_figures as figures, mcp_oauth as oauth, mcp_store as store, public_api as api
 from app.config import SITE_URL
 
 log = logging.getLogger("np.mcp")
@@ -386,8 +386,11 @@ def _call(name: str, args: dict, user: dict, client_id: str | None) -> dict:
     t0, status = time.monotonic(), "ok"
     try:
         store.check_call(user["id"])
-        with store.slot():
-            data = api.plain(_RUN[name](args, user))
+        data = mcp_cache.get(name, args)                    # a repeat costs no database work
+        if data is None:
+            with store.slot():
+                data = api.plain(_RUN[name](args, user))
+            mcp_cache.put(name, args, data)
         return {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False, default=str)}],
                 "structuredContent": data, "isError": False}
     except store.Throttled as ex:

@@ -1,0 +1,2 @@
+# Renew popular MCP results when the site is quiet (scripts/mcp_cache_refresh.py). Installed in the crontab of michael on prod.
+17,47 * * * * cd /home/michael/np-explorer && flock -n /home/michael/.mcpcache.lock nice -n 15 sh -c "PYTHONPATH=. .venv/bin/python scripts/mcp_cache_refresh.py" >> /home/michael/mcp_cache.log 2>&1

@@ -10,6 +10,7 @@ import re
 import pytest
 from starlette.testclient import TestClient
 
+from tests import connector
 from app import answer as nl_answer, ask, census, deep
 
 
@@ -219,7 +220,7 @@ def test_census_question_pages(client):
 
 
 def test_api_and_mcp_search_carry_areas(client):
-    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    r = connector.post(client, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     search = next(t for t in r.json()["result"]["tools"] if t["name"] == "search")
     assert "areas" in search["description"]
     assert "areas" in client.get("/developers").text

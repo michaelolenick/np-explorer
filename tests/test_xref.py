@@ -8,6 +8,7 @@ import json
 import pytest
 from starlette.testclient import TestClient
 
+from tests import connector
 from app import main
 from loader import db, xref
 
@@ -145,9 +146,9 @@ def test_api_and_mcp_answer():
         assert x["url"].startswith("http") and x["how"] and x["confidence"] in ("EXACT", "FUZZY", "Fuzzy")
     assert client.get("/api/v1/xlinks", params={"kind": "nope", "key": "1"}).status_code == 404
     assert "/xlinks" in json.dumps(client.get("/api/v1").json()["endpoints"])
-    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"Accept": "application/json"})
+    r = connector.post(client, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"Accept": "application/json"})
     assert "get_links" in [t["name"] for t in r.json()["result"]["tools"]]
-    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+    r = connector.post(client, json={"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                                   "params": {"name": "get_links", "arguments": {"kind": "org", "key": RED_CROSS}}},
                     headers={"Accept": "application/json"})
     res = r.json()["result"]
