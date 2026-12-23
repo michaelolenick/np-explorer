@@ -71,7 +71,7 @@ BOARDS_PERSON_LEVEL = os.environ.get("NP_BOARDS_PERSON_LEVEL", "false").lower() 
 
 # The FURP Collective page (owner, 2026-12-04): countries where FURP collaborators are based. Countries only, no names.
 # To add one, add a line: (country, detail or ""). Shown in this order.
-COLLECTIVE_INTRO = "FURP is built by volunteers and collaborators around the world."
+COLLECTIVE_INTRO = "FURP is built by volunteers and collaborators around the world who share a few beliefs:"
 COLLECTIVE_COUNTRIES = [
     ("United States", "Indiana, Texas"),
     ("Austria", "Vienna"),
