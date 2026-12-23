@@ -41,11 +41,9 @@ def alerts(bad: int, total: int, left: float | None, state: dict, now: dt.dateti
     if total and bad / total > SHARE:
         last = state.get("errors")
         if not last or now - dt.datetime.fromisoformat(last) >= dt.timedelta(hours=REPEAT_HOURS):
-            out.append(("errors", f"FURP ALERT: search is failing. {bad} of {total} plain-English questions failed "
-                                  f"in the last hour ({100 * bad / total:.0f}%)."))
+            out.append(("errors", f"FURP: search is failing: {bad} of {total} questions in the last hour."))
     if left is not None and left <= NEAR_DOLLARS and state.get("key") != now.date().isoformat():
-        out.append(("key", f"FURP ALERT: the OpenRouter key has ${max(left, 0):.2f} left before its limit. "
-                           "Plain-English search stops when it runs out."))
+        out.append(("key", f"FURP: OpenRouter key has ${max(left, 0):.2f} left. Search stops at $0."))
     return out
 
 

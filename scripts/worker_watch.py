@@ -50,6 +50,8 @@ def main() -> int:
     now = time.time()
     detail = f"worker deaths/kills in the last 10 minutes: {n}\n" + "\n".join(f"{u}: HTTP {c}, {s:.1f}s" for u, (c, s) in zip(URLS, probes))
     if bad and now - st.get("alerted", 0) > 1800:
+        from app import emergency
+        emergency.text("slow", "site is down or very slow." if slow else f"{n} app workers died in 10 minutes.", hours=1)
         email("workers dying or pages slow", detail + "\n\nWorkers are replaced automatically; this is a heads-up. See np-worker-kill and np-worker-exit in: journalctl -u np-explorer")
         st["alerted"] = now
         st["open"] = True

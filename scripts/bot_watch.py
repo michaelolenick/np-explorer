@@ -60,7 +60,8 @@ def check() -> None:
     today = dt.date.today().isoformat()
     if n <= limit or state.get("alerted") == today:
         return
-    from app import report
+    from app import emergency, report
+    emergency.text("traffic", f"traffic jump: {n:,} requests last hour (usual busy hour {state['p90']:,}). Nothing changed.", hours=12)
     report.REPORT_TO = TO
     body = (f"Traffic jumped after the Cloudflare bot challenge went off.\n\nLast full hour ({hour}): {n:,} requests.\n"
             f"Before the change: median {state['median']:,} an hour, busy hours (90th percentile) {state['p90']:,}.\n\n"

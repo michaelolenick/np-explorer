@@ -80,6 +80,9 @@ def alert(name: str, level: str, line: str) -> None:
     subject = f"{'CRITICAL' if level == 'crit' else 'Warning'}: {name} is {line}"
     body = (f"{name}: {line}.\n\nBig loads keep adding data; at 100% the database stops accepting writes "
             f"(disk: loads and logs fail). Free space or raise the limit.")
+    if level == "crit":
+        from app import emergency
+        emergency.text(f"space-{name}", f"{name} is {line}.")
     if mailer.notify_owner("Site check", subject, body):
         try:
             mailer.send_digest(status=lambda m: None)
