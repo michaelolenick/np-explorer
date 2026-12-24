@@ -1310,7 +1310,9 @@ def page(board: Board, filters: dict, page_no: int = 1, per_page: int | None = N
     per_page = per_page or board.per_page
     params: dict = {"lim": per_page, "off": (page_no - 1) * per_page}
     where = _where(board, filters, params)
-    with db.conn() as conn:
+    # 15 s, not 5: the count over a million-row board takes just over 5 s when the nightly loads have pushed it out of memory, and
+    # the whole answer was thrown away (2026-12-24).
+    with db.conn(timeout="15s") as conn:
         rows = conn.execute(f"SELECT * FROM {board.view} {where} ORDER BY {_order(board, filters)} "
                             f"LIMIT %(lim)s OFFSET %(off)s", params).fetchall()
         if sort_spec(board, filters.get("sort"), filters.get("dir")):

@@ -208,6 +208,16 @@ def set_store(s) -> None:
     _store, _store_set = s, True
 
 
+def _connection_string() -> str:
+    """The value holds semicolons and .env has no quotes, so a shell that sources .env (". ./.env" in cron) passes on only the first
+    part: every upload and retry from such a job failed (found 2026-12-24). Then the file itself is read."""
+    v = os.environ["FURP_RAW_CONNECTION_STRING"]
+    if "AccountName=" not in v and "BlobEndpoint=" not in v:
+        from dotenv import dotenv_values
+        v = dotenv_values(Path(__file__).resolve().parent.parent / ".env").get("FURP_RAW_CONNECTION_STRING") or v
+    return v
+
+
 def store():
     global _store, _store_set
     if _store_set:
@@ -217,7 +227,7 @@ def store():
     elif os.environ.get("FURP_RAW_DIR"):
         _store = LocalStore(os.environ["FURP_RAW_DIR"])
     elif os.environ.get("FURP_RAW_CONNECTION_STRING"):
-        _store = AzureStore(os.environ["FURP_RAW_CONNECTION_STRING"], CONTAINER)
+        _store = AzureStore(_connection_string(), CONTAINER)
     else:
         _store = None
     _store_set = True
@@ -417,6 +427,9 @@ def archive_file(source: str, path, *, url: str | None = None, name: str | None 
         same = find_same(source, sha256, name)
         if same and same.get("blob") and st.props(same["blob"]) is not None:
             return same                                   # already in the archive with this hash: nothing to upload
+        there = st.props(blob)
+        if there and there.get("tier") == "Archive":          # Azure refuses to overwrite an archived blob: keep both copies
+            blob = rec["blob"] = f"{source}/{day}/{fetched_at:%H%M%S}-{name}"
         prev = index().find(source=source, slot=rec["slot"])
         t0 = time.time()
         rec["version_id"] = st.put_file(blob, path, tier=tier_new, tags=_tags("newest" if tier_new == "Cool" else "archive", source),
@@ -450,6 +463,8 @@ def _supersede(st, prev: list[dict], new: dict, tier_new: str) -> None:
         if r.get("tier") != "Cool" or (r["blob"] == new["blob"] and r.get("version_id") == new.get("version_id")):
             continue
         same = r["blob"] == new["blob"]
+        if not same and str(r["day"]) == str(new["day"]) and r["name"] != new["name"]:
+            continue            # one set of files (exportdockets-1996 ... -2026), not older copies of this one: 2026-12-24
         for b in ((r["blob"],) if same else (r["blob"], r["blob"] + ".manifest.json")):
             try:
                 st.set_tier(b, "Archive", tags=_tags("archive", r["source"]), version_id=r.get("version_id") if same else None)
@@ -750,6 +765,8 @@ def main(argv: list[str]) -> int:
                 if archive_file(r["source"], p, url=r["url"], name=r["name"], dest_name=r["dest_name"], etag=r["etag"],
                                 last_modified=r["last_modified"], fetched_at=r["fetched_at"], kind=r["kind"] or "download"):
                     n += 1
+                    if r["kind"] == "response" and p.name.startswith("tmp") and p.suffix == ".raw":
+                        p.unlink()          # fetch.archive_bytes kept it only for this retry
         print(f"retried: {n} uploaded")
     elif cmd == "check":
         f = index().failures(24)

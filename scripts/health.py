@@ -315,7 +315,7 @@ def check_server() -> list[Check]:
     out.append(Check("email", "The daily insights email went out", bool(sent), "" if sent else "no send logged for today"))
     out += check_loads()
     out += check_signups()
-    out += check_snapshot_age()
+    out += check_snapshot_age() + check_puc_age()
     # LinkedIn: connected, and not about to expire (reconnecting needs the owner: the connect link).
     exp = int(os.environ.get("LINKEDIN_TOKEN_EXPIRES") or 0)
     left = (exp - time.time()) / 86400
@@ -341,6 +341,7 @@ def check_memory() -> list[Check]:
     return [Check("memory", "Server memory", pct >= MIN_MEMORY, f"{pct:.0f}% available", "restart_app", kind="process")]
 
 
+LOADER_FAILED = re.compile(r"^([A-Za-z0-9][\w /+.&-]*?) failed \(exit \d+\)")      # what src() in scripts/nightly.sh writes
 COUNT_LINE = re.compile(r"^\s*\{.*\}\s*$")        # a printed dict/JSON summary line
 
 
@@ -374,6 +375,29 @@ def check_snapshot_age() -> list[Check]:
     except Exception as e:  # noqa: BLE001
         out.append(Check("snapshot age", "Snapshot freshness", False, f"check failed: {type(e).__name__}: {e}", kind="data"))
     return out
+
+
+PUC_MAX_NIGHTS = 2
+
+
+def puc_age_check(loaded: dict[str, float | None]) -> Check:
+    """{state: days since its last load}: the data itself, whatever the log says (the loader used to exit 0 when a state failed)."""
+    old = {s: d for s, d in loaded.items() if d is None or d > PUC_MAX_NIGHTS}
+    nights = max((int(d) for d in old.values() if d is not None), default=0)
+    detail = f"stalled {nights} nights: {', '.join(sorted(old))}" if old else "every state loaded in the last 2 nights"
+    return Check("age puc", "State utility commission dockets", not old, detail, kind="data", urgent=bool(old))
+
+
+def check_puc_age() -> list[Check]:
+    try:
+        import psycopg
+        from app.config import DATABASE_URL
+        with psycopg.connect(DATABASE_URL, connect_timeout=10, autocommit=True) as conn:
+            rows = conn.execute("""SELECT state, (extract(epoch FROM now() - loaded) / 86400)::float FROM puc.sources
+                                   WHERE status <> 'blocked'""").fetchall()
+        return [puc_age_check(dict(rows))]
+    except Exception as e:  # noqa: BLE001
+        return [Check("age puc", "State utility commission dockets", False, f"check failed: {type(e).__name__}: {e}", kind="data")]
 
 
 def check_signups() -> list[Check]:
@@ -440,6 +464,21 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
         missing = sorted({m for line in bad for m in re.findall(r"No such file or directory: '([^']+)'", line)})
         out.append(Check(f"load {key}", f"Nightly load: {name}", not bad, "; ".join(bad[-3:])[:600],
                          "retry_load" if bad else None, (key, cmd, missing), kind="data"))
+    # Every other loader that failed gets its own line and its own count of nights (2026-12-24: they shared one bucket, so SAM one
+    # night and an upload error the next read as one loader stuck for five).
+    named: dict[str, list[str]] = {}
+    for line in run:
+        m = LOADER_FAILED.match(line)
+        if m and line not in claimed and m[1] != "render_static":
+            named.setdefault(m[1], []).append(line)
+    for name, bad in named.items():
+        claimed.update(bad)
+        out.append(Check(f"load {name}", f"Nightly load: {name}", False, "; ".join(bad[-3:])[:600], kind="data"))
+    up = [line for line in run if line.startswith("raw archive upload failed: ")]
+    claimed.update(up)
+    from_ = sorted({line.split(": ", 1)[1].split("/")[0] for line in up})
+    out.append(Check("load raw_archive", "Raw file archive uploads", not up,
+                     f"{len(up)} uploads failed ({', '.join(from_)}), the last: {up[-1][27:][:300]}" if up else "", kind="data"))
     # Errors no load claims (a traceback with no "... failed" line): reported, not retried.
     # A loader's own progress/summary line ({"built": 0, "cached": 25, "failed": 0}) is a count, not an error: "failed": 0 is a pass,
     # and "built: 0, cached: all" means nothing was new (owner, 2026-11-28: the major-companies preload tripped this every night).

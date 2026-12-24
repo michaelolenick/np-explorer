@@ -773,11 +773,19 @@ def rule_parse(question: str) -> dict | None:
     return validate("listed_at", {"name": m["name"].strip(" ,"), "org": re.sub(r"^the\s+", "", m["org"].strip(" ,"), flags=re.I)})
 
 
+# A patent number, with or without US and the kind code, or a bare number that long. Two of these were the failed searches of
+# 2026-12-23: they went to the model while its key was at its limit.
+NUMBER_ONLY = re.compile(r"""^\s*["']?\s*(?:US\s*(?:patent\s*)?(?:no\.?\s*)?)?(?:\d{7,8}|\d{1,2},\d{3},\d{3})\s*(?:[AB]\d)?\s*["']?\s*$""", re.I)
+
+
 def parse(question: str, ip: str, trusted: bool = False) -> dict:
     """Question -> validated intent, with "how" (cache, model, skipped, fallback reason) and timings."""
     t0 = time.monotonic()
     key = normalize(question) + "|" + SCHEMA_VERSION   # a change to the tools makes earlier parses stale
     if is_plain_name(question):
+        _usage(skipped=1)
+        return {"intent": "plain", "how": "skipped", "parse_ms": 0}
+    if NUMBER_ONLY.match(question or ""):              # "US 12692125 B2": the site search opens the patent, no model needed
         _usage(skipped=1)
         return {"intent": "plain", "how": "skipped", "parse_ms": 0}
     ruled = rule_parse(question)

@@ -554,7 +554,7 @@ def archive_bytes(source: str, name: str, data: bytes, *, url: str | None = None
     with tempfile.NamedTemporaryFile(dir=os.environ.get("FURP_RAW_TMP", "/bulk") if os.path.isdir(os.environ.get("FURP_RAW_TMP", "/bulk")) else None,
                                      suffix=".raw", delete=False) as t:
         t.write(data)
-    try:
-        return rawarchive.archive_file(source, t.name, url=url, name=name, dest_name=name, kind="response", status=status)
-    finally:
-        os.unlink(t.name)
+    rec = rawarchive.archive_file(source, t.name, url=url, name=name, dest_name=name, kind="response", status=status)
+    if rec is not None:
+        os.unlink(t.name)            # on a failure the file stays, so the nightly `rawarchive retry` can upload it
+    return rec

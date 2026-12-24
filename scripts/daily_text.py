@@ -30,23 +30,32 @@ RECORDED_FROM = dt.datetime(2026, 12, 23, 18, 0, tzinfo=dt.timezone.utc)   # bef
 
 
 def plain_stuck(body: str, notes: dict, day_of_check: dt.date) -> list[str]:
-    """'UK companies data not updating (4 nights): <what is being done>' for each failing load in the last site check."""
+    """'UK companies stalled 4 nights: <what is being done>' for each failing load or check in the last site check."""
     out, false = [], []
-    for block in re.findall(r"- STUCK, failing (\d+) nights[^\n]*", body) and re.split(r"\n(?=- )", body):
+    for block in re.split(r"\n(?=- )", body):
         m = re.match(r"- STUCK, failing (\d+) nights in a row[^:]*: (.*)", block, re.S)
         if not m:
             continue
-        nights, rest = m.group(1), m.group(2)
-        names = list(dict.fromkeys(re.findall(r"(?:^|[;:] )([a-z0-9 /]+?) failed \(exit", rest)))
-        for n in names or [rest.split("\n")[0][:60]]:
-            note, when = notes.get(n, ["nobody is fixing it yet: tell Claude", None])
+        nights, rest = m.group(1), m.group(2).split("\n")[0]
+        real = re.search(r"\bstalled (\d+) nights", rest)            # the age of the data itself, when the check knows it
+        nights = real.group(1) if real else nights
+        what, _, _ = rest.removeprefix("Nightly load: ").partition(": ")
+        loads = list(dict.fromkeys(re.findall(r"(?:^|[;:] )([A-Za-z0-9 /+.&-]+?) failed \(exit", rest)))
+        if rest.startswith("Nightly load: ") and len(loads) <= 1:
+            items = [(loads[0] if loads else what, NAMES.get(what, what), "stalled")]
+        elif loads:
+            items = [(n, NAMES.get(n, n), "stalled") for n in loads]
+        else:
+            items = [(what, what[:70], "stalled" if real else "failing")]
+        for key, label, word in items:
+            note, when = notes.get(key, ["nobody is fixing it yet: tell Claude", None])
             if when and day_of_check > dt.date.fromisoformat(when) + dt.timedelta(days=1):
                 note = "still failing after the fix: tell Claude"
             if note.startswith("false alarm"):
-                false.append(f"{NAMES.get(n, n)}: {note}")
+                false.append(f"{label}: {note}")
             else:
-                out.append(f"{NAMES.get(n, n)} data not updating {nights} nights, {note}")
-    return out + false          # what is really broken comes first
+                out.append(f"{label} {word} {nights} nights, {note}")
+    return list(dict.fromkeys(out)) + false          # what is really broken comes first
 
 
 def search_counts(conn, start, end) -> tuple[int, int]:

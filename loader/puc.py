@@ -292,8 +292,9 @@ def ensure(conn) -> None:
     conn.commit()
 
 
-def run(states: list[str]) -> None:
-    conn = db.connect()
+def run(states: list[str]) -> list[str]:
+    """The states that failed: any makes the command exit 1, so the nightly log and the owner's text say so."""
+    conn, bad = db.connect(), []
     ensure(conn)
     for st in states:
         try:
@@ -302,7 +303,9 @@ def run(states: list[str]) -> None:
             print(st.upper(), "dockets", n, flush=True)
         except Exception as e:  # noqa: BLE001 - one state failing must not stop the others
             conn.rollback()
-            print(st.upper(), "FAILED", str(e)[:300], flush=True)
+            bad.append(st.upper())
+            print(f"{st.upper()} error: {type(e).__name__}: {str(e)[:300]}", file=sys.stderr, flush=True)
+    return bad
 
 
 def status() -> None:
@@ -316,6 +319,6 @@ def status() -> None:
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     if cmd in ("run", "nightly"):
-        run([s.lower() for s in sys.argv[2:]] or list(LOADERS))
+        sys.exit(1 if run([s.lower() for s in sys.argv[2:]] or list(LOADERS)) else 0)
     else:
         status()

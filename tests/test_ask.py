@@ -138,3 +138,12 @@ def test_shared_cache_stores_a_hash_not_the_text(monkeypatch):
     # _shared_put gets the normalized text and hashes it before writing; check the hashing itself:
     import hashlib
     assert len(hashlib.sha256(key.encode()).hexdigest()) == 64
+
+
+def test_a_patent_number_never_needs_the_model():
+    """The two failed searches of 2026-12-23."""
+    from app import ask
+    for q in ("US 12692125 B2", "US12692125B2", "12,692,125", '"13270465"'):
+        assert ask.parse(q, "1.2.3.4")["intent"] == "plain", q
+    for q in ("patents 2023", "12-3456789", "501c3", "Boeing 12692125 patents"):
+        assert not ask.NUMBER_ONLY.match(q), q

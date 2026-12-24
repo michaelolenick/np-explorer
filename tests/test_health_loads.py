@@ -32,3 +32,18 @@ def test_urgent_check_leads_as_stuck_from_night_one():
     bad = health.Check("signup welcome", "no welcome", False, "3 of 3", kind="data", urgent=True)
     subject, text = health.report([ok, bad], {}, [ok, bad], history={})
     assert "STUCK" in subject and "STUCK (urgent" in text
+
+
+def test_each_failed_loader_has_its_own_line(tmp_path):
+    log = tmp_path / "nightly.log"
+    log.write_text("\n".join([health.NIGHTLY_MARK + "2026-12-24 07:30 UTC ===", "cms care compare failed (exit 1): boom", "sam failed (exit 1): ",
+                              "raw archive upload failed: puc_tx/2026-12-23/exportdockets-1998.xlsx: ResourceExistsError: refused"]) + "\n")
+    bad = {c.key: c for c in health.check_loads(log) if not c.ok and c.key.startswith("load ")}
+    assert set(bad) == {"load cms care compare", "load sam", "load raw_archive"}
+    assert "1 uploads failed (puc_tx)" in bad["load raw_archive"].detail
+
+
+def test_puc_age_says_stalled_n_nights():
+    assert health.puc_age_check({"TX": 0.2, "FL": 1.1}).ok
+    c = health.puc_age_check({"TX": 5.3, "FL": 0.1})
+    assert not c.ok and c.urgent and c.detail == "stalled 5 nights: TX"

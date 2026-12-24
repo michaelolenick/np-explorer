@@ -279,3 +279,55 @@ def test_interactive_request_fails_fast_when_host_is_busy(srv):
     Handler.fail_first = 1
     with pytest.raises(fetch.FetchError):      # one try, no backoff
         fetch.get(srv.base + "/x", crawl=False, interactive=True)
+
+
+@pytest.fixture
+def box(monkeypatch, tmp_path):
+    """A store that, like Azure, refuses to overwrite an archived file."""
+    class Strict(rawarchive.LocalStore):
+        def put_file(self, blob, src, **kw):
+            if (self.props(blob) or {}).get("tier") == "Archive":
+                raise RuntimeError("BlobArchived: This operation is not permitted on an archived blob.")
+            return super().put_file(blob, src, **kw)
+    st = Strict(tmp_path / "c")
+    monkeypatch.setattr(rawarchive, "_store", st)
+    monkeypatch.setattr(rawarchive, "_store_set", True)
+    monkeypatch.setattr(rawarchive, "_index", rawarchive.MemoryIndex())
+    monkeypatch.setenv("FURP_RAW_TMP", str(tmp_path))
+    return st
+
+
+def test_a_set_of_yearly_files_is_not_versions_of_one_file(box):
+    """2026-12-23: exportdockets-1996 ... -2026 each pushed the one before into Archive, and the day's second run was refused 31 times."""
+    for y in (2024, 2025, 2026):
+        fetch.archive_bytes("puc_tx", f"exportdockets-{y}.xlsx", f"first {y}".encode())
+    assert {t for b, _, t in box.list("puc_tx/2") if "manifest" not in b} == {"Cool"}
+    for y in (2024, 2025, 2026):
+        assert fetch.archive_bytes("puc_tx", f"exportdockets-{y}.xlsx", f"second {y}".encode())["status"] == "ok"
+    assert rawarchive.index().failures(24) == []
+
+
+def test_an_archived_copy_of_today_is_kept_beside_the_new_one(box):
+    a = fetch.archive_bytes("s", "x.json", b"one")
+    box.set_tier(a["blob"], "Archive")
+    b = fetch.archive_bytes("s", "x.json", b"two")
+    assert b["blob"] != a["blob"] and box.get_bytes(a["blob"]) == b"one" and box.get_bytes(b["blob"]) == b"two"
+
+
+def test_a_failed_response_upload_keeps_its_file_and_retry_sends_it(box, monkeypatch):
+    real = box.put_file
+    monkeypatch.setattr(box, "put_file", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    assert fetch.archive_bytes("s", "y.json", b"data") is None
+    kept = rawarchive.index().failures(24)[0]["local_path"]
+    assert open(kept, "rb").read() == b"data"
+    monkeypatch.setattr(box, "put_file", real)
+    rawarchive.main(["retry"])
+    assert rawarchive.index().failures(24) == [] and not os.path.exists(kept)
+
+
+def test_a_connection_string_cut_by_the_shell_is_read_from_the_file(monkeypatch):
+    import dotenv
+    whole = "DefaultEndpointsProtocol=https;AccountName=a;AccountKey=k"
+    monkeypatch.setattr(dotenv, "dotenv_values", lambda p: {"FURP_RAW_CONNECTION_STRING": whole})
+    monkeypatch.setenv("FURP_RAW_CONNECTION_STRING", "DefaultEndpointsProtocol=https")
+    assert rawarchive._connection_string() == whole
