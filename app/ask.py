@@ -111,7 +111,7 @@ TOOLS = [
                                            "optionally only rows whose name contains a word or name.",
      "input_schema": {"type": "object", "properties": {
          "board": {"type": "string", "enum": [b.slug for b in boards.visible()]}, "year": _YEAR,
-         "state": _STATE, "name": {"type": "string", "description": "Only rows whose name contains this"}},
+         "state": _STATE, "name": {"type": "string", "description": "Only rows whose name contains this: a proper name or a real kind of organization (universities, hospitals). Never filler (companies, nonprofits, charities, money, the most)"}},
          "required": ["board"]}},
     {"name": "funders_of", "description": "Who funds, gave money to, or gave grants to one organization (foundations, "
                                         "donor-advised fund sponsors, other charities).",
@@ -132,6 +132,7 @@ TOOLS = [
                                                        "max_revenue": {"type": "integer"},
                                                        "area_measure": {"type": "string", "enum": CENSUS_MEASURES,
                                                                         "description": "Rank the organizations by this census measure of their county: food banks in the poorest counties -> poverty_rate; charities in the richest counties -> median_hh_income; shelters in counties with the most immigrants -> foreign_born_share"},
+                                                       "sort": {"type": "string", "enum": ["revenue"], "description": "revenue: the largest first (biggest budgets, most revenue, largest)"},
                                                        "area_lowest_first": {"type": "boolean", "description": "Lowest value first (richest counties by poverty rate: true)"}},
                       "required": ["keywords"]}},
     {"name": "university_pay", "description": "Pay on public college and university payrolls (state and university "
@@ -183,7 +184,7 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {
          "firm": {"type": "string", "description": "The recalling firm or brand, as written"}, "state": _STATE,
          "classification": {"type": "string", "enum": ["Class I", "Class II", "Class III"]}, "year": _YEAR,
-         "reason": {"type": "string", "description": "A word or two from the reason, e.g. listeria"}}}},
+         "reason": {"type": "string", "description": "A word or two from the reason, e.g. listeria; \"meat poultry\" for meat and poultry recalls"}}}},
     {"name": "buybacks", "description": "One public company's share buybacks (stock repurchases) and its insiders' "
                                      "stock sales: buyback spending by year and quarter, against profits, and insider "
                                      "sales during buybacks or right after a buyback announcement. Use for questions "
@@ -309,7 +310,15 @@ SYSTEM = (
     "latest monthly unemployment rate, per capita personal income, population, house price index and GDP by county "
     "and state, with their trends, come with every place answer, so a question about a place's current "
     "unemployment, its economy, its per capita personal income or its house prices is census_area too (measure "
-    "unemployment_rate, per_capita_income or median_home_value)."
+    "unemployment_rate, per_capita_income or median_home_value). "
+    # Owner, 2026-12-24: the misses of the first 50 questions on the new model.
+    "Examples. \"Which hospitals have the biggest budgets?\" -> orgs_in_topic keywords hospitals, sort revenue (budgets, revenue and size "
+    "are about organizations, never top_paid, which is people's pay). \"Show recent meat and poultry recalls\" -> food_recalls reason "
+    "\"meat poultry\". \"Which companies get the most federal contracts?\" -> leaderboard fed-top-recipients, no name "
+    "(fed-nonprofit-contracts only when the text says nonprofits or charities). \"Which universities get the most federal awards?\" -> "
+    "leaderboard fed-top-recipients, name universities (a kind of organization that narrows the list is kept as the name; filler such as "
+    "companies, nonprofits, law firms, large, money is not, nor is a job title). \"Which university presidents are paid the most?\" -> top_paid scope ntee, ntee higher_ed, title_contains president. \"Which companies recently filed to go public?\" -> unknown (the ipo boards rank registrations, none lists the newest). \"Which charities spend the most on fundraising?\" -> leaderboard "
+    "fundraising-expenses (event-spending only for galas, parties, dinners and other events)."
 )
 
 
@@ -387,6 +396,22 @@ def _money(v):
     return v if isinstance(v, int) and not isinstance(v, bool) and 0 < v <= 10**12 else None
 
 
+# A leaderboard's name box matches words inside names, and names say University, not universities.
+_KINDS = {"universities": "university", "colleges": "college", "hospitals": "hospital", "museums": "museum", "churches": "church",
+          "schools": "school", "libraries": "library", "banks": "bank", "airports": "airport", "zoos": "zoo", "ymcas": "ymca",
+          "laboratories": "laborator", "orchestras": "orchestra", "credit unions": "credit union"}
+_FILLER = set("""a an all and any big biggest charities charity companies company corporations corporation donor donors firm firms for from
+giving group groups highest in large law lobbying lobbyists largest money most nonprofit nonprofits of or organization organizations people politician politicians
+recent the their tied to top with""".split())
+
+
+def board_name(name: str | None) -> str | None:
+    """Real filters stay ("universities"); a name made only of filler ("tied", "companies") is dropped (owner, 2026-12-24)."""
+    if not name or all(w in _FILLER for w in re.findall(r"[a-z0-9']+", name.lower())):
+        return None
+    return _KINDS.get(name.lower().strip(), name)
+
+
 def validate(tool: str, args) -> dict:
     """Check a model reply against the schema; anything off becomes unknown."""
     if not isinstance(args, dict):
@@ -461,7 +486,8 @@ def validate(tool: str, args) -> dict:
         return {"intent": tool, "keywords": kw, "state": _state(a.get("state")),
                 "min_revenue": _money(a.get("min_revenue")), "max_revenue": _money(a.get("max_revenue")),
                 "area_measure": a.get("area_measure") if a.get("area_measure") in CENSUS_MEASURES else None,
-                "area_lowest_first": a.get("area_lowest_first") is True} \
+                "area_lowest_first": a.get("area_lowest_first") is True,
+                **({"sort": "revenue"} if a.get("sort") == "revenue" else {})} \
             if kw else _unknown()
     if tool == "university_pay":
         out = {"intent": tool, "institution": _str(a.get("institution")), "state": _state(a.get("state")),
@@ -521,7 +547,7 @@ def validate(tool: str, args) -> dict:
     if tool == "leaderboard":
         b = boards.get(a.get("board") or "") if isinstance(a.get("board"), str) else None
         return {"intent": tool, "board": b.slug, "year": _year(a.get("year")), "state": _state(a.get("state")),
-                "name": (_str(a.get("name"), 80) if b.search else None)} if b else _unknown()
+                "name": (board_name(_str(a.get("name"), 80)) if b.search else None)} if b else _unknown()
     out = _unknown(_str(a.get("reason"), 200) or "unclear")
     for k in ("understood", "unsupported", "suggestion"):
         v = _str(a.get(k), 200)
@@ -1133,7 +1159,8 @@ def _funding(intent: dict) -> dict:
         return {"kind": "funders_like", "org": org, "like": like, "total": len(like["rows"]),
                 "url": f"/org/{ein}/funders-like"}
     kw = intent.get("keywords")
-    t = funders.topic(kw, intent.get("state"), None, intent.get("min_revenue"), intent.get("max_revenue"))
+    t = funders.topic(kw, intent.get("state"), None, intent.get("min_revenue"), intent.get("max_revenue"),
+                      by_revenue=intent.get("sort") == "revenue")
     if not t["rows"]:
         return {"kind": "none"}
     tf = funders.topic_funders(kw, intent.get("state"))["rows"] if i == "funders_of_similar" else None
@@ -1533,6 +1560,8 @@ def describe(intent: dict) -> str:
             from app import census as _census
             size += (f", ranked by their county's {_census.MEASURE_INFO[intent['area_measure']]['label'].lower()}"
                      f" ({'lowest' if intent.get('area_lowest_first') else 'highest'} first)")
+        if intent.get("sort") == "revenue" and not intent.get("area_measure"):
+            size += ", largest revenue first"
         return f"organizations working on {intent['keywords']}{st}{size}"
     if i == "university_pay":
         at = f" at “{intent['institution']}”" if intent.get("institution") else ""

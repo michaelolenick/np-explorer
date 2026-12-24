@@ -209,6 +209,12 @@ def _dragon_hoard() -> str:
     return _ranked(inner, "value DESC, reserves DESC, filing_id")
 
 
+def _fundraising_expenses() -> str:
+    inner = _org_board("f.fundraising_expenses", "f.form_type = '990' AND f.fundraising_expenses > 0",
+                       ", f.contributions, f.total_expenses")
+    return _ranked_by_org(inner, "value DESC, tax_year DESC, filing_id")
+
+
 def _expensive_dollar() -> str:
     inner = _org_board(
         "round(f.fundraising_expenses::numeric / f.contributions, 3)",
@@ -795,6 +801,15 @@ def _boards() -> list[Board]:
               ["Endowments, reserves for buildings and restricted gifts are often legitimate and sometimes "
                "required. Net assets include buildings and other things that aren't cash."],
               featured=True),
+        Board("fundraising-expenses", "Most spent on fundraising", "The Big Ask",
+              "What organizations spent to raise money: staff, mailings, ads, outside fundraisers.",
+              f"Total fundraising expenses (Form 990 Part I line 16b, Part IX column D). Form 990 only. One row per organization: its "
+              f"biggest year. {s}.",
+              _fundraising_expenses(), Column("value", "Fundraising expenses", "money"),
+              [Column("contributions", "Contributions", "money"), Column("total_expenses", "Total expenses", "money")],
+              ["Direct costs of events (venue, food, entertainment) are reported separately, on Schedule G: see Most spent on "
+               "fundraising events. Organizations decide how to split costs between fundraising, programs and management."],
+              per_org=True, search=True, forms=("990",)),
         Board("expensive-dollar", "Fundraising cost per dollar raised", "The Most Expensive Dollar",
               "What it cost to raise each dollar of contributions.",
               f"Cost = total fundraising expenses (Form 990 Part I line 16b, Part IX column D) / contributions, "

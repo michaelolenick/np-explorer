@@ -194,7 +194,7 @@ def topic_words(keywords: str) -> list[str]:
 
 @ttl_lru()
 def topic(keywords: str, state: str | None = None, ntee: str | None = None,
-          min_revenue: int | None = None, max_revenue: int | None = None, limit: int = TOPIC_MAX) -> dict:
+          min_revenue: int | None = None, max_revenue: int | None = None, limit: int = TOPIC_MAX, by_revenue: bool = False) -> dict:
     """Organizations whose name or mission matches every keyword (or, if none do, any keyword), with
     the NTEE codes most common among them so the reader can narrow. Deterministic. When the words name a known cause
     (app/causes.py), its synonyms and NTEE codes match too, after the ones using the words (owner, 2026-12-23)."""
@@ -234,7 +234,7 @@ def topic(keywords: str, state: str | None = None, ntee: str | None = None,
             rows = conn.execute(f"""SELECT p.ein, p.name, p.state, p.ntee_code, p.revenue, p.expenses, p.top_title,
                                            p.top_pay, p.latest_year, ts_rank(p.doc, to_tsquery('english', %(q)s)) AS rank
                                     FROM org_profile p WHERE {where}
-                                    ORDER BY rank DESC, p.revenue DESC NULLS LAST, p.ein LIMIT %(lim)s""",
+                                    ORDER BY {"" if by_revenue else "rank DESC, "}p.revenue DESC NULLS LAST, p.ein LIMIT %(lim)s""",
                                 params).fetchall()
             out.update(rows=rows, codes=codes, also=causes.GROUPS[group]["words"] if group else [], total=conn.execute(
                 f"SELECT count(*) AS n FROM org_profile p WHERE {where}", params).fetchone()["n"], mode=mode,

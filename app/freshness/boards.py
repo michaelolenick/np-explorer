@@ -275,7 +275,7 @@ FEC = rel("fec")
 CENSUS = rel("census_acs")
 
 SPECS: dict[str, Spec] = {
-    **_same(ONE_990, "top-paid", *EVENTS, "top-vendors", "dragon-hoard", "expensive-dollar", "small-org-big-check",
+    **_same(ONE_990, "top-paid", *EVENTS, "top-vendors", "dragon-hoard", "expensive-dollar", "fundraising-expenses", "small-org-big-check",
             "phantom-staff", "insider-loans", "contractor-insiders", "family-plan"),
     "daf-sponsors": DAF, "biggest-swings": SWINGS, "lookalikes": LOOKALIKES, "shared-vendors": SHARED_VENDORS,
     "hugging-the-floor": FLOOR, "funding-loops": LOOPS, "revolving-door": REVOLVING,

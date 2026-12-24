@@ -147,3 +147,11 @@ def test_a_patent_number_never_needs_the_model():
         assert ask.parse(q, "1.2.3.4")["intent"] == "plain", q
     for q in ("patents 2023", "12-3456789", "501c3", "Boeing 12692125 patents"):
         assert not ask.NUMBER_ONLY.match(q), q
+
+
+def test_a_written_patent_number_opens_the_patent(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main, patents
+    monkeypatch.setattr(patents, "search", lambda q: {"patent": {"patent_id": "12692125"}, "assignees": [], "inventors": []})
+    r = TestClient(main.app).get("/search", params={"q": "US 12692125 B2"}, follow_redirects=False)      # no "with": that closes the shared pool
+    assert r.status_code == 302 and r.headers["location"] == "/patent/12692125"

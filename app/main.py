@@ -25,7 +25,7 @@ from app import affiliation, analytics, ask, boards, colleges, contact, db, drea
 from app import cite, csvfoot  # source credit: Cite this panel, CSV footers
 from app.cache import ttl_lru
 from app.config import BETA, GA_MEASUREMENT_ID, CORRECTIONS_EMAIL, GITHUB_URL, INFO_EMAIL, ROOT, SITE_URL, SUPPORT_EMAIL
-from app import alliance
+from app import alliance, plain_words
 from app import event_spending
 from app.fmt import FILTERS, current_year, propublica_filing
 from app.names import normalize_org
@@ -622,6 +622,10 @@ def search(request: Request, q: str = "", type: str = "ask", page: int = Query(1
         nl_note = parsed.get("reason") if parsed.get("intent") == "unknown" and parsed.get("how") != "skipped" else None
         type = "name"
     nl_note = nl_note or request.query_params.get("note") or None
+    asked, ai_boards = q, []
+    if nl_note in plain_words.AI_OUT and q:               # no AI answer: search the name in the question instead (owner, 2026-12-24)
+        ai_boards = plain_words.leaderboards(q) if page == 1 else []
+        q = plain_words.subject(q)[:MAX_QUERY]
     place = place_filters(request)
     if not q and not (type in ("firm", "daf") and any(place.values())):   # a place or a category alone lists firms
         return RedirectResponse("/", status_code=302)
@@ -648,6 +652,7 @@ def search(request: Request, q: str = "", type: str = "ask", page: int = Query(1
         return render(request, "search_firms.html", q=q, page=page, search_type=type, place=place, **firms,
                       page_url=lambda p: "/search?" + urlencode({**keep, "page": p}))
     ctx = search_results(request, q, page, chosen, nl_note)
+    ctx["ai_boards"] = ai_boards
     ctx["docs"] = _space_docs.search_for_request(request, q)      # documents from the FURP space (per viewer: never cached)
     try:        # the places behind the results (app/census.py; owner, 2026-11-13): never fails the page
         ctx["places"] = census_mod.places_for_search(q, ctx) if page == 1 else None
@@ -656,7 +661,7 @@ def search(request: Request, q: str = "", type: str = "ask", page: int = Query(1
         ctx["places"] = None
     if counted:
         fell_back = bool(nl_parsed) and nl_parsed.get("intent") != "plain"
-        analytics.search(request, q, "nl" if fell_back else "plain" if chosen == "ask" else "name",
+        analytics.search(request, asked, "nl" if fell_back else "plain" if chosen == "ask" else "name",
                          intent=nl_parsed.get("intent") if fell_back else None,
                          results=ctx["people"]["total"] + len(ctx["orgs"]) + len(ctx["contractors"]) + len(ctx["institutions"]),
                          fallback=fell_back, reason=nl_parsed.get("reason") if fell_back else None,
@@ -811,7 +816,7 @@ def board_page(request: Request, slug: str, page: int = Query(1, ge=1)):
 
 NL_EXAMPLES = NL_EXAMPLES_HOME
 NL_FIELDS = {"intent", "name", "state", "city", "daf_only", "person_a", "person_b", "org", "topic", "scope", "keywords",
-             "ntee", "year", "title_contains", "limit", "board", "per_person", "include_related",
+             "ntee", "year", "title_contains", "limit", "board", "per_person", "include_related", "sort",
              "institution", "sport", "head_only", "metrics", "year_from", "year_to", "yoy", "cumulative",
              "condition", "metric_a", "metric_b", "threshold", "percent", "describe"}
 
@@ -888,17 +893,25 @@ def nl_search(request: Request, q: str, structured: bool = False):
         openrouter_gate.human.set(openrouter_gate.looks_human(request))   # OpenRouter backup: people only
         openrouter_gate.ai_ok.set(openrouter_gate.client_may_use_ai(request))   # no AI call for crawlers or clients without JavaScript
         parsed = ask.parse(q, _client_ip(request))
+    if parsed["intent"] == "plain" and not structured and ask.NUMBER_ONLY.match(q) and re.search(r"US|[AB]\d", q, re.I):
+        # Written as a patent number ("US 12692125 B2"): the patent itself, not a page of similar names (2026-12-24). A bare number
+        # may be something else, so it keeps the results page, where the patent is listed.
+        from app import patents as patmod
+        pat = patmod.search(q.strip(" \"'"))["patent"]
+        if pat:
+            analytics.search(request, q, "plain", results=1, ms=(time.monotonic() - t0) * 1000)
+            return RedirectResponse(f"/patent/{pat['patent_id']}", status_code=302), parsed
     if parsed["intent"] == "documents" and not structured:
         # Uploaded documents are per reader (marks), so never through the shared result cache (owner, 2026-11-12).
         from app import documents_search
         return documents_search.respond(request, q, parsed, t0), parsed
-    if parsed["intent"] == "unknown" and (parsed.get("suggestion") or parsed.get("error")) and not structured:
+    if parsed["intent"] == "unknown" and parsed.get("suggestion") and not parsed.get("error") and not structured:
         # The model read the question but no search fits: say so and offer the closest one, rather than run the
         # words as a name search and show unrelated results.
         ask.record((time.monotonic() - t0) * 1000, parsed)
         # recorded since 2026-12-23: this page skipped the count, so failed searches never showed in any report
         analytics.search(request, q, "nl", intent="unknown", fallback=True,
-                         reason=(parsed.get("reason") or "error") if parsed.get("error") else "no-fit",
+                         reason="no-fit",
                          ms=(time.monotonic() - t0) * 1000)
         return render(request, "search_nl.html", q=q, intent=parsed, result={"kind": "unsupported", "total": 0}, cols=[], sort_note=None,
                       reading=parsed.get("understood") or "your question", edit_url=ask.edit_url, categories=[],
@@ -917,6 +930,8 @@ def nl_search(request: Request, q: str, structured: bool = False):
             return RedirectResponse(f"/s1/{mj['cik']}?" + urlencode({"topic": "peers", "q": q}), status_code=302), parsed
     if parsed["intent"] in ("plain", "unknown"):
         ask.record((time.monotonic() - t0) * 1000, parsed)
+        if parsed.get("error") and parsed.get("reason") not in plain_words.AI_OUT:     # "HTTP 503" and the like: the plain search runs
+            parsed = {**parsed, "reason": "unavailable"}
         return None, parsed
     pg = (request.query_params.get("page") or "1").strip()
     page = min(ask.MAX_PAGE, max(1, int(pg))) if pg.isdigit() else 1

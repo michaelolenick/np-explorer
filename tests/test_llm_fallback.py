@@ -197,12 +197,13 @@ def test_planner_shows_the_last_real_error_when_every_model_fails(monkeypatch):
         _cleanup()
 
 
-def test_ask_page_shows_the_error_box_not_a_suggestion(client, monkeypatch):
+def test_ask_page_runs_the_plain_search_when_the_reader_fails(client, monkeypatch):
+    """Results, never an error page, when the key is out or the model errors (owner, 2026-12-24; was an error box)."""
     monkeypatch.setattr(ask, "parse", lambda q, ip, trusted=False: {"intent": "unknown", "reason": "HTTP 503", "how": "fallback",
                                                                      "error": "test/two: HTTP 500 upstream down"})
     r = client.get("/ask?q=tell+me+about+the+court+case+i+just+uploaded")
     assert r.status_code == 200 and 'class="wide contained"' in r.text
-    assert "could not run this request" in r.text and "test/two: HTTP 500 upstream down" in r.text
+    assert "this is a plain search for" in r.text and "could not run this request" not in r.text
     assert "Closest search we can run" not in r.text
 
 

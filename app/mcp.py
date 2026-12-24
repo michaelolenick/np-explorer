@@ -356,7 +356,11 @@ def _plain_question(a, user) -> dict:
     intent = ask.parse(question, f"mcp-{user['id']}")
     link = api.url("/search?q=" + __import__("urllib.parse").parse.quote(question))
     if intent.get("intent") == "unknown" and intent.get("how") == "fallback":
-        return {"reading": "FURP's question reader is unavailable right now", "url": link, "try": "search or search_dataset"}
+        from app import plain_words
+        name = plain_words.subject(question)          # no AI answer: plain search results, not an error (owner, 2026-12-24)
+        return figures.scrub(api.search(name)) | {"reading": f"FURP's question reader is unavailable right now; plain search for: {name}",
+                                                  "url": link, "leaderboards": plain_words.leaderboards(question),
+                                                  "try": "find_funders, search or search_dataset"}
     if intent.get("intent") in ("unknown", "documents"):
         return {"reading": "not understood as a structured question", "url": link, "try": "search or search_dataset"}
     if intent.get("intent") == "plain":

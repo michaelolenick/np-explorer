@@ -4,6 +4,7 @@ Shown only where RECALLS_PUBLIC=1."""
 
 from __future__ import annotations
 
+import re
 import os
 import sys
 
@@ -109,7 +110,9 @@ def search(q: str = "", state: str | None = None, classification: str | None = N
     if year:
         where.append("extract(year FROM r.recall_initiation_date) = %(yr)s")
         params["yr"] = year
-    if reason:
+    if reason and set(re.findall(r"[a-z]+", reason.lower())) - {"and", "or"} == {"meat", "poultry"}:
+        where.append("r.source = 'fsis'")            # USDA FSIS recalls are the meat and poultry ones; no reason says both words
+    elif reason:
         where.append("r.reason_for_recall ILIKE %(rs)s")
         params["rs"] = f"%{reason}%"
     with db.conn() as conn:
