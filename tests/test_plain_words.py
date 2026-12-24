@@ -40,3 +40,10 @@ def test_a_dead_key_gives_results_not_an_error(monkeypatch, status):
     assert r.status_code == 200 and "planner could not" not in r.text and "plain search for" in r.text
     assert "MAYO CLINIC" in r.text.upper().split("PLAIN SEARCH FOR", 1)[1]
     assert seen["reason"] == "unavailable" and seen["q"] == q          # still counted as a failure in the daily text
+
+
+def test_spend_finds_spent(monkeypatch):
+    from app import boards
+    monkeypatch.setattr(boards, "meta", lambda: {b.slug: {"n_rows": 1} for b in boards.BOARDS})
+    got = plain_words.leaderboards("Which charities spend the most on fundraising?")
+    assert got[0]["slug"] == "fundraising-expenses"

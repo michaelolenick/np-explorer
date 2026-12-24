@@ -76,16 +76,18 @@ def leaderboards(question: str, most: int = 4) -> list[dict]:
         from app import boards
         stop = {"who", "what", "which", "how", "the", "and", "for", "are", "was", "were", "did", "does", "their", "most", "from", "that",
                 "with", "get", "much", "many"}
-        stem = lambda w: re.sub(r"(?:ies|es|s|ed|ing)$", "", w)      # noqa: E731
+        same = {"spent": "spend", "paid": "pay", "gave": "give", "given": "give", "sold": "sell", "bought": "buy"}
+        stem = lambda w: re.sub(r"(?:ies|es|s|ed|ing)$", "", same.get(w, w))      # noqa: E731
         want = {stem(w) for w in re.findall(r"[a-z]{3,}", question.lower()) if w not in stop}
         scored = []
         for b in boards.visible():
             if not boards.meta().get(b.slug):
                 continue
             have = {stem(w) for w in re.findall(r"[a-z]{3,}", f"{b.title} {b.slug}".lower()) if w not in stop}
+            title = {stem(w) for w in re.findall(r"[a-z]{3,}", b.title.lower()) if w not in stop}
             n = len(want & have)
             if n >= 2:
-                scored.append((-n, len(have), b.slug, b.title))
+                scored.append((-n, len(title), b.slug, b.title))
         return [{"slug": s, "title": t} for _, _, s, t in sorted(scored)[:most]]
     except Exception:  # noqa: BLE001 - an extra; never fails the search
         log.exception("plain words: leaderboards")
