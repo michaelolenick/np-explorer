@@ -59,6 +59,7 @@ def pct(xs, p):
 
 SINGLE_FLOOD = 3_000      # see scripts/reclass_bots.py rule 6
 SINGLE_SHARE = 0.8
+PAIR_FLOOD = 100          # see scripts/reclass_bots.py rule 7
 
 
 def share(a, b):
@@ -86,6 +87,12 @@ def traffic(conn, start, end) -> dict:
     if len(one_hit) >= SINGLE_FLOOD and len(one_hit) >= SINGLE_SHARE * len(per_visitor):
         single_hit_excluded = len(one_hit)
         rows = [r for r in rows if r["visitor_id"] not in one_hit]
+    # Two-request scrapers (rule 7; owner, 2026-12-24): one page and the /api call that page makes by itself, no referrer.
+    api = Counter(r["visitor_id"] for r in rows if r["path"].startswith("/api/"))
+    pairs = {v for v, n in api.items() if n == 1 and per_visitor[v] == [2, False]}
+    if len(pairs) >= PAIR_FLOOD:
+        single_hit_excluded += len(pairs)
+        rows = [r for r in rows if r["visitor_id"] not in pairs]
     ids = {r["visitor_id"] for r in rows}
     first = {r["id"]: r["first_seen"] for r in conn.execute(
         "SELECT id, first_seen FROM visitors WHERE id = ANY(%s)", (list(ids),)).fetchall()} if ids else {}
@@ -813,7 +820,7 @@ def details(m: dict) -> str:
            "", "BOTS AND CRAWLERS",
            "  App requests by class: " + (", ".join(f"{k} {star(v)}" for k, v in t["bot_requests_by_class"].items()) or "none")]
     if t.get("single_hit_visitors_counted_as_automated"):
-        out.append(f"  Counted as automated, not as visitors: {t['single_hit_visitors_counted_as_automated']:,} one-page, no-referrer new visitors "
+        out.append(f"  Counted as automated, not as visitors: {t['single_hit_visitors_counted_as_automated']:,} one- or two-request, no-referrer new visitors "
                    "(a distributed scraper day; see scripts/reclass_bots.py rule 6)")
     if c.get("available"):
         for b in ("googlebot", "bingbot"):

@@ -124,6 +124,9 @@ SOURCE_LABEL = {"dba": "doing-business-as name", "website": "website", "acronym"
                 "llm": "common short name", "former": "earlier name on its returns"}
 
 
+FILED_PARENT_MIN = 1_000_000      # a filed name counts as a chapter's parent from this revenue up
+
+
 def alt_matches(q: str) -> dict | None:
     """Organizations known by the name typed (org_alt_names: DBAs, website names, acronyms, common short names),
     largest first: {alias, orgs, total, chapter}. When nothing matches the whole query but its first word or two
@@ -137,6 +140,18 @@ def alt_matches(q: str) -> dict | None:
                 n = alias_norm(text)
                 if not n or len(n) < 2:
                     continue
+                if rest and " " in text:
+                    # "Sierra Club Austin": Sierra Club is itself a filed name, so it is the parent, not whatever goes by
+                    # "Sierra" (The Sierra Fund came first until 2026-12-24).
+                    from app.funders import normalize_org
+                    filed = conn.execute("""SELECT ein, name, city, state, latest_total_revenue, latest_filing_year, daf_sponsor
+                                            FROM organizations WHERE name_norm = %s AND latest_total_revenue >= %s
+                                            ORDER BY latest_total_revenue DESC, ein LIMIT %s""",
+                                         (normalize_org(text), FILED_PARENT_MIN, SHOWN)).fetchall()
+                    if filed:
+                        for r in filed:
+                            r["how"] = "its filed name"
+                        return {"alias": filed[0]["name"].title(), "orgs": filed, "total": len(filed), "chapter": rest}
                 rows = conn.execute("""
                     SELECT o.ein, o.name, o.city, o.state, o.latest_total_revenue, o.latest_filing_year,
                            o.daf_sponsor, array_agg(DISTINCT a.source) AS sources, min(a.alias) AS alias,

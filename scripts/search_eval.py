@@ -59,7 +59,10 @@ def grade(case: dict, found: list[tuple[str, str]]) -> bool:
 def run(cases: list[dict], quiet: bool = False) -> dict:
     from fastapi.testclient import TestClient
 
-    from app import analytics, ask, main
+    from app import analytics, ask, main, openrouter_gate
+    # The set stands for people, and people get AI. Since 2026-12-12 a client without JavaScript gets none, this one included:
+    # the score fell from 56 to 49 as the kept readings went stale (found 2026-12-24).
+    openrouter_gate.client_may_use_ai = openrouter_gate.looks_human = lambda request: True
     ask.limit.allow = lambda ip: True              # noqa: E731 - the per-visitor limit is for visitors
     analytics.search = lambda *a, **k: None        # noqa: E731 - test runs are not visitor searches
 
@@ -90,6 +93,15 @@ def run(cases: list[dict], quiet: bool = False) -> dict:
             "by_kind": by_kind, "results": results}
 
 
+def newly_failing(failed: list[str], log: pathlib.Path) -> list[str]:
+    """What passed in the last logged run and fails now, so a drop names itself in the deploy output."""
+    try:
+        last = json.loads(log.read_text().strip().splitlines()[-1])["failed"]
+    except (OSError, ValueError, IndexError, KeyError):
+        return []
+    return [q for q in failed if q not in last]
+
+
 def main_() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", help="only cases whose query contains this")
@@ -102,7 +114,10 @@ def main_() -> int:
     cases = [c for c in load_cases() if not args.only or args.only in c["q"]]
     out = run(cases, quiet=args.quiet)
     kinds = ", ".join(f"{k} {p}/{n}" for k, (p, n) in out["by_kind"].items())
-    print(f"search test set: {out['passed']}/{out['total']} passed ({out['rate']}%): {kinds}")
+    failed = [r["q"] for r in out["results"] if not r["ok"]]
+    fresh = [] if args.only else newly_failing(failed, pathlib.Path(args.log) if args.log else LOG)
+    print(f"search test set: {out['passed']}/{out['total']} passed ({out['rate']}%): {kinds}"
+          + (f" | NEWLY FAILING: {'; '.join(fresh)}" if fresh else ""))
     if args.json:
         pathlib.Path(args.json).write_text(json.dumps(out, indent=1))
     if not args.only:
