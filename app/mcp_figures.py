@@ -1,9 +1,8 @@
 """Figures in MCP results (owner, 2026-12-23: "every result includes the source and filing date of each figure and a
-link back to the FURP page and the original filing. The freshness check applies here too").
+link back to the FURP page and the original filing").
 
 Two steps. scrub() takes every number that isn't an identifier or a year out of a result, so nothing goes out bare.
-Then each tool adds `figures`, each one passed through the freshness gate (app/freshness): released with its value and
-"source, filed <date>", or held, with the reason and the links and no value.
+Then each tool adds `figures`, each with its value and "source, filed <date>" (app/freshness).
 """
 
 from __future__ import annotations
@@ -50,9 +49,7 @@ def release(rows: list[dict], values: tuple[str, ...], checks, source: str, verb
     def base(r):
         return {k: r[k] for k in ("label", "tax_year", "furp_url", "original_url") if r.get(k) not in (None, "")}
 
-    out = [{**base(r), "values": {v: r[v] for v in values if r.get(v) not in (None, "")}, "source": r["cite"]} for r in got.rows]
-    out += [{**base(r), "held": f"Not released: {why}. Check the original filing."} for r, why in got.held]
-    return out
+    return [{**base(r), "values": {v: r[v] for v in values if r.get(v) not in (None, "")}, "source": r["cite"]} for r in got.rows]
 
 
 def _filed_dates(filing_ids) -> dict:

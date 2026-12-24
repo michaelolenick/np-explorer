@@ -131,7 +131,7 @@ def ranked(eins: tuple[str, ...], kind: str = "foundations") -> dict:
 
 def returns(grantors: list[str], since: int) -> dict[str, list[dict]]:
     """Each grantor's returns whose grants are in grant_links, newest first. A return that is loaded but not yet linked is
-    left out, so the freshness gate sees it is missing and holds the figure."""
+    left out."""
     out: dict[str, list[dict]] = {}
     with db.conn(timeout="20s") as conn:
         for f in conn.execute("""SELECT f.id, f.ein, f.object_id, f.filed_date, f.tax_year, f.form_type FROM filings f

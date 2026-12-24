@@ -468,9 +468,8 @@ def more_ids(seen: list[int]) -> list[int]:
 
 
 def fetch(ids: list[int], publish: bool = False) -> list[dict]:
-    """[{id, question, url}] for these ids, in the same order. The freshness gate (app/freshness): an insight's text is
-    its current, checked hook; one that is not cleared reads "Held ..." on the site, and with publish=True (anything
-    that sends or posts) it is left out, as is any find with no source check."""
+    """[{id, question, url}] for these ids, in the same order. An insight's text is its current hook. With publish=True
+    (anything that sends or posts) an insight whose last run failed is left out, since its page would not open."""
     if not ids:
         return []
     try:
@@ -485,7 +484,6 @@ def fetch(ids: list[int], publish: bool = False) -> list[dict]:
         return ask.edit_url(r["intent"]) + "&" + urlencode({"q": r["question"]})
     from app import insights
     cleared = insights.cleared_hooks([r["intent"].get("slug") for r in rows.values() if r["intent"].get("intent") == "insight"])
-    titles = {i["slug"]: i["title"] for i in insights.load_all()}
     out = []
     for i in ids:
         r = rows.get(i)
@@ -499,10 +497,6 @@ def fetch(ids: list[int], publish: bool = False) -> list[dict]:
                 text = cleared[slug] + (f". {note.group(0)}" if note else "")
             elif publish:
                 continue
-            else:
-                text = f"Held until its sources are checked: {titles.get(slug, slug)}"
-        elif publish:
-            continue
         out.append({"id": i, "question": text, "theme": theme(r["intent"]), "url": url(r)})
     return out
 

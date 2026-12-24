@@ -91,6 +91,12 @@ def message(day: dt.date, items: list[str], people: str) -> str:
     return f"{head}\n{people}"
 
 
+def names_email(conn) -> list[str]:
+    """The daily police names email to Mike Leidig (~/police/names.py on dev, 08:10) sat stopped for days unnoticed (owner, 2026-12-24)."""
+    r = conn.execute("""SELECT max(sent_at) AS last, max(sent_at) < now() - interval '25 hours' AS late FROM police.names_sends""").fetchone()
+    return [f"names email to Mike not sent since {r['last'].astimezone(report.CHICAGO):%b %-d}: tell Claude"] if r["late"] else []
+
+
 def build() -> str:
     day = dt.datetime.now(report.CHICAGO).date() - dt.timedelta(days=1)
     with db.conn() as conn:
@@ -101,6 +107,7 @@ def build() -> str:
                               WHERE topic = 'Site check' AND created > now() - interval '26 hours' AND body LIKE '%Checked: %'
                               ORDER BY created DESC LIMIT 1""").fetchone()
         stuck = plain_stuck(row["body"], json.loads(NOTES.read_text()) if NOTES.exists() else {}, row["d"]) if row else []
+        stuck += names_email(conn)
     left = watch.key_remaining()
     p, m = cur["people"], cur["mcp"]
     usage = "\n".join([

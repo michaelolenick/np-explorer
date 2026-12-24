@@ -478,21 +478,15 @@ def render_email(ideas: list[dict], token: str, day: dt.date, broadcast: bool = 
     return subject, text, body
 
 
-def _pool(day: dt.date, check: bool = False) -> list[dict]:
-    """That night's pool ({id, question, url}); the latest pool if tonight's isn't there. Only finds that passed the
-    freshness gate; check=True (the daily send) asks the sources again first."""
-    from app import ideas, insights
+def _pool(day: dt.date) -> list[dict]:
+    """That night's pool ({id, question, url}); the latest pool if tonight's isn't there."""
+    from app import ideas
     with db.conn() as conn:
         rows = conn.execute("""SELECT id FROM home_ideas
                                WHERE pool = coalesce((SELECT max(pool) FROM home_ideas WHERE pool <= %s),
                                                      (SELECT max(pool) FROM home_ideas))
                                ORDER BY id""", (day,)).fetchall()
     ids = [r["id"] for r in rows]
-    if check:
-        with db.conn() as conn:
-            slugs = conn.execute("SELECT intent->>'slug' AS slug FROM home_ideas WHERE id = ANY(%s) "
-                                 "AND intent->>'intent' = 'insight'", (ids,)).fetchall()
-        insights.verify([r["slug"] for r in slugs])
     return ideas.fetch(ids, publish=True)
 
 
@@ -500,7 +494,7 @@ def send_daily(day: dt.date | None = None, only: str | None = None, status=print
     """Email every active subscriber (or only the address `only`) once for `day`. Returns emails sent."""
     from app.ideas import pool_date
     day = day or pool_date()
-    pool = _pool(day, check=True)
+    pool = _pool(day)
     if len(pool) < 10:
         status(f"get-ideas: pool too small ({len(pool)}), nothing sent")
         return 0

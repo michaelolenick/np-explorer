@@ -105,17 +105,8 @@ def query(ins: dict) -> list[dict]:
 
 
 def cleared_rows(ins: dict) -> freshness.Cleared:
-    """The insight's rows after the freshness gate. A family that loads newer filings while checking (Form ADV) gets
-    one rerun of the query, so the newer figures are used rather than dropped."""
-    def once():
-        return freshness.gate(query(ins), source=ins.get("source", ""), checks=ins.get("fresh") or [],
-                              verb=ins.get("verb", "filed"))
-    got = once()
-    if got.held and any(name == "adv" for name, _ in ins.get("fresh") or []):
-        from loader import adv_current
-        adv_current.refresh_views()
-        got = once()
-    return got
+    """The insight's rows, each with its source and date."""
+    return freshness.gate(query(ins), source=ins.get("source", ""), verb=ins.get("verb", "filed"))
 
 
 def run_one(ins: dict, store: bool = True) -> dict:
@@ -123,30 +114,16 @@ def run_one(ins: dict, store: bool = True) -> dict:
     t0 = time.time()
     res = {"slug": ins["slug"], "ok": False, "n": 0, "rows": [], "hook": None, "error": None, "held": None}
     try:
-        if ins.get("held"):                       # declared unverifiable: never run, never published
-            res["held"] = res["error"] = ins["held"]
-            raise freshness.Held(ins["held"])
-        got = cleared_rows(ins)
-        rows = got.rows
+        rows = cleared_rows(ins).rows
         res["n"], res["rows"] = len(rows), rows
-        if got.held:
-            why = got.held[0][1]
-            if store:
-                freshness.record_hold("insight", ins["slug"], f"{len(got.held)} row(s) held: {why}",
-                                      str(got.held[0][0].get(ins["cols"][0][0], "")))
         if len(rows) >= ins.get("min_rows", MIN_ROWS):
-            res["hook"] = f"{hook_for(ins, rows)} ({rows[0]['cite']})"
+            cite = rows[0]["cite"]
+            res["hook"] = hook_for(ins, rows) + (f" ({cite})" if cite else "")
             res["ok"] = True
-        elif got.held:
-            res["held"] = res["error"] = f"held: {got.held[0][1]}"
         else:
             res["error"] = f"only {len(rows)} rows"
-    except freshness.Held as e:
-        if store:
-            freshness.record_hold("insight", ins["slug"], str(e))
     except Exception as e:  # noqa: BLE001 - one bad query never stops the night
         res["error"] = f"{type(e).__name__}: {str(e)[:300]}"
-        res["held"] = "held: the source check could not be run"
         log.exception("insight %s", ins["slug"])
     res["seconds"] = round(time.time() - t0, 1)
     if store:
@@ -193,41 +170,27 @@ def _columns(conn) -> None:
         _COLUMNS_DONE = True
 
 
-CLEAR_HOURS = 6
+CLEAR_HOURS = 6                                   # how long the MCP cache keeps results with figures (app/mcp_cache.py)
 
 
-def get_run(slug: str, cleared_only: bool = True) -> dict | None:
-    """A stored run. cleared_only (every publisher): it passed the gate within the last CLEAR_HOURS. The insight page
-    passes False to show the hold notice (and never the rows) for one that didn't."""
+def get_run(slug: str) -> dict | None:
+    """The stored run of an insight whose last run worked."""
     try:
         with db.conn() as conn:
-            r = conn.execute("""SELECT *, ok AND checked > now() - make_interval(hours => %s) AS cleared
-                                FROM insight_runs WHERE slug = %s""", (CLEAR_HOURS, slug)).fetchone()
-    except Exception:  # noqa: BLE001 - including a table without the gate's columns: nothing is cleared
+            r = conn.execute("SELECT *, ok AS cleared FROM insight_runs WHERE slug = %s AND ok", (slug,)).fetchone()
+    except Exception:  # noqa: BLE001
         return None
-    if not r or (cleared_only and not r["cleared"]):
-        return None
-    return dict(r)
+    return dict(r) if r else None
 
 
 def cleared_hooks(slugs: list[str]) -> dict[str, str]:
-    """{slug: current hook} for the slugs that may be published now. Anything missing is held."""
+    """{slug: current hook} for the slugs whose last run worked."""
     out = {}
     for slug in set(slugs):
         run = get_run(slug)
         if run:
             out[slug] = run["hook"]
     return out
-
-
-def verify(slugs: list[str], status=log.info) -> dict[str, str]:
-    """Check the sources again, right before publishing: reruns each insight through the gate, then cleared_hooks."""
-    by = {i["slug"]: i for i in load_all()}
-    for slug in dict.fromkeys(slugs):
-        if slug in by:
-            r = run_one(by[slug])
-            status(f"freshness: {slug}: {'cleared' if r['ok'] else r['held'] or r['error']}")
-    return cleared_hooks(slugs)
 
 
 def link_for(link: str | None, row: dict) -> str | None:
@@ -291,7 +254,7 @@ if __name__ == "__main__":
         for r in run_all(args[1:] or None, status=print, store=True):
             if r["rows"]:
                 print("    sample:", json.dumps(r["rows"][0], default=str)[:300])
-    elif args == ["check"]:                       # cron, every 4 hours: ask the sources again (app/freshness)
+    elif args == ["check"]:                       # cron, every 4 hours: rerun every insight on the latest data
         run_all(status=print)
     elif args == ["list"]:
         for i in load_all():

@@ -139,8 +139,9 @@ def test_second_filing_supplies_the_older_date_and_source(web):
     put(web, "123", ("DEF 14A", "2026-01-05", "p"), ("10-K", "2026-02-10", "a"))
     cols = {**COLS, "accession": "acc", "second": {"accession": "pay", "what": "pay", "first": "Form 10-K (loss)",
                                                     "forms": ["DEF 14A"]}}
-    got = gate([{**ROW, "acc": "a", "pay": "p"}], source="x", checks=[("edgar", cols)])
-    assert got.rows[0]["cite"] == ("SEC Form DEF 14A (pay, filed January 5, 2026) and Form 10-K (loss) "
+    row = {**ROW, "acc": "a", "pay": "p"}
+    assert edgar.check([row], cols) == [None]
+    assert gate([row], source="x").rows[0]["cite"] == ("SEC Form DEF 14A (pay, filed January 5, 2026) and Form 10-K (loss) "
                                    "(filed February 10, 2026), the older, filed January 5, 2026")
     assert "date is unknown" in one({**ROW, "acc": "a", "pay": "nope"}, cols)
 

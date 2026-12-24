@@ -315,13 +315,12 @@ def candidates() -> tuple[dt.date | None, list[dict]]:
             # Since 2026-11-28 the pool is the stored insights (app/insights.py: run nightly, rows kept in insight_runs), not searches:
             # run_page on them returns nothing, which made every LinkedIn draft since then "0 candidates".
             run = insights.get_run(it.get("slug") or "")
-            if run and run.get("rows"):                 # get_run: only what passed the freshness gate
+            if run and run.get("rows"):
                 top = run["rows"][0]                    # one row, so the line's source and date are exactly its own
                 out.append({**x, "slug": it["slug"], "cite": top["cite"],
                             "data": {"finding": run.get("hook"), "why": run.get("why"), "title": run.get("title"),
                                      "columns": run.get("cols"), "rows": [top]}})
             continue
-        continue                                        # a find with no source check is never posted
         try:
             res = ask.run_page({**it}, 1)
             data, _ = answer.data_for(res)
@@ -485,21 +484,8 @@ def render_post(d: dict) -> tuple[str, str]:
     return body, comment
 
 
-class NotCleared(Exception):
-    """An item in the post did not pass the freshness gate just now."""
-
-
 def _publish_post(token: str, person: str, text: str, items: list[dict]):
-    """The only way a post reaches LinkedIn: every item's source is checked again first, and its text must not have
-    changed since the post was written."""
-    from app import freshness, insights
-    hooks = insights.verify([x.get("slug") or "" for x in items])
-    bad = [x for x in items if not x.get("cite") or hooks.get(x.get("slug")) != x.get("question")]
-    if not items or bad:
-        for x in bad:
-            freshness.record_hold("linkedin", x.get("slug") or str(x.get("id")),
-                                  "source not cleared, or the figures changed since the draft", x.get("line"))
-        raise NotCleared(f"{len(bad)} of {len(items)} items did not pass the source check")
+    """The only way a post reaches LinkedIn."""
     return _api_post(POSTS_URL, token, {
         "author": f"urn:li:person:{person}", "commentary": commentary(text), "visibility": "PUBLIC",
         "distribution": {"feedDistribution": "MAIN_FEED", "targetEntities": [], "thirdPartyDistributionChannels": []},
@@ -701,13 +687,7 @@ def post(status=print) -> None:
         return
     author = f"urn:li:person:{person}"
     try:
-        try:
-            r = _publish_post(token, person, row["text"], row.get("items") or [])
-        except NotCleared as ex:
-            _save(day, status="skipped", skipped_by=f"freshness hold: {ex}"[:200])
-            _alert("LinkedIn post held today", f"Today's LinkedIn post was held: {ex}. Nothing was posted.")
-            status(f"linkedin: held: {ex}")
-            return
+        r = _publish_post(token, person, row["text"], row.get("items") or [])
         if r.status_code not in (200, 201):
             _fail(day, f"The post failed: HTTP {r.status_code} {r.text[:500]}")
             return
@@ -765,11 +745,7 @@ def post_now(status=print) -> str | None:
         status(f"linkedin: couldn't write {POST_ITEMS} checked insights from {len(cands)} candidates")
         return None
     text, comment = render_post(d)
-    try:
-        r = _publish_post(token, person, text, d["items"])
-    except NotCleared as ex:
-        status(f"linkedin: held: {ex}")
-        return None
+    r = _publish_post(token, person, text, d["items"])
     if r.status_code not in (200, 201):
         status(f"linkedin: the post failed: HTTP {r.status_code} {r.text[:300]}")
         return None

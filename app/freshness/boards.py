@@ -1,8 +1,8 @@
 """Leaderboard source checks and data dates (owner, 2026-12-22).
 
 Boards are never blanked and no row is hidden. Every board page prints NOTICE and the date of its data; the notice
-comes off a board once every one of its rows has passed a recent check against the original source. (Insights, emails
-and LinkedIn are different: they are held until checked, app/freshness/__init__.py.)
+comes off a board once every one of its rows has passed a recent check against the original source. (Only the notice
+depends on these checks: nothing is held back anywhere since 2026-12-24.)
 
     python -m app.freshness.boards asof            # record each board's data date
     python -m app.freshness.boards check [slugs] [--top N] [--dry-run]
@@ -16,13 +16,14 @@ from __future__ import annotations
 import argparse
 import collections
 import datetime as dt
+import importlib
 import logging
 import os
 import re
 from dataclasses import dataclass, field
 
 from app import db
-from app.freshness import as_date, check as family_check, record_hold
+from app.freshness import as_date
 
 log = logging.getLogger("np.freshness.boards")
 
@@ -46,6 +47,23 @@ COMPOSITE = ("each row adds up or combines figures from several filings or sourc
              "shown and checked for each of them")
 NO_RELEASE = "the publisher's release date for this data is not recorded here yet"
 PSC_HOLD = "there is no check yet for a newer persons-with-significant-control snapshot"
+
+
+def family_check(rows: list[dict], checks: list[tuple[str, dict]]) -> list[str | None]:
+    """The first reason against each row, or None when every source family cleared it. Decides a board's notice only."""
+    if not checks:
+        return ["no freshness check exists for this source"] * len(rows)
+    out: list[str | None] = [None] * len(rows)
+    for name, cols in checks:
+        try:
+            got = list(importlib.import_module(f"app.freshness.{name}").check(rows, cols))
+            if len(got) != len(rows):
+                raise ValueError(f"{name}.check returned {len(got)} answers for {len(rows)} rows")
+        except Exception as e:  # noqa: BLE001 - "can't check" is not "checked"
+            log.exception("freshness check %s", name)
+            got = [f"could not check the source ({name}: {type(e).__name__})"] * len(rows)
+        out = [a or b for a, b in zip(out, got)]
+    return out
 
 
 @dataclass(frozen=True)
@@ -600,9 +618,6 @@ def run(slugs: list[str] | None = None, top: int = TOP_N, dry_run: bool = False,
             continue
         out[slug] = (ok, why)
         say(f"{slug}: {ok} cleared, {sum(why.values())} held" + "".join(f"\n    {n} x {w}" for w, n in why.most_common(5)))
-        if why and not dry_run:
-            record_hold("board", slug, f"{sum(why.values())} of {ok + sum(why.values())} checked rows held: "
-                                       f"{why.most_common(1)[0][0]}")
     return out
 
 

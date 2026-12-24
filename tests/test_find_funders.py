@@ -3,7 +3,7 @@ import datetime as dt
 
 import pytest
 
-from app import ask, causes, deep, find_funders as ff, freshness, funders, mcp, mcp_cache, mcp_figures
+from app import ask, causes, deep, find_funders as ff, funders, mcp, mcp_cache, mcp_figures
 
 QUESTION = "find three good donors for a nonprofit for new mothers and their babies"
 
@@ -53,7 +53,7 @@ def test_topic_search_catches_the_synonyms(pool):
     assert funders.topic.__wrapped__("astronaut")["mode"] == "all"
 
 
-def _fake(monkeypatch, held: bool):
+def _fake(monkeypatch):
     rows = [{"grantor_ein": f"{i:09d}", "name": f"FUNDER {i}", "kind": "Private foundation", "total": 1000 * i, "in_kind": 0,
              "n_grants": 2, "recipients": 1, "last_year": 2024, "score": 1.0} for i in range(1, 61)]
     monkeypatch.setattr(ff, "cohort", lambda *a: {"eins": ["111111111"], "matched_on": ["x"]})
@@ -61,23 +61,16 @@ def _fake(monkeypatch, held: bool):
     monkeypatch.setattr(ff, "examples", lambda *a: {})
     monkeypatch.setattr(ff, "returns", lambda g, since: {e: [{"id": 1, "object_id": 5, "filed_date": dt.date(2025, 5, 1), "tax_year": 2024,
                                                               "form_type": "990PF"}] for e in g})
-    monkeypatch.setattr(freshness, "check", lambda rs, checks: ["a newer return" if held else None for _ in rs])
 
 
 def test_pages_and_sources(monkeypatch):
-    _fake(monkeypatch, held=False)
+    _fake(monkeypatch)
     a = mcp._find_funders({"cause": "x y", "limit": 50})
     b = mcp._find_funders({"cause": "x y", "limit": 50, "offset": a["next_offset"]})
     assert [f["rank"] for f in a["funders"] + b["funders"]] == list(range(1, 61)) and "next_offset" not in b
     fig = a["funders"][0]["figures"]
     assert fig["values"]["cash_given"] == 1000 and "990-PF" in fig["source"] and "May 1, 2025" in fig["source"]
     assert fig["original_url"] and fig["furp_url"]
-
-
-def test_a_newer_return_holds_the_figure(monkeypatch):
-    _fake(monkeypatch, held=True)
-    f = mcp._find_funders({"cause": "x y"})["funders"][0]
-    assert "held" in f["figures"] and "values" not in f["figures"] and "1000" not in str(f)
 
 
 def test_nothing_to_go_on_is_refused():

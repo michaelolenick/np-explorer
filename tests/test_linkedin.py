@@ -146,9 +146,8 @@ alerts: list[str] = []
 def _posting(monkeypatch, row, sent_minutes_ago, last_run=False):
     calls, saved = [], {}
     alerts.clear()
-    if row:                                            # a draft whose one item passes the freshness gate
+    if row:                                            # a draft with one item
         row.setdefault("items", [{"slug": "s", "cite": "c", "question": "q", "line": "one"}])
-    monkeypatch.setattr("app.insights.verify", lambda slugs, status=None: {"s": "q"})
     monkeypatch.setattr(linkedin, "_row", lambda day: row)
     monkeypatch.setattr(linkedin, "in_review", lambda day=None: True)
     monkeypatch.setattr(linkedin, "draft_sent_at", lambda day=None: None if sent_minutes_ago is None else

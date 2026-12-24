@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import freshness
+from app.freshness import boards
 from app.freshness import irs990, uk
 from loader import fetch
 
@@ -90,8 +91,7 @@ def test_every_ein_of_a_row_and_older_years_used(irsfake):
 def test_unreadable_index_holds_everything(irsfake):
     irsfake.status = 503
     irsfake.loaded["111111111"] = [filing()]
-    got = freshness.gate([row()], source="Form 990", checks=[("irs990", COLS)])
-    assert not got.rows and "could not check" in got.held[0][1]
+    assert "could not check" in boards.family_check([row()], [("irs990", COLS)])[0]
 
 
 def test_missing_current_year_is_only_allowed_in_january(irsfake, monkeypatch):

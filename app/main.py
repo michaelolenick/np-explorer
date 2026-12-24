@@ -1815,6 +1815,8 @@ from app import epa as epa_mod  # noqa: E402  (EPA environmental enforcement, EC
 app.include_router(epa_mod.router)                        # /epa, /epa/search, /epa/facility/<id>, /epa/case/<id>, /epa/company/<name>
 from app import press as press_mod  # noqa: E402  (press-release repository: app/press.py, loader/press.py)
 app.include_router(press_mod.router)
+from app import police as police_mod  # noqa: E402  (police press releases: app/police.py)
+app.include_router(police_mod.router)
 app.include_router(sellers_mod.router)                    # /sellers, /sellers/issuer/<cik>, /sellers/holder?key=
 app.include_router(property_mod.router)                   # /property, /property/buyers, /property/networks, /property/llc/<name>
 app.include_router(maib_mod.router)                       # /maib, /maib/occurrences, /maib/occurrence/<id>
@@ -2094,10 +2096,10 @@ def daily_index(request: Request):
 def insight_page(request: Request, slug: str):
     """One home-page insight: the stored result of its query (app/insights.py), every entity linked."""
     from app import insights
-    run = insights.get_run(slug, cleared_only=False)
-    if not run or not (run["cleared"] or run.get("held") or run.get("ok")):
+    run = insights.get_run(slug)
+    if not run or not run["cleared"]:
         raise HTTPException(404)
-    heads, body = insights.page_rows(run) if run["cleared"] else ([], [])
+    heads, body = insights.page_rows(run)
     return render(request, "insight.html", run=run, heads=heads, body=body, page_path=f"/insight/{slug}")
 # === END today block ===
 

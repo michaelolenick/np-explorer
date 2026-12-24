@@ -1,0 +1,14 @@
+{% set page_path = "/police" %}
+{% set page_title = "Police press releases from Germany, Austria and Switzerland" %}
+{% set page_description = "The last week of press releases from police forces in Germany, Austria and Switzerland, in the original language, each linked to the original." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Police press releases</h1>
+<p>{{ page_description }} {{ tot.n | num }} releases from {{ tot.sources | num }} police sources in the last {{ days }} days{% if tot.latest %}, latest collected {{ tot.latest.strftime("%B %-d, %Y") }}{% endif %}. <a href="/police/feed.json">JSON feed</a>.</p>
+<p>Country: {% for c, name in countries.items() %}<a href="/police?country={{ c }}">{{ name }}</a>{{ " · " if not loop.last }}{% endfor %}{% if country %} · <a href="/police">all</a>{% endif %}</p>
+{% if rows %}<ul>{% for r in rows %}<li><a href="{{ r.url }}" rel="noopener">{{ r.title }}</a><br><span class="muted">{{ r.force }} · {{ r.region }}, {{ countries[r.country] }} · {{ r.published.strftime("%B %-d, %Y") }}{% if r.photos %} · {{ r.photos | length }} photo{{ "s" if r.photos | length != 1 }}{% endif %}</span><br><span lang="{{ r.lang }}">{{ r.excerpt[:320] }}</span></li>{% endfor %}</ul>
+<p>{% if page > 1 %}<a href="?{% if country %}country={{ country }}&{% endif %}page={{ page - 1 }}">Newer</a> {% endif %}{% if rows | length >= per %}<a href="?{% if country %}country={{ country }}&{% endif %}page={{ page + 1 }}">Older</a>{% endif %}</p>
+{% else %}<p>No releases.</p>{% endif %}
+<p class="muted">Collected every 6 hours from the police forces' own press pages and Presseportal. People named may be suspects, victims or witnesses; check the original before publishing.</p>
+{% endblock %}

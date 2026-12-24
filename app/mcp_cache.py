@@ -22,7 +22,7 @@ from app import blobfiles, db
 
 log = logging.getLogger("np.mcp.cache")
 
-VERSION = "1"                                   # change when a result's shape changes
+VERSION = "2"                                   # change when a result's shape changes
 HOUR = 3600
 TTL = {"search": 24 * HOUR, "search_dataset": 24 * HOUR, "list_datasets": 24 * HOUR, "list_leaderboards": 24 * HOUR,
        "get_links": 24 * HOUR, "get_person": 6 * HOUR, "get_organization": 6 * HOUR, "get_entity": 6 * HOUR,

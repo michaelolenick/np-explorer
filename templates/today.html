@@ -8,7 +8,7 @@
 {% set ideas_src = "today" %}{% include "_ideas_signup.html" %}
 <h1>{{ page_title }}</h1>
 <p>{{ items | length }} of the day&rsquo;s suggested searches, each one already run and checked. They&rsquo;re interesting finds, not news stories, though reporters will spot some good story ideas.{% if not is_latest %} <a href="/today">See today&rsquo;s</a>.{% endif %} <a href="/about/daily">Every day&rsquo;s finds</a>.</p>
-<p class="muted">Each figure shows its source and filing date and reflects our latest check of that source, so it may differ from what we showed on the day. A find we can&rsquo;t check is marked held.</p>
+<p class="muted">Each figure shows its source and filing date and reflects our latest data, so it may differ from what we showed on the day.</p>
 {% for theme, its in groups %}
 <h2>{{ theme }}</h2>
 <ul class="nl-examples">{% for i in its %}<li><a href="{{ i.url }}">{{ i.question }}</a></li>{% endfor %}</ul>

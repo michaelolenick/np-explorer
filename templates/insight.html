@@ -1,19 +1,15 @@
 {% set page_title = run.title %}
-{% set page_description = run.hook if run.cleared else "Held until its sources are checked." %}
+{% set page_description = run.hook %}
 {% set scripts = ["/static/site.js"] %}
 {% set nav_section = "/about" %}
 {% extends "base.html" %}
 {% block content %}
 <h1>{{ run.title }}</h1>
-{% if run.cleared %}
 {% if run.why %}<p>{{ run.why }}</p>{% endif %}
 <div class="scroll"><table class="sortable">
 <thead><tr>{% for h in heads %}<th{% if h.num %} class="num"{% endif %}>{{ h.label }}</th>{% endfor %}</tr></thead>
 <tbody>{% for row in body %}<tr>{% for c in row %}<td{% if c.num %} class="num"{% endif %}>{% if c.url %}<a href="{{ c.url }}">{{ c.text }}</a>{% else %}{{ c.text }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
 </table></div>
-<p class="muted">Sources checked for newer filings on {{ run.checked.strftime("%B") }} {{ run.checked.day }}, {{ run.checked.year }}. Each row shows the source and filing date of its figures. These are patterns in what organizations reported, not findings of wrongdoing; follow the links to the filings. <a href="/today">More finds</a>.</p>
-{% else %}
-<p><strong>Held.</strong> We are not showing these figures right now: we could not confirm that no newer filing has replaced them. They return when the source check passes. <a href="/today">More finds</a>.</p>
-{% endif %}
+<p class="muted">Figures as of {{ run.ran.strftime("%B") }} {{ run.ran.day }}, {{ run.ran.year }}. Each row shows the source and filing date of its figures. These are patterns in what organizations reported, not findings of wrongdoing; follow the links to the filings. <a href="/today">More finds</a>.</p>
 {% set ideas_src = "today" %}{% include "_ideas_signup.html" %}
 {% endblock %}

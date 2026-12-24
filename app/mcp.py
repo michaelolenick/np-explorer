@@ -7,7 +7,7 @@ the JSON API (app/public_api.py), so they share its caching, its limits on datab
 
 Since 2026-12-23 (owner): served at https://mcp.furp.org/mcp, and every request needs a free FURP account (OAuth,
 app/mcp_oauth.py). The old furp.org/mcp redirects there. Calls are limited and logged per account (app/mcp_store.py).
-Figures go out only through the freshness gate, each with its source and filing date (app/mcp_figures.py).
+Figures go out each with their source and filing date (app/mcp_figures.py).
 """
 
 from __future__ import annotations
@@ -43,8 +43,7 @@ INSTRUCTIONS = (oauth.NOTICE + "\n\n" + api.ABOUT + "\n\n" + api.FOR_AI + "\n\n"
                 "Rankings: `list_leaderboards`. Other plain-English questions: `ask`. Research over the whole database that no "
                 "other tool answers: `deep_query_estimate` then `deep_query_run`, for accounts that have Deep queries. HOW TO CITE: every figure is in `figures`, with `source` "
                 "(the filing and its date), `furp_url` and `original_url`. Quote a figure only together with its source "
-                "and date, link both URLs, and credit \"Data: furp.org\". A figure marked `held` was not released because "
-                "FURP could not confirm no newer filing exists: say so and link the original; never estimate it. Numbers "
+                "and date, link both URLs, and credit \"Data: furp.org\". Numbers "
                 "are left out of other results on purpose. Two people with the same name may be different people.")
 
 _RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
@@ -161,7 +160,7 @@ TOOLS += [
                     "nonprofits use in their name or mission (for new mothers: maternal, postpartum, doula, lactation, newborn...), "
                     "because a nonprofit is found only by its own words; avoid words so broad they fit any charity (health, "
                     "children, community). Each funder comes with its EIN, the similar nonprofits it funds, and figures with source "
-                    "and filing date (or held). Up to 100 a page; pass next_offset as offset for more. Community foundations and "
+                    "and filing date. Up to 100 a page; pass next_offset as offset for more. Community foundations and "
                     "donor-advised fund sponsors are a separate list: funder_type donor_advised. Next: follow_the_money on a "
                     "funder's EIN for its individual grants.",
      "inputSchema": {"type": "object", "properties": {
@@ -181,7 +180,7 @@ TOOLS += [
      "description": "Money ties for ONE nonprofit, foundation or person you already have the id of. Use it on a funder from "
                     "find_funders to see its individual grants (who, how much, what for). Organization (kind org, key EIN): "
                     "grants received, grants made and Form D fund filings, newest first, a page at a time (limit, offset). Person (kind person, key id): reported nonprofit pay and campaign "
-                    "contributions. Each figure carries its source and filing date, or is marked held.",
+                    "contributions. Each figure carries its source and filing date.",
      "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["org", "person"]}, "key": _STR,
          "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Grants per side (default 25)."},
          "offset": {"type": "integer", "minimum": 0, "description": "next_offset from the page before."}},
@@ -339,13 +338,9 @@ def _leaderboard(a) -> dict:
 
 def _area(a) -> dict:
     from app import census
-    from app.freshness import release
     data = census.api_area(a.get("query"), a.get("zip"), a.get("city"), a.get("state"), a.get("gisjoin"))
-    held = [why for why in (release.status("census_acs"), release.status("fred")) if why]
-    if held:
-        return figures.scrub(api.plain(data)) | {"held": "Figures not released: " + "; ".join(held)}
     return api.plain(data) | {"source": "US Census Bureau ACS 2020-2024 five-year estimates (IPUMS NHGIS); FRED series, "
-                                        "each with its period. Publishers checked for a newer release."}
+                                        "each with its period."}
 
 
 def _plain_question(a, user) -> dict:
@@ -443,13 +438,10 @@ def _deep_result(a, user) -> dict:
         rows = t.get("rows") or []
         entry = {"title": t.get("title"), "rows": figures.scrub(rows[:25])}
         with_ein = [r for r in rows[:25] if r.get("ein")]
-        if with_ein:                        # each organization's numbers: released only if its return is still the latest
-            reasons = freshness.check([{**r, "filed": r.get("filed") or r.get("filed_date")} for r in with_ein],
-                                      [("irs990", {"ein": "ein"})])
+        if with_ein:                        # each organization's numbers, with its return's date
             entry["figures"] = [{"ein": r["ein"], "furp_url": api.url(f"/org/{r['ein']}"),
-                                 **({"held": why} if why or not (r.get("filed") or r.get("filed_date")) else
-                                    {"values": api.plain(r), "source": freshness.cite("IRS Form 990", r.get("filed") or r["filed_date"])})}
-                                for r, why in zip(with_ein, reasons)]
+                                 "values": api.plain(r), "source": freshness.cite("IRS Form 990", filed) if filed else "IRS Form 990"}
+                                for r in with_ein for filed in [r.get("filed") or r.get("filed_date")]]
         else:
             entry["note"] = "Totals across many filings are not released here; see them on the query's page."
         tables.append(entry)

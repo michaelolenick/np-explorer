@@ -189,11 +189,11 @@ def test_limits_cannot_pass_their_ceiling_and_overload_refuses(monkeypatch):
             pass
 
 
-def test_no_bare_figures_and_unchecked_figures_are_held():
+def test_no_bare_figures_and_every_figure_has_its_source():
     got = mcp_figures.scrub({"name": "X", "id": 5, "total_revenue": 100, "pay_by_year": {"2024": 7}, "note": "paid $5", "years": [2024]})
     assert got == {"name": "X", "id": 5, "years": [2024]}
-    held = mcp_figures.release([{"label": "a", "amount": 5, "filed": "2024-01-01"}], ("amount",), [], "Nowhere")
-    assert "values" not in held[0] and "Not released" in held[0]["held"]
+    out = mcp_figures.release([{"label": "a", "amount": 5, "filed": "2024-01-01"}], ("amount",), [], "Form 990")
+    assert out == [{"label": "a", "values": {"amount": 5}, "source": "Form 990, filed January 1, 2024"}]
 
 
 @pytest.mark.parametrize("text,cents", [("5", 500), ("0", 0), ("7.50", 750), ("$10", 1000), ("0.50", 50)])

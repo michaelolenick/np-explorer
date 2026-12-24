@@ -301,12 +301,11 @@ ORDER BY n_patents DESC LIMIT 25""",
     },
     {
         "slug": "np-address-pileup",
-        "held": "held: the count spans thousands of returns, so there is no single filing date to check",
         "theme": "Nonprofit oddities",
         "hook": "{orgs_txt} nonprofits list {street}, {city} as their address",
         "title": "One street address, thousands of nonprofits",
         "why": "Non-PO-box addresses shared by 100 or more filing nonprofits, often a trustee, bank or family-foundation administrator doing the paperwork.",
-        # held: the count spans thousands of returns, so there is no filing date to print and check
+        # the count spans thousands of returns, so there is no single filing date to print
         "source": "Form 990 returns and the IRS Business Master File",
         "fresh": [],
         "sql": """
@@ -385,7 +384,7 @@ ORDER BY amt DESC LIMIT 25""",
         "hook": "At {name}, the highest-paid person on the public payroll is a coach, at {pay_m}",
         "title": "Universities where the top salary belongs to a coach",
         "why": "Matching state payroll records to coach job titles: at these public universities the single highest total pay on the payroll is a coach's.",
-        # held: the state payroll files we load carry no publication date
+        # the state payroll files we load carry no publication date
         "source": "state public payroll records",
         "verb": "published",
         "fresh": [("release", {"sources": ["gov_payroll"]})],
