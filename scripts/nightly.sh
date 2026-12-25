@@ -51,6 +51,8 @@ src "form adv" .venv/bin/python -m loader.adv
 [ "$(date -u +%u)" = 7 ] && { src "sec refresh" .venv/bin/python -m loader.sec_bulk refresh; }
 # IPO registrations (loader/s1.py): the current quarter's EDGAR index, the submissions zip (1.5 GB, weekly) and the ties.
 [ "$(date -u +%u)" = 7 ] && { src "s1" .venv/bin/python -m loader.s1; }
+# Every SEC company by name, former name and ticker, and every insider by name (loader/sec_filers.py), from that same zip.
+[ "$(date -u +%u)" = 7 ] && { src "sec filers" nice -n 15 .venv/bin/python -m loader.sec_filers; }
 # Offering terms (loader/s1_terms.py): the prospectus cover pages of registrants not read yet (a few hundred a week), the
 # roll-ups onto ipo_companies and ipo_underwriters, then the pricing and underwriter boards (app/ipo_terms_boards.py).
 [ "$(date -u +%u)" = 7 ] && { src "s1 terms" .venv/bin/python -m loader.s1_terms --limit 4000; }

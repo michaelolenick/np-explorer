@@ -53,15 +53,17 @@ TOOLS = [
      "description": "Look up a person or organization BY NAME (or EIN). Not for topics or causes: to find funders, donors or "
                     "foundations for a cause use find_funders. Covers people on "
                     "nonprofit tax returns (officers, directors, key employees), nonprofits (by name or EIN), "
-                    "nonprofit contractors and colleges. Returns each match's furp.org URL and its id for get_person "
+                    "nonprofit contractors, colleges, and SEC "
+                    "filers: companies by name, former name or ticker with their insiders and filings, and insiders and selling "
+                    "stockholders by name (type sec). Returns each match's furp.org URL and its id for get_person "
                     "or get_organization, and `areas`: the counties and cities most of the matches are in, each with "
                     "census measures that fit the query (population, median household income, poverty rate, education, "
                     "housing, race, age, foreign-born share; IPUMS NHGIS) and ready comparisons, so an answer can say "
                     "what the places behind the records are like. Each area's url keeps the query as context (?q=, ?topic=), "
                     "so that area's page lists the records for the subject first; area_url is the plain page.",
      "inputSchema": {"type": "object", "properties": {
-         "query": {"type": "string", "description": "A person's or organization's name, or an EIN."},
-         "type": {"type": "string", "enum": ["all", "people", "organizations", "contractors", "schools"],
+         "query": {"type": "string", "description": "A person's, organization's or company's name, an EIN, or a stock ticker."},
+         "type": {"type": "string", "enum": ["all", "people", "organizations", "contractors", "schools", "sec"],
                   "description": "Limit to one kind of result (default all)."},
          "limit": {"type": "integer", "minimum": 1, "maximum": 25, "description": "Results per kind (default 10)."}},
          "required": ["query"], "additionalProperties": False}},
@@ -148,7 +150,8 @@ TOOLS += [
      "description": "A person, nonprofit, company, fund or other record: who or what it is, its figures (each with source, "
                     "filing date and links) and every record cross-referenced to it. kind: org (key: EIN), person (key: id "
                     "from search), company (a company in FURP's tariff data; key from search_dataset), formd (CIK), sec "
-                    "(CIK), contractor, fec_committee, lda_client and the other kinds listed under get_links.",
+                    "(CIK: the company, its insiders and filings), sec_insider (CIK), fec_donor (every contribution; key from "
+                    "search_dataset politics, like 78749:jane q smith, or the donor's full name; a ZIP code alone is not a key), contractor, fec_committee, lda_client and the other kinds listed under get_links.",
      "inputSchema": {"type": "object", "properties": {"kind": _STR, "key": _STR}, "required": ["kind", "key"],
                      "additionalProperties": False}},
     {"name": "find_funders", "title": "Find funders for a cause, or funders of organizations like X",
@@ -246,6 +249,20 @@ def _entity(a) -> dict:
         return api.plain({"name": c["name"], "key": c["key"], "url": api.url("/tariffs/company/" + quote(c["key"])),
                           "first_filing": c["first"], "last_filing": c["last"], "cross_links": [dict(x) for x in links],
                           "figures_note": "Tariff filings and donation totals are on the page, each with its source."})
+    if kind in ("sec", "sec_insider"):
+        from app import sec_search
+        found = sec_search.entity(kind, key)
+        if found:
+            return found | {"cross_links": figures.scrub(api.xlinks_view(kind, found["key"]))}
+    if kind == "fec_donor":
+        from app import sec_search
+        got = sec_search.donors(key)
+        if not got:
+            raise Refused("no such donor; the key is ZIP:name as search_dataset (politics) gives it, like 78749:jane q smith, or "
+                          "the donor's full name. A ZIP code alone is not a donor.")
+        out = [sec_search.donor_entity(d) for d in got]
+        out[0]["cross_links"] = figures.scrub(api.xlinks_view(kind, out[0]["key"]))
+        return out[0] | ({"same_name_at_other_zips": out[1:]} if len(out) > 1 else {})
     return figures.scrub(api.xlinks_view(kind, key))
 
 
@@ -365,6 +382,9 @@ def _plain_question(a, user) -> dict:
         return {"reading": ask.describe(intent)} | _find_funders({**asked, "state": intent.get("state")}) | {
             "url": link, "next": "Call find_funders for more pages, synonyms or figures."}
     res = ask.run_page(intent)
+    if res.get("kind") == "sec_insiders":
+        return {"reading": ask.describe(intent), "kind": "sec_insiders", "company": res["company"], "rows": res["rows"], "others": res["others"],
+                "source": "SEC Forms 3, 4 and 5", "url": link}
     return figures.scrub(api.link(api.plain({"reading": ask.describe(intent), "rows": res.get("rows") or [],
                                              "kind": res.get("kind")}))) | {"url": link}
 

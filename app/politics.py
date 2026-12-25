@@ -131,10 +131,17 @@ def search_donors(q: str, state: str | None = None, limit: int = 50) -> list[dic
     with it when the query is a single word plus a partial."""
     from app import suppress
     n = normalize_name(q)
-    if not n or " " not in n or suppress.is_suppressed_name(n):
+    if not n or suppress.is_suppressed_name(n):
         return []
     with db.conn() as conn:
         conn.execute("SET LOCAL statement_timeout = '8s'")
+        if " " not in n:                          # a surname alone: donors of $10,000+ in a cycle, largest first (2026-12-25)
+            rows = conn.execute("""SELECT split_part(ref, '|', 2) AS name_norm, nullif(split_part(ref, '|', 1), '') AS zip5, min(name) AS name,
+                                          min(city) AS city, min(state) AS state, (array_agg(org ORDER BY amount DESC NULLS LAST))[1] AS employer,
+                                          NULL::bigint AS n, sum(amount) AS total, min(y1) AS first, max(y2) AS last
+                                   FROM person_index WHERE sk = pk_skey(%s) AND last = %s AND src = 'fecdon' AND (%s::text IS NULL OR state = %s)
+                                   GROUP BY ref ORDER BY sum(amount) DESC NULLS LAST LIMIT %s""", (n, n, state, state, limit)).fetchall()
+            return [r for r in rows if not suppress.is_suppressed_name(r["name_norm"])]
         return conn.execute(f"""
             SELECT c.name_norm, c.zip5, min(c.name) AS name, min(c.city) AS city, min(c.state) AS state,
                    mode() WITHIN GROUP (ORDER BY c.employer) AS employer, count(*) AS n,

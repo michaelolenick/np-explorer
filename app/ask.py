@@ -196,6 +196,11 @@ TOOLS = [
          "company": {"type": "string", "description": "The company, as named (Boeing, Apple)"},
          "year_from": {"type": "integer", "description": "Only from this year on, if the question says"}},
          "required": ["company"]}},
+    {"name": "sec_insiders", "description": "The officers, directors, insiders and 10% owners of one public company, from its "
+                                         "SEC filings (Forms 3, 4 and 5). Use for \"Who are the insiders of Nakamoto Inc?\" or \"Who are "
+                                         "Tesla's officers and directors?\". For a nonprofit use org_people.",
+     "input_schema": {"type": "object", "properties": {
+         "company": {"type": "string", "description": "The company's name or ticker, as named"}}, "required": ["company"]}},
     {"name": "securities_registration", "description": "Whether a person or firm is registered to sell securities or "
                                                     "advise on investments (broker, investment adviser "
                                                     "representative, broker-dealer, adviser firm), with their firm, "
@@ -536,6 +541,9 @@ def validate(tool: str, args) -> dict:
     if tool == "securities_registration":
         name = _str(a.get("name"), 100)
         return {"intent": tool, "name": name, "state": _state(a.get("state"))} if name else _unknown()
+    if tool == "sec_insiders":
+        company = _str(a.get("company"), 100)
+        return {"intent": tool, "company": company} if company else _unknown()
     if tool == "buybacks":
         company = _str(a.get("company"), 100)
         return {"intent": tool, "company": company, "year_from": _year(a.get("year_from"))} if company else _unknown()
@@ -795,7 +803,13 @@ def rule_parse(question: str) -> dict | None:
         return ci
     m = LISTED_AT.match(question or "")
     if not m:
-        return None
+        from app import sec_search                  # "who are the officers and insiders of Nakamoto Inc" (owner, 2026-12-25)
+        try:
+            company = sec_search.asked(question or "")
+        except Exception:  # noqa: BLE001 - the model reads it instead
+            log.exception("sec insiders question")
+            company = None
+        return {"intent": "sec_insiders", "company": company[:100]} if company else None
     return validate("listed_at", {"name": m["name"].strip(" ,"), "org": re.sub(r"^the\s+", "", m["org"].strip(" ,"), flags=re.I)})
 
 
@@ -1010,6 +1024,9 @@ def run(intent: dict) -> dict:
     if i == "securities_registration":
         from app import registrations
         return registrations.answer(intent.get("name") or "", intent.get("state"))
+    if i == "sec_insiders":
+        from app import sec_search
+        return sec_search.answer(intent.get("company") or "")
     if i == "buybacks":
         from app import buybacks
         return buybacks.answer(intent.get("company") or "", intent.get("year_from"))
@@ -1593,6 +1610,8 @@ def describe(intent: dict) -> str:
         return f"whether “{intent['name']}” is listed on any Form D or Form ADV for “{intent['org']}”"
     if i == "securities_registration":
         return f"“{intent['name']}”: securities registration (broker or investment adviser)" + st
+    if i == "sec_insiders":
+        return f"the officers, directors and insiders of “{intent['company']}” in SEC filings"
     if i == "buybacks":
         return (f"“{intent['company']}”: share buybacks and insider sales"
                 + (f" from {intent['year_from']}" if intent.get("year_from") else ""))

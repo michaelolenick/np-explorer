@@ -222,9 +222,11 @@ def _politics(q, n):
                               FROM fec_committees WHERE name ILIKE %s ORDER BY cmte_id, cycle DESC LIMIT %s""",
                            (_like(q), n)).fetchall()
     donors = politics.search_donors(q, limit=n)
+    from app.sec_search import donor_key
     return {"committees": [{**c, "url": url(slugs.canonical("committee", c["cmte_id"], c["name"]))} for c in cms],
-            "donors": [{**d, "url": url(politics.donor_url(d["name_norm"], d.get("zip5")))} for d in donors
-                       if d.get("name_norm")]}
+            "donors": [{**d, "kind": "fec_donor", "key": donor_key(d["name_norm"], d.get("zip5")), "url": url(politics.donor_url(d["name_norm"], d.get("zip5")))} for d in donors
+                       if d.get("name_norm")],
+            "note": None if len(q.split()) > 1 else "By surname alone, only donors of 10,000 dollars or more in a cycle; give the full name for every donor."}
 
 
 def _lobbying(q, n):
@@ -291,6 +293,11 @@ def _boards(q, n):
     from app import boards
     return [{**b, "url": url(b["subject_url"]) if (b.get("subject_url") or "").startswith("/") else b.get("subject_url")}
             for b in boards.search(q)[:n]]
+
+
+def _sec(q, n):
+    from app import sec_search
+    return sec_search.dataset(q, n)
 
 
 def _ipos(q, n):
@@ -366,9 +373,9 @@ DATASETS = [
     {"id": "insider-trades", "name": "SEC insider filings (Forms 3, 4 and 5), executive pay and share buybacks",
      "source": "SEC EDGAR", "source_url": "https://www.sec.gov/edgar", "flag": ("corporate", "PUBLIC"),
      "description": "Company insiders and their trades, executive pay, and buybacks next to insider selling; insiders "
-                    "are linked to the same people on nonprofit returns. Reached through person profiles and company "
-                    "pages.", "pages": ["/corporate/company/{name-slug}-{cik}", "/corporate/insider/{name-slug}-{cik}"],
-     "search": None},
+                    "are linked to the same people on nonprofit returns. Search it by company name, former name, ticker or CIK "
+                    "(gives the company, its insiders, filings and selling stockholders) or by an insider's name.", "pages": ["/corporate/company/{name-slug}-{cik}", "/corporate/insider/{name-slug}-{cik}"],
+     "search": _sec},
     {"id": "securities-registrations", "name": "Broker-dealer and investment adviser registrations",
      "source": "SEC broker-dealer list and IAPD compilation reports", "source_url": "https://adviserinfo.sec.gov/",
      "description": "Whether a person or firm is registered to sell securities or advise on investments.",
@@ -506,8 +513,8 @@ def search(q: str, kind: str = "all", limit: int = 10) -> dict:
     q = (q or "").strip()[:120]
     if len(q) < 2:
         raise HTTPException(400, "q: at least 2 characters")
-    if kind not in ("all", "people", "organizations", "contractors", "schools"):
-        raise HTTPException(400, "type: all, people, organizations, contractors or schools")
+    if kind not in ("all", "people", "organizations", "contractors", "schools", "sec"):
+        raise HTTPException(400, "type: all, people, organizations, contractors, schools or sec")
     return _cached_search(q, kind, max(1, min(int(limit), 25)))
 
 
@@ -525,6 +532,13 @@ def _cached_search(q: str, kind: str, limit: int) -> dict:
             res["contractors"] = _contractors(q, min(limit, 10))
         if kind in ("all", "schools"):
             res["schools"] = _schools(q, min(limit, 10))
+        if kind in ("all", "sec"):                  # SEC companies (name, former name, ticker) and insiders (owner, 2026-12-25)
+            try:
+                res["sec"] = _sec(q, limit if kind == "sec" else min(limit, 5))
+            except Exception:  # noqa: BLE001 - one more kind of result; never fail the others
+                if kind == "sec":
+                    raise
+                res["sec"] = None
         # The places behind the results (app/census.py; owner, 2026-11-13): the counties and cities most of the matches
         # are in, with census measures, so assistants get the demographics with the records.
         try:

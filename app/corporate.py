@@ -117,7 +117,9 @@ def company(cik: str) -> dict | None:
                            (str(int(cik)),)).fetchall()
         from app import buybacks
         bb = buybacks.company(cik)
-        if not f and not pay and not bb:
+        from app import sec_search
+        fl = sec_search.filer(cik)                      # every SEC company has a page (loader/sec_filers.py, 2026-12-25)
+        if not f and not pay and not bb and not fl:
             return None
         insiders = conn.execute("""
             SELECT o.owner_cik, min(o.owner_name) AS owner_name, string_agg(DISTINCT o.relationship, '; ') AS roles,
@@ -125,9 +127,10 @@ def company(cik: str) -> dict | None:
             FROM sec_insider_filings fi JOIN sec_insider_owners o ON o.accession = fi.accession
             WHERE fi.issuer_cik = %s GROUP BY 1 ORDER BY max(fi.filing_date) DESC LIMIT 200""", (cik,)).fetchall()
     from app import categories
-    return {"cik": cik, "f": f, "pay": pay, "insiders": insiders, "bb": bb, "fd_cat": categories.formd_for_cik(cik),
+    return {"cik": cik, "f": f, "pay": pay, "insiders": insiders, "bb": bb, "filer": fl,
+            "filings": sec_search._filings(cik, (fl or {}).get("filings")), "fd_cat": categories.formd_for_cik(cik),
             "company_name": (f or {}).get("issuer_name") or (pay[0]["entity_name"] if pay else None)
-                            or (bb or {}).get("name") or cik}
+                            or (bb or {}).get("name") or (fl or {}).get("name") or cik}
 
 
 EXEMPTIONS = {

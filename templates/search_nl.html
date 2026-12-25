@@ -336,6 +336,15 @@
 {% elif r.kind == "registration" %}
 {% include "_registration_answer.html" %}
 
+{% elif r.kind == "sec_insiders" %}
+<h2><a href="{{ r.company.url }}">{{ r.company.name }}</a>{% if r.company.tickers %} <span class="muted">{{ r.company.tickers | join(", ") }}</span>{% endif %}</h2>
+{% if r.company.former_names %}<p class="muted">Formerly {{ r.company.former_names | join("; ") }}</p>{% endif %}
+{% if r.rows %}<div class="scroll"><table>
+<thead><tr><th>Insider</th><th>Title</th><th>Role</th><th>Latest filing</th></tr></thead>
+<tbody>{% for i in r.rows %}<tr><td><a href="{{ i.url }}">{{ i.name }}</a></td><td>{{ i.title or "" }}</td><td>{{ i.roles or "" }}</td><td>{{ i.last_filed }}</td></tr>{% endfor %}</tbody>
+</table></div>
+<p class="muted">From SEC Forms 3, 4 and 5.</p>{% else %}<p>No insider filings (Forms 3, 4 and 5) on file for this company.</p>{% endif %}
+
 {% elif r.kind == "buybacks" %}
 {% include "_buybacks_answer.html" %}
 
