@@ -190,8 +190,20 @@ def _flow(conn, request: Request, rid: str) -> dict | None:
 EXPIRED = "That sign-in has expired. Go back to your assistant and connect FURP again."
 
 
+def raw_state(request: Request) -> str | None:
+    """The assistant's `state` exactly as it stands in the address: never decoded, re-encoded or shortened, because the assistant may have
+    signed or encrypted it (2026-12-25: Google's is over 1,050 characters, a 600-character cut broke every Gemini connection). None: not sent.
+    Only characters that may not stand in an address at all (a space, a quote, <, >, a control or non-ASCII byte) are percent-encoded."""
+    found = None
+    for part in request.scope.get("query_string", b"").split(b"&"):
+        name, eq, value = part.partition(b"=")
+        if name == b"state" and eq:
+            found = "".join(chr(b) if 0x21 <= b <= 0x7e and chr(b) not in '"<>' else f"%{b:02X}" for b in value)
+    return found
+
+
 @router.get("/oauth/authorize", response_class=HTMLResponse, include_in_schema=False)
-def authorize(request: Request, client_id: str = "", redirect_uri: str = "", response_type: str = "", state: str = "",
+def authorize(request: Request, client_id: str = "", redirect_uri: str = "", response_type: str = "",
               code_challenge: str = "", code_challenge_method: str = "", resource: str = "", r: str = "", error: str = ""):
     if r:                                               # coming back to a request already started
         with db.conn() as conn:
@@ -210,7 +222,7 @@ def authorize(request: Request, client_id: str = "", redirect_uri: str = "", res
     with db.conn() as conn:
         conn.execute("""INSERT INTO mcp_auth_requests (id, client_id, redirect_uri, state, challenge, resource, browser_hash,
                             expires_at) VALUES (%s,%s,%s,%s,%s,%s,%s, now() + make_interval(mins => %s))""",
-                     (rid, client_id, redirect_uri, state[:600], code_challenge, resource[:200], _hash(browser), REQUEST_MINUTES))
+                     (rid, client_id, redirect_uri, raw_state(request), code_challenge, resource, _hash(browser), REQUEST_MINUTES))
     resp = RedirectResponse(f"/oauth/authorize?r={rid}", status_code=303)
     resp.set_cookie(BROWSER_COOKIE, browser, max_age=REQUEST_MINUTES * 60, httponly=True, secure=accounts._secure(),
                     samesite="lax", path="/")
@@ -242,7 +254,7 @@ def _leave(request: Request, flow: dict, user_id: int, **ctx) -> HTMLResponse:
         conn.execute("""INSERT INTO mcp_codes (code_hash, client_id, user_id, redirect_uri, challenge, expires_at)
                         VALUES (%s,%s,%s,%s,%s, now() + make_interval(secs => %s))""",
                      (_hash(code), flow["client_id"], user_id, flow["redirect_uri"], flow["challenge"], CODE_SECONDS))
-    target = _with(flow["redirect_uri"], {"code": code, "state": flow["state"], "iss": BASE})
+    target = _with(flow["redirect_uri"], {"code": code, "iss": BASE}, flow["state"])
     # A page that moves on by itself, not a redirect: the site's form-action policy would block a redirected form post.
     # When there is something to click first (the newsletter link), it waits for the person.
     return _page(request, "leaving", target=target, client=flow["client_name"], **ctx)
@@ -413,7 +425,7 @@ async def consent(request: Request):
     if not flow or not flow["user_id"]:
         return _page(request, "problem", 400, message=EXPIRED)
     if form.get("decision") != "allow":
-        target = _with(flow["redirect_uri"], {"error": "access_denied", "state": flow["state"]})
+        target = _with(flow["redirect_uri"], {"error": "access_denied", "iss": BASE}, flow["state"])
         with db.conn() as conn:
             conn.execute("DELETE FROM mcp_auth_requests WHERE id = %s", (rid,))
         return _page(request, "leaving", target=target, client=flow["client_name"])
@@ -447,8 +459,9 @@ async def consent(request: Request):
                   wanted_news=subscribe, joined=alliance_wanted)
 
 
-def _with(uri: str, params: dict) -> str:
-    q = urlencode({k: v for k, v in params.items() if v})
+def _with(uri: str, params: dict, state: str | None) -> str:
+    """The address back to the assistant. `state` (raw_state above) is appended as it is, never through urlencode."""
+    q = urlencode(params) + ("" if state is None else "&state=" + state)
     return uri + ("&" if urlsplit(uri).query else "?") + q
 
 
