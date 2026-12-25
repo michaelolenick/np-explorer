@@ -49,6 +49,7 @@ server {
     # One canonical host: www redirects to the bare domain (one copy of every page for search engines).
     if ($np_old_mcp) { return 308 https://mcp.furp.org/mcp; }      # www.furp.org/mcp: straight to the one MCP server (np-limits.conf)
     if ($np_scraper) { return 403; }                                # two scrapers, by address block (np-limits.conf, owner 2026-12-25)
+    if ($np_mac_old) { return 403; }                                # the same scraper from new addresses (np-limits.conf, owner 2026-12-25)
     if ($host = www.furp.org) {
         return 301 https://furp.org$request_uri;
     }

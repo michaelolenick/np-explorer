@@ -31,3 +31,13 @@ def test_the_list_is_small_blocks_and_installed():
     nets = re.findall(r"^(\S+/\d+) (mac|tc);$", (CONF / "np-scraper-nets.conf").read_text(), re.M)
     assert len(nets) > 100 and all(ipaddress.ip_network(n).prefixlen >= 18 for n, _ in nets)
     assert "np-scraper-nets.conf:/etc/nginx/np-scraper-nets.conf" in pathlib.Path("scripts/nginx-apply.sh").read_text()
+
+
+def test_the_moving_scraper_is_known_by_its_browser():
+    limits = (CONF / "np-limits.conf").read_text()
+    (rule,) = re.findall(r'"~(.+?)" 1;', limits[limits.index("$http_user_agent\" $np_mac_old {"):].split("\n}", 1)[0])
+    hit = lambda ua=MAC, open_path=0, signed=0, bot=0, ref="", js="", uri="/person/a-1": re.search(rule, f"{open_path}|{signed}|{bot}|{ref}|{js}|{uri}|{ua}")  # noqa: E731
+    assert hit() and hit(MAC.replace("150", "149"))
+    assert not hit(uri="/") and not hit(open_path=1) and not hit(signed=1) and not hit(bot=1) and not hit(js="1")
+    assert not hit(ref="https://www.google.com/") and not hit(MAC.replace("150", "160")) and not hit(MAC + " Edg/150.0.0.0") and not hit(FIREFOX)
+    assert "if ($np_mac_old) { return 403; }" in (CONF / "furp.org").read_text() and "np_mac_old" not in (CONF / "mcp.furp.org").read_text()
