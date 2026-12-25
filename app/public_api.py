@@ -167,11 +167,11 @@ def _safe(fn, *a, **k):
 # --- datasets -------------------------------------------------------------------------------------------------
 
 def _orgs(q, n):
-    from app import queries
+    from app import org_rank
     return urls([{"name": o["name"], "ein": o["ein"], "city": o.get("city"), "state": o.get("state"),
                   "ntee": o.get("ntee"), "latest_filing_year": o.get("latest_filing_year"),
                   "latest_total_revenue": o.get("latest_total_revenue"), "latest_total_assets": o.get("latest_total_assets")}
-                 for o in queries.search_orgs(q, n)], "org", "ein", "name")
+                 for o in org_rank.search(q, n)], "org", "ein", "name")
 
 
 def _people(q, n):
