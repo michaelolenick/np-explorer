@@ -183,6 +183,33 @@ def org_targets(conn, status) -> None:
     status(f"xlinks: {conn.execute('SELECT count(*) FROM t_orgs').fetchone()[0]:,} organization targets")
 
 
+def merge(conn) -> tuple[int, int]:
+    """Bring the live xlinks in line with xlinks_new by writing only the rows that differ, then drop xlinks_new.
+    Page queries keep reading the old rows until the commit. The TRUNCATE and refill this replaced (db.swap_table) held an
+    exclusive lock on the table for 8 minutes: every person and organization page hung and the waiting room opened
+    (2026-12-21, 23 and 24). Rows with a linker belong to other loaders and are never removed here."""
+    conn.execute("ANALYZE xlinks_new")
+    gone = conn.execute("""DELETE FROM xlinks x WHERE x.linker IS NULL AND NOT EXISTS (
+                               SELECT 1 FROM xlinks_new n WHERE n.src_kind = x.src_kind AND n.src_key = x.src_key
+                                                            AND n.dst_kind = x.dst_kind AND n.dst_key = x.dst_key)""").rowcount
+    cols = "src_kind, src_key, src_name, src_state, dst_kind, dst_key, dst_name, how, linker, added"
+    put = conn.execute(f"""
+        INSERT INTO xlinks ({cols})
+        SELECT {", ".join("n." + c for c in cols.split(", "))} FROM xlinks_new n
+        LEFT JOIN xlinks x ON x.src_kind = n.src_kind AND x.src_key = n.src_key AND x.dst_kind = n.dst_kind AND x.dst_key = n.dst_key
+        WHERE x.src_kind IS NULL
+           OR (x.src_name, x.src_state, x.dst_name, x.how, x.linker) IS DISTINCT FROM (n.src_name, n.src_state, n.dst_name, n.how, n.linker)
+        ON CONFLICT (src_kind, src_key, dst_kind, dst_key) DO UPDATE
+            SET src_name = excluded.src_name, src_state = excluded.src_state, dst_name = excluded.dst_name,
+                how = excluded.how, linker = excluded.linker, added = excluded.added""").rowcount
+    conn.commit()
+    conn.execute("DROP TABLE xlinks_new")
+    conn.commit()
+    conn.execute("ANALYZE xlinks")
+    conn.commit()
+    return gone, put
+
+
 def build(status=print) -> dict:
     from loader import offpeak
     offpeak.wait("xlinks", status)
@@ -280,8 +307,9 @@ def build(status=print) -> dict:
         # The continuous engine's rows (loader/xref.py, tagged with their linker) survive the rebuild (2026-11-13).
         if conn.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'xlinks' AND column_name = 'linker'").fetchone():
             conn.execute("INSERT INTO xlinks_new SELECT * FROM xlinks WHERE linker IS NOT NULL ON CONFLICT DO NOTHING")
-        db.swap_table(conn, "xlinks")
-        conn.execute("ANALYZE xlinks")
+        conn.commit()
+        gone, put = merge(conn)
+        status(f"xlinks: {gone:,} old links removed, {put:,} added or changed")
         conn.execute("DELETE FROM xlink_counts")
         conn.execute("""INSERT INTO xlink_counts SELECT src_kind, dst_kind, count(*), count(DISTINCT src_key), now()
                         FROM xlinks GROUP BY 1, 2""")
