@@ -213,3 +213,15 @@ def test_donate_page_zero_and_negative_never_reach_stripe(monkeypatch):
     assert "thank you for using FURP" in client.post("/donate", data={"other": "0"}).text
     assert "negative" in client.post("/donate", data={"other": "-4"}).text
     assert "$0.50" in client.post("/donate", data={"other": "0.10"}).text
+
+
+def test_there_is_one_mcp_server_and_every_old_address_goes_to_it():
+    """Owner, 2026-12-24: exactly one MCP server. furp.org/mcp only ever redirects (308 keeps a POST a POST), never answers a tool call."""
+    c = TestClient(main.app, base_url="https://furp.org", follow_redirects=False)
+    for path in ("/mcp", "/mcp/", "/mcp?x=1"):
+        for method in ("GET", "POST", "DELETE"):
+            r = c.request(method, path)
+            assert (r.status_code, r.headers["location"]) == (308, "https://mcp.furp.org/mcp"), (method, path)
+    for path in ("/mcp", "/mcp/"):
+        r = TestClient(main.app, base_url="https://mcp.furp.org", follow_redirects=False).post(path, json={})
+        assert r.status_code == 401 and "https://mcp.furp.org/" in r.headers["www-authenticate"]

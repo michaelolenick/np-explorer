@@ -52,6 +52,30 @@ def status_of(conn, file: str) -> str | None:
     return row[0] if row else None
 
 
+def merge_table(conn: psycopg.Connection, name: str, key: str) -> tuple[int, int]:
+    """Replace the rows of `name` with those of `name`_new by writing only the differences, in the caller's transaction, then drop
+    `name`_new. Unlike swap_table's TRUNCATE, page queries are never blocked: they read the old rows until the commit (2026-12-24:
+    the nightly refills hung the organization pages). `key` is the primary key, comma separated. Returns (removed, written)."""
+    def columns(t):
+        return [r[0] for r in conn.execute("""SELECT attname FROM pg_attribute WHERE attrelid = %s::regclass AND attnum > 0
+                                              AND NOT attisdropped ORDER BY attnum""", (t,)).fetchall()]
+    if conn.execute("SELECT to_regclass(%s) IS NULL", (name,)).fetchone()[0] or set(columns(name)) != set(columns(f"{name}_new")):
+        swap_table(conn, name)                      # the first build, or a build with new columns
+        return 0, 0
+    keys = [k.strip() for k in key.split(",")]
+    cols = columns(f"{name}_new")
+    rest = [c for c in cols if c not in keys]
+    match = " AND ".join(f"n.{k} = t.{k}" for k in keys)
+    conn.execute(f"ANALYZE {name}_new")
+    gone = conn.execute(f"DELETE FROM {name} t WHERE NOT EXISTS (SELECT 1 FROM {name}_new n WHERE {match})").rowcount
+    put = conn.execute(f"""
+        INSERT INTO {name} ({", ".join(cols)}) SELECT {", ".join("n." + c for c in cols)} FROM {name}_new n LEFT JOIN {name} t ON {match}
+        WHERE t.{keys[0]} IS NULL OR ({", ".join("t." + c for c in rest)}) IS DISTINCT FROM ({", ".join("n." + c for c in rest)})
+        ON CONFLICT ({", ".join(keys)}) DO UPDATE SET {", ".join(f"{c} = excluded.{c}" for c in rest)}""").rowcount
+    conn.execute(f"DROP TABLE {name}_new")
+    return gone, put
+
+
 def swap_table(conn: psycopg.Connection, name: str) -> None:
     """Replace table `name` with `name`_new. When `name` exists its rows are replaced in place (TRUNCATE and
     INSERT in this transaction), so views that depend on it, such as leaderboard materialized views, survive;

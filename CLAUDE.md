@@ -1,3 +1,5 @@
+Listen to exactly what Michael asks for. When he asks for one of something (one MCP server, one endpoint, one feed, one file), build exactly one. Never create a parallel second version alongside an existing one. If a change seems to need a second one, stop and ask him first.
+
 ## First rules (owner, 2026-12-23)
 
 - Anything broken goes FIRST, alone, in one line. Never bury it.

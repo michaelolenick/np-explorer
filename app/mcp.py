@@ -1,4 +1,4 @@
-"""FURP's remote MCP server at /mcp (owner, 2026-10-27): Claude, ChatGPT and other assistants query FURP directly.
+"""FURP's one remote MCP server, https://mcp.furp.org/mcp (owner, 2026-10-27): Claude, ChatGPT and other assistants query FURP directly.
 
 Streamable HTTP transport (MCP spec 2025-06-18, also answering 2025-03-26 and 2024-11-05 clients), stateless and
 read-only: each POST carries one JSON-RPC message (or a batch) and gets a JSON reply; notifications get 202. There
@@ -557,6 +557,7 @@ def _unauthorized(request: Request) -> JSONResponse:
                                  "Access-Control-Expose-Headers": "Mcp-Session-Id, WWW-Authenticate"})
 
 
+@router.post("/mcp/", include_in_schema=False)
 @router.post("/mcp", include_in_schema=False)
 async def mcp_post(request: Request):
     if not on_connector_host(request):
@@ -585,6 +586,7 @@ async def mcp_post(request: Request):
     return JSONResponse(reply, headers=CORS) if reply is not None else Response(status_code=202, headers=CORS)
 
 
+@router.get("/mcp/", include_in_schema=False)
 @router.get("/mcp", include_in_schema=False)
 async def mcp_get(request: Request):
     if not on_connector_host(request):
@@ -595,11 +597,15 @@ async def mcp_get(request: Request):
                         status_code=405, headers={**CORS, "Allow": "POST, OPTIONS"})
 
 
+@router.delete("/mcp/", include_in_schema=False)
 @router.delete("/mcp", include_in_schema=False)
-async def mcp_delete():
+async def mcp_delete(request: Request):
+    if not on_connector_host(request):
+        return _moved()
     return Response(status_code=405, headers={**CORS, "Allow": "POST, OPTIONS"})
 
 
+@router.options("/mcp/", include_in_schema=False)
 @router.options("/mcp", include_in_schema=False)
 async def mcp_options():
     return Response(status_code=204, headers=CORS)

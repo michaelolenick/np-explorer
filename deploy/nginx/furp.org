@@ -47,6 +47,8 @@ server {
     access_log /var/log/nginx/np-dc-limited.log np_limited if=$np_dc_limited;
 
     # One canonical host: www redirects to the bare domain (one copy of every page for search engines).
+    if ($np_old_mcp) { return 308 https://mcp.furp.org/mcp; }      # www.furp.org/mcp: straight to the one MCP server (np-limits.conf)
+    if ($np_mac149) { return 403; }                                 # one scraper (np-limits.conf, owner 2026-12-24)
     if ($host = www.furp.org) {
         return 301 https://furp.org$request_uri;
     }
@@ -298,6 +300,7 @@ server {
     server_name furp.org www.furp.org;
     # Certificate renewal (certbot webroot) for furp.org.
     location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
+    location ~ ^/mcp/?$ { return 308 https://mcp.furp.org/mcp; }
     location / { return 301 https://furp.org$request_uri; }
 }
 

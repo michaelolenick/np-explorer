@@ -521,6 +521,6 @@ def bearer_user(request: Request) -> tuple[dict | None, str | None]:
 
 
 def challenge_header(path: str = "/mcp") -> str:
-    suffix = "/mcp" if path.endswith("/mcp") else ""
+    suffix = "/mcp" if path.rstrip("/").endswith("/mcp") else ""
     return (f'Bearer realm="FURP", error_description="{NOTICE}", '
             f'resource_metadata="{BASE}/.well-known/oauth-protected-resource{suffix}"')

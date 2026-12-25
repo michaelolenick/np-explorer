@@ -1531,7 +1531,7 @@ async def usage_stats(request: Request, call_next):
 async def no_trailing_slash(request: Request, call_next):
     """/org/x/ is /org/x: a permanent (301) redirect, so each page has one URL (Starlette's own is a 307)."""
     path = request.url.path
-    if request.method in ("GET", "HEAD") and len(path) > 1 and path.endswith("/") and not path.startswith("/static/"):
+    if request.url.path != "/mcp/" and (request.method in ("GET", "HEAD") and len(path) > 1 and path.endswith("/") and not path.startswith("/static/")):
         q = request.url.query
         return RedirectResponse(path.rstrip("/") + (f"?{q}" if q else ""), status_code=301)
     return await call_next(request)

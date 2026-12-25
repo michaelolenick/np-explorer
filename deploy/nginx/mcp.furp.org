@@ -26,7 +26,7 @@ server {
         include /etc/nginx/snippets/np-proxy.conf;
     }
 
-    location ~ ^/(mcp|register|token|revoke|\.well-known/(oauth-(protected-resource|authorization-server)(/mcp)?|openai-apps-challenge))$ {
+    location ~ ^/(mcp/?|register|token|revoke|\.well-known/(oauth-(protected-resource|authorization-server)(/mcp)?|openai-apps-challenge))$ {
         limit_req zone=np_mcp_ip burst=40 nodelay;
         limit_req zone=np_mcp_all burst=80 nodelay;
         limit_conn np_mcp_conn 20;
@@ -42,5 +42,5 @@ server {
     listen [::]:80;
     server_name mcp.furp.org;
     location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
-    location / { return 301 https://mcp.furp.org$request_uri; }
+    location / { return 308 https://mcp.furp.org$request_uri; }      # 308 keeps a POST a POST
 }
