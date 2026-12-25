@@ -222,6 +222,7 @@ def test_there_is_one_mcp_server_and_every_old_address_goes_to_it():
         for method in ("GET", "POST", "DELETE"):
             r = c.request(method, path)
             assert (r.status_code, r.headers["location"]) == (308, "https://mcp.furp.org/mcp"), (method, path)
+    assert c.post("/mcp", headers={"host": "dev.furp.org"}).headers["location"] == "https://mcp.furp.org/mcp"
     for path in ("/mcp", "/mcp/"):
         r = TestClient(main.app, base_url="https://mcp.furp.org", follow_redirects=False).post(path, json={})
         assert r.status_code == 401 and "https://mcp.furp.org/" in r.headers["www-authenticate"]

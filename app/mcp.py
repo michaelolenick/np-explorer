@@ -544,7 +544,7 @@ async def handle(msg, user: dict, client_id: str | None = None) -> dict | None:
 def on_connector_host(request: Request) -> bool:
     """True on mcp.furp.org. furp.org/mcp, the old address, redirects there (owner, 2026-12-23)."""
     host = (request.headers.get("host") or "").split(":")[0].lower()
-    return host not in ("furp.org", "www.furp.org")
+    return host not in ("furp.org", "www.furp.org", "dev.furp.org", "dev.strategystudio.org")
 
 
 def _moved() -> Response:
