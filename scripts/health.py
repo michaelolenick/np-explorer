@@ -438,6 +438,24 @@ def check_signups() -> list[Check]:
                       kind="data", urgent=True)]
 
 
+def tracebacks_of_failed(run: list[str]) -> set[str]:
+    """The error lines a failed loader printed just before its own "... failed (exit N)" line. That line reports them; counted again as
+    "other errors" they made different one-night failures look like one load failing for six nights (2026-12-25)."""
+    out: set[str] = set()
+    for i, line in enumerate(run):
+        if not re.search(r"\bfailed \(exit \d+\)", line):
+            continue
+        for j in range(i - 1, max(-1, i - 400), -1):
+            if re.search(r"\bfailed \(exit \d+\)", run[j]):
+                break
+            if run[j].startswith("Traceback"):
+                chained = any("exception" in x and ("During handling" in x or "direct cause" in x) for x in run[max(0, j - 3):j])
+                out.update(x for x in run[j:i] if x.startswith("Traceback") or "Error:" in x)
+                if not chained:
+                    break
+    return out
+
+
 def check_loads(log_path: Path | None = None) -> list[Check]:
     """Each nightly load: its folders and files exist, and the latest run didn't fail. Failures go to repair_load
     (create what's missing, retry once, then escalate)."""
@@ -454,7 +472,7 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
     out.append(Check("nightly", "The nightly data loads ran", age < 30, f"log not written for {age:.0f} hours"
                      if age >= 30 else f"last written {age:.0f} hours ago", kind="data"))
     run = last_run(nl.read_text(errors="replace").splitlines())
-    claimed = set()
+    claimed = tracebacks_of_failed(run)
     for key, name, fail_re, cmd, _ in LOADS:
         bad = [line for line in run if re.search(fail_re, line)]
         claimed.update(bad)
@@ -464,7 +482,7 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
             continue
         missing = sorted({m for line in bad for m in re.findall(r"No such file or directory: '([^']+)'", line)})
         out.append(Check(f"load {key}", f"Nightly load: {name}", not bad, "; ".join(bad[-3:])[:600],
-                         "retry_load" if bad else None, (key, cmd, missing), kind="data"))
+                         "retry_load" if bad else None, (key, cmd, missing), kind="data", urgent=True))
     # Every other loader that failed gets its own line and its own count of nights (2026-12-24: they shared one bucket, so SAM one
     # night and an upload error the next read as one loader stuck for five).
     named: dict[str, list[str]] = {}
@@ -474,9 +492,10 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
             named.setdefault(m[1], []).append(line)
     for name, bad in named.items():
         claimed.update(bad)
-        out.append(Check(f"load {name}", f"Nightly load: {name}", False, "; ".join(bad[-3:])[:600], kind="data"))
+        out.append(Check(f"load {name}", f"Nightly load: {name}", False, "; ".join(bad[-3:])[:600], kind="data", urgent=True))
     up = [line for line in run if line.startswith("raw archive upload failed: ")]
     claimed.update(up)
+    claimed.update(line for line in run if line.startswith("raw archive: FAILED"))        # the same uploads, as they happened
     from_ = sorted({line.split(": ", 1)[1].split("/")[0] for line in up})
     out.append(Check("load raw_archive", "Raw file archive uploads", not up,
                      f"{len(up)} uploads failed ({', '.join(from_)}), the last: {up[-1][27:][:300]}" if up else "", kind="data"))
@@ -484,8 +503,10 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
     # A loader's own progress/summary line ({"built": 0, "cached": 25, "failed": 0}) is a count, not an error: "failed": 0 is a pass,
     # and "built: 0, cached: all" means nothing was new (owner, 2026-11-28: the major-companies preload tripped this every night).
     other = [line for line in run if re.search(r"\bfailed\b|^Traceback|Error:", line) and line not in claimed
-             and "render_static failed" not in line and not COUNT_LINE.match(line)]
-    out.append(Check("load other", "Nightly loads: other errors", not other, "; ".join(other[-3:])[:600], kind="data"))
+             and "render_static failed" not in line and "backing off before retry" not in line and not COUNT_LINE.match(line)]
+    # counted by the error itself, so a different error the next night is night 1, not "night 6"
+    which = " " + re.sub(r"[\W\d]+", " ", other[-1])[:60].strip() if other else ""
+    out.append(Check("load other" + which, "Nightly loads: other errors", not other, "; ".join(other[-3:])[:600], kind="data", urgent=True))
     out.append(Check("render_static", "Nightly fallback page render", not any("render_static failed" in x for x in run),
                      "render_static failed", "render_static"))
     return out
@@ -773,7 +794,28 @@ def plan(checks: list[Check]) -> list[Check]:
     return out
 
 
+def text_failed(bad: list[Check]) -> bool:
+    """One short text naming every failed load; the same set is not texted twice in 20 hours."""
+    from app import emergency
+    names = [c.what.removeprefix("Nightly load: ") for c in bad]
+    return emergency.text("loads " + "|".join(sorted(c.key for c in bad)), f"nightly load failed tonight: {', '.join(names)[:150]}. "
+                          f"{bad[0].detail[-90:]} Tell Claude.", hours=20)
+
+
+def loads_only(log_path: Path | None = None) -> int:
+    """--loads, run by scripts/nightly.sh: tonight's failed loads, one retry where there is one, then a text at once."""
+    for c in plan([c for c in check_loads(log_path) if c.key.startswith("load ")]):
+        repair(c.repair, c.arg)
+    bad = [c for c in check_loads(log_path) if not c.ok and c.key.startswith("load ")]
+    print("load check:", "; ".join(c.what for c in bad) or "every load worked")
+    if bad:
+        text_failed(bad)
+    return 0
+
+
 def main() -> int:
+    if "--loads" in sys.argv:
+        return loads_only()
     from app import mailer
     from app.config import REPORT_FROM, REPORT_TO
     dry = "--dry-run" in sys.argv
@@ -795,7 +837,10 @@ def main() -> int:
         return 0
     save_state(history)
     if "--no-email" not in sys.argv:
-        now_bad = [c for c in failing if c.urgent]            # the rest is in the 7:10 text, in plain words
+        loads_bad = [c for c in failing if c.urgent and c.key.startswith("load ")]
+        if loads_bad:
+            text_failed(loads_bad)
+        now_bad = [c for c in failing if c.urgent and c not in loads_bad]            # the rest is in the 7:10 text, in plain words
         if now_bad:
             from app import emergency
             emergency.text("health", f"{len(now_bad)} nightly check(s) failing: {now_bad[0].what}: {now_bad[0].detail[:110]}. "

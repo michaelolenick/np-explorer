@@ -1001,8 +1001,8 @@ def publish(xlinks: bool = True) -> None:
             conn.commit()
             log(f"publish: {a:,} + {b:,} xlinks rows")
         # leaderboard sources
-        conn.execute("DROP TABLE IF EXISTS wiki.board_people")
-        conn.execute("""CREATE TABLE wiki.board_people AS
+        conn.execute("DROP TABLE IF EXISTS wiki.board_people_new")
+        conn.execute("""CREATE TABLE wiki.board_people_new AS
             SELECT DISTINCT ON (l.key) l.key::bigint AS cluster_id, l.qid, l.method, c.display_name AS name, e.title AS wiki_title,
                    'https://www.wikidata.org/wiki/Special:GoToLinkedPage/enwiki/' || l.qid AS wiki_url,
                    coalesce(e.short_desc, e.wd_desc) AS wiki_desc,
@@ -1015,19 +1015,21 @@ def publish(xlinks: bool = True) -> None:
             WHERE l.show AND l.kind = 'person' AND NOT coalesce(c.is_institution, false)
               AND (coalesce(p.comp_org, 0) + coalesce(p.comp_related, 0) + coalesce(p.other_comp, 0)) > 0
             ORDER BY l.key, (coalesce(p.comp_org, 0) + coalesce(p.comp_related, 0) + coalesce(p.other_comp, 0)) DESC, f.tax_year DESC""")
-        conn.execute("DROP TABLE IF EXISTS wiki.board_orgs")
-        conn.execute("""CREATE TABLE wiki.board_orgs AS
+        conn.execute("DROP TABLE IF EXISTS wiki.board_orgs_new")
+        conn.execute("""CREATE TABLE wiki.board_orgs_new AS
             SELECT p.ein, count(DISTINCT l.key) AS n_people,
                    left(string_agg(DISTINCT c.display_name, '; ' ORDER BY c.display_name), 300) AS names
             FROM wiki.link l JOIN person_clusters c ON c.id = l.key::bigint
             JOIN person_cluster_members m ON m.cluster_id = c.id JOIN people p ON p.id = m.person_id
             WHERE l.show AND l.kind = 'person' GROUP BY p.ein""")
-        conn.execute("DROP TABLE IF EXISTS wiki.board_orgs_wp")
-        conn.execute("""CREATE TABLE wiki.board_orgs_wp AS
+        conn.execute("DROP TABLE IF EXISTS wiki.board_orgs_wp_new")
+        conn.execute("""CREATE TABLE wiki.board_orgs_wp_new AS
             SELECT DISTINCT ON (l.key) l.key AS ein, e.title AS wiki_title, coalesce(e.short_desc, e.wd_desc) AS wiki_desc,
                    e.inception AS founded, 'https://www.wikidata.org/wiki/Special:GoToLinkedPage/enwiki/' || l.qid AS wiki_url
             FROM wiki.link l JOIN wiki.entity e ON e.qid = l.qid WHERE l.show AND l.kind = 'org'
             ORDER BY l.key, (l.confidence = 'high') DESC, l.qid""")
+        for t in ("board_people", "board_orgs", "board_orgs_wp"):
+            db.swap_table(conn, f"wiki.{t}")               # never DROP them: leaderboards read them, so the drop fails (2026-12-25)
         conn.commit()
         c = {t: conn.execute(f"SELECT count(*) FROM wiki.{t}").fetchone()[0] for t in ("board_people", "board_orgs", "board_orgs_wp")}
         log(f"publish: board sources {c} ({time.time() - t0:.0f}s); build the boards: scripts/load.py boards --only wikipedia-nonprofit-leaders,wikipedia-notable-boards,wikipedia-big-nonprofits")

@@ -175,7 +175,6 @@ src "tariff links" .venv/bin/python -m loader.tariff link
 # GDELT news (loader/gdelt.py, owner 2026-11-14): yesterday's GKG files filtered and loaded (NP_NOW=1: the loader waits for the quiet hours itself
 # on weekdays), the per-entity counts and the /news-index totals rebuilt; the name dictionaries are rebuilt every Sunday.
 [ "$(date -u +%u)" = 7 ] && { src "gdelt dict" .venv/bin/python -m loader.gdelt dict && src "gdelt maps" .venv/bin/python -m loader.gdelt maps; }
-src "gdelt daily" .venv/bin/python -m loader.gdelt daily
 # FRED (loader/fred.py): weekly, Sunday night: new observations for every series FRED has updated since the last fetch
 # (county unemployment arrives monthly), then fred.area_latest, fred.county_trend and the FRED boards. Needs FRED_API_KEY in .env.
 [ "$(date -u +%u)" = 7 ] && { src "fred refresh" .venv/bin/python -m loader.fred refresh; }
@@ -190,7 +189,12 @@ src "press" .venv/bin/python -m loader.press nightly
 # stderr line per upload failure of the last 24 hours so the report shows it. Never affects the loaders above (they already parsed from their local copy).
 src "raw archive retry" .venv/bin/python -m loader.rawarchive retry
 src "raw archive check" .venv/bin/python -m loader.rawarchive check
+# A load that failed tonight reaches the owner now, by text (owner, 2026-12-25: one failed for nights before anyone was told): one retry
+# where there is one, then the text. Before the steps below, which can wait until 19:00. It runs again at the very end for those.
+src "load check" .venv/bin/python scripts/health.py --loads
 # LAST: the rebuilds that wait for the quiet hours (19:00 Central) when the night ran long; nothing after them has to wait.
+# GDELT news, yesterday's files (loader/gdelt.py): on weekdays it waits for the quiet hours itself, so it is here and not above.
+src "gdelt daily" .venv/bin/python -m loader.gdelt daily
 # Cross-links between the four datasets above and the rest of the site (loader/xlinks.py), after the loads and links.
 src "xlinks" .venv/bin/python -m loader.xlinks
 # The continuous cross-referencing engine (loader/xref.py, owner 2026-11-13): every record kind to every other, and to
@@ -206,6 +210,7 @@ src "ntee" .venv/bin/python -m loader.ntee all
 # Abbreviations and full names (loader/name_aliases.py): "IBM" = International Business Machines, after the registry
 # loads above. The registry pairs are recomputed only when the registry tables changed.
 src "name aliases" .venv/bin/python -m loader.name_aliases
+src "load check" .venv/bin/python scripts/health.py --loads
 # The closing mark: app/report.py reads it (a night that ends without it did not finish).
 echo "=== nightly done (exit $rc) $(date -u '+%Y-%m-%d %H:%M') UTC ==="
 exit "$rc"

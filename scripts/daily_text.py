@@ -19,9 +19,14 @@ sys.path.insert(0, str(ROOT))
 
 from app import db, report, sms, traffic_report  # noqa: E402
 
-spec = importlib.util.spec_from_file_location("search_watch", ROOT / "scripts" / "search_watch.py")
-watch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(watch)
+def _script(name: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+watch = _script("search_watch")
 
 
 NAMES = {"sam": "federal contractor registry (SAM)", "uk companies": "UK companies", "sbir": "SBIR awards"}
@@ -54,8 +59,18 @@ def plain_stuck(body: str, notes: dict, day_of_check: dt.date) -> list[str]:
             if note.startswith("false alarm"):
                 false.append(f"{label}: {note}")
             else:
-                out.append(f"{label} {word} {nights} nights, {note}")
+                out.append(f"{label} {word} {nights} night{'' if nights == '1' else 's'}, {note}")
     return list(dict.fromkeys(out)) + false          # what is really broken comes first
+
+
+def failed_tonight(checks: list, said: list[str]) -> list[str]:
+    """Loads that failed in the run that began at 01:30 today, from its own log: the site check only reads it tonight at 23:00."""
+    out = []
+    for c in checks:
+        name = c.what.removeprefix("Nightly load: ")
+        if not c.ok and c.key.startswith("load ") and not any(NAMES.get(name, name) in s for s in said):
+            out.append(f"{NAMES.get(name, name)} load failed last night, tell Claude")
+    return out
 
 
 def search_counts(conn, start, end) -> tuple[int, int]:
@@ -107,6 +122,7 @@ def build() -> str:
                               WHERE topic = 'Site check' AND created > now() - interval '26 hours' AND body LIKE '%Checked: %'
                               ORDER BY created DESC LIMIT 1""").fetchone()
         stuck = plain_stuck(row["body"], json.loads(NOTES.read_text()) if NOTES.exists() else {}, row["d"]) if row else []
+        stuck += failed_tonight(_script("health").check_loads(), stuck)
         stuck += names_email(conn)
     left = watch.key_remaining()
     p, m = cur["people"], cur["mcp"]

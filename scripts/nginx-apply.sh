@@ -11,6 +11,7 @@ FILES="np-limits.conf:/etc/nginx/conf.d/np-limits.conf
 gzip.conf:/etc/nginx/conf.d/gzip.conf
 np-proxy.conf:/etc/nginx/snippets/np-proxy.conf
 np-bad-agents.conf:/etc/nginx/np-bad-agents.conf
+np-scraper-nets.conf:/etc/nginx/np-scraper-nets.conf
 furp.org:/etc/nginx/sites-available/furp.org"
 # the connector host, once its certificate exists (2026-12-23)
 [ -f /etc/letsencrypt/live/mcp.furp.org/fullchain.pem ] || sudo test -f /etc/letsencrypt/live/mcp.furp.org/fullchain.pem && FILES="$FILES

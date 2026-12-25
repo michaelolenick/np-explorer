@@ -13,7 +13,7 @@ spec.loader.exec_module(health)
 def _other(tmp_path, lines):
     log = tmp_path / "nightly.log"
     log.write_text("\n".join([health.NIGHTLY_MARK + "2026-11-28 07:30 UTC ==="] + lines) + "\n")
-    return next(c for c in health.check_loads(log) if c.key == "load other")
+    return next(c for c in health.check_loads(log) if c.key.startswith("load other"))
 
 
 def test_count_lines_with_failed_zero_pass(tmp_path):

@@ -397,8 +397,7 @@ def summarize(status=print) -> None:
             FROM f LEFT JOIN cms.nh_providers p ON f.facility_kind = 'nh' AND p.ccn = f.ccn GROUP BY f.name_norm""")
         conn.execute("ALTER TABLE cms.companies_new ADD PRIMARY KEY (key)")
         conn.execute("CREATE INDEX ON cms.companies_new (key text_pattern_ops)")
-        conn.execute("DROP TABLE IF EXISTS cms.companies")
-        conn.execute("ALTER TABLE cms.companies_new RENAME TO companies")
+        db.merge_table(conn, "cms.companies", "key")       # never DROP it: a leaderboard reads it, so the drop fails (2026-12-24)
         conn.commit()
         n = conn.execute("SELECT count(*) FROM cms.companies").fetchone()[0]
     status(f"cms: {n:,} owning companies")
