@@ -16,7 +16,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from app import analytics, report
+from app import analytics, report, traffic_who
 
 log = logging.getLogger("np.traffic")
 
@@ -54,6 +54,7 @@ def read_logs(days: list[date]) -> dict[date, dict]:
     """Requests per class and per hour for each of these days."""
     want = {d.strftime("%d/%b/%Y"): d for d in days}
     out = {d: {"c": Counter(), "hours": Counter(), "crawlers": Counter()} for d in days}
+    out[max(days)]["who"] = traffic_who.Who(traffic_who.Networks.load())      # the day being reported, not the one before
     oldest = datetime.combine(min(days), datetime.min.time(), report.CHICAGO).timestamp()
     for path in log_files():
         if path.stat().st_mtime < oldest:
@@ -71,6 +72,9 @@ def read_logs(days: list[date]) -> dict[date, dict]:
                 d["hours"][rest[a + 13:a + 15]] += 1
                 parts = line.split('"')
                 request, ua = (parts[1], parts[-2]) if len(parts) >= 6 else (parts[1] if len(parts) > 1 else "", "")
+                who, status = d.get("who"), parts[2].split(" ")[1] if len(parts) >= 6 and parts[2].count(" ") > 1 else ""
+                if who and ip not in OURS and not AI.search(ua) and not SEARCH.search(ua):
+                    who.add(ip, request, status, ua)
                 request += " "
                 if ip in OURS:
                     d["c"]["ours"] += 1
@@ -172,7 +176,7 @@ def table(cur: dict, prev: dict, base: dict, group: str, rows: list) -> str:
     return "\n".join(out)
 
 
-def text_of(day: date, cur: dict, prev: dict, base: dict) -> str:
+def text_of(day: date, cur: dict, prev: dict, base: dict, who: str = "") -> str:
     up = jumps(cur, prev, base)
     top = "SUDDEN JUMP:\n" + "\n".join("- " + j for j in up) if up else "No sudden jumps."
     hours = (f"Requests an hour: median {cur['median_hour']:,}, busiest {cur['peak_hour']:,}. Day before: {prev['median_hour']:,} "
@@ -180,7 +184,7 @@ def text_of(day: date, cur: dict, prev: dict, base: dict) -> str:
              f"{base['p90_hour']:,}, peak {base['peak_hour']:,}.")
     crawlers = ", ".join(f"{k} {v:,}" for k, v in cur["crawlers"].items()) or "none"
     return "\n\n".join([
-        top, "PEOPLE\n" + table(cur, prev, base, "people", PEOPLE_ROWS),
+        top, *([who] if who else []), "PEOPLE\n" + table(cur, prev, base, "people", PEOPLE_ROWS),
         "MCP CONNECTOR (signed-in accounts)\n" + table(cur, prev, base, "mcp", MCP_ROWS),
         "ALL TRAFFIC, BY WHO SENT IT\n" + table(cur, prev, base, "log", LOG_ROWS), hours,
         f"Largest crawlers (by the name they give): {crawlers}.",
@@ -198,8 +202,9 @@ def build(conn, day: date) -> tuple[str, str]:
     cur, prev = day_numbers(conn, day, logs[day]), day_numbers(conn, before, logs[before])
     subject = f"FURP Traffic Report: {day:%A}, {day:%B} {day.day}, {day.year}"
     base = baseline(conn)
-    LAST.update(day=day, cur=cur, prev=prev, base=base)
-    return subject, text_of(day, cur, prev, base)
+    who = logs[day]["who"]
+    LAST.update(day=day, cur=cur, prev=prev, base=base, who=who.line())
+    return subject, text_of(day, cur, prev, base, who.text())
 
 
 def send(conn, subject: str, text: str) -> tuple[bool, str]:

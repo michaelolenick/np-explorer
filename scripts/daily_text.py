@@ -116,7 +116,7 @@ def build() -> str:
     day = dt.datetime.now(report.CHICAGO).date() - dt.timedelta(days=1)
     with db.conn() as conn:
         traffic_report.build(conn, day)
-        cur, prev, base = (traffic_report.LAST[k] for k in ("cur", "prev", "base"))
+        cur, prev, base, who = (traffic_report.LAST[k] for k in ("cur", "prev", "base", "who"))
         bad, total = search_counts(conn, *report.window(day))
         row = conn.execute("""SELECT body, (created AT TIME ZONE 'America/Chicago')::date AS d FROM owner_notices
                               WHERE topic = 'Site check' AND created > now() - interval '26 hours' AND body LIKE '%Checked: %'
@@ -130,7 +130,7 @@ def build() -> str:
         f"FURP {day:%a %b} {day.day}: {p['visitors']:,} people, {p['page_views']:,} pages, {p['searches']:,} searches.",
         f"New: {p['accounts']} accounts, {p['email_signups']} email. MCP: {m['users']} users, {m['calls']} calls.",
         f"Requests {cur['log']['requests']:,} ({traffic_report.change(cur['log']['requests'], prev['log']['requests'])}). "
-        f"Search errors {bad}/{total}. Key " + ("?" if left is None else f"${left:.2f}") + " left."])
+        f"Search errors {bad}/{total}. Key " + ("?" if left is None else f"${left:.2f}") + " left.", *([who] if who else [])])
     return message(day, urgent(bad, total, left, stuck, len(traffic_report.jumps(cur, prev, base))), usage)
 
 

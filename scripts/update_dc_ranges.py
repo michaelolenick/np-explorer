@@ -17,6 +17,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app import traffic_who  # noqa: E402
 from app.asn import is_dc_name  # noqa: E402
 
 DEST = Path("/etc/nginx/np-dc-ranges.conf")
@@ -59,13 +60,15 @@ def build(tsv_texts) -> tuple[str, int, int]:
 
 def main() -> int:
     try:
-        new, n, asns = build([fetch(u) for u in URLS])
+        texts = [fetch(u) for u in URLS]
+        new, n, asns = build(texts)
     except Exception as e:  # noqa: BLE001
         print(f"could not fetch/build: {e}; keeping {DEST}", file=sys.stderr)
         return 1
     if n < 1000:
         print(f"only {n} ranges: refusing to write", file=sys.stderr)
         return 1
+    traffic_who.save(texts)                       # every network's name, for the morning report's "who sent it"
     old = DEST.read_text() if DEST.exists() else None
     if old == new:
         print(f"unchanged: {DEST}")
