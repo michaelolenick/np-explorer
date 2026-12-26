@@ -38,6 +38,19 @@
 </dl>
 <p class="hx-asof">Counts of records in FURP{% if hc.at %} as of {{ hc.at }}{% endif %}. <a href="/data">What&rsquo;s in it</a></p>
 {%- endif %}
+{%- set stories = furp_news()[:5] if furp_news is defined else [] %}
+{%- if stories %}
+
+<div class="hx-bar" id="stories">
+<h2>FURP in the News</h2>
+<a class="hx-key" href="/about/news">All stories</a>
+</div>
+<ul class="cl-links">
+{%- for a in stories %}
+<li><a href="{{ a.url }}" rel="noopener">{{ a.headline }}</a> <span class="hx-n">{{ a.outlet }}{% if a.date %}, {{ a.date.strftime("%b") }} {{ a.date.day }}, {{ a.date.year }}{% endif %}</span></li>
+{%- endfor %}
+</ul>
+{%- endif %}
 
 <div class="hx-bar" id="browse">
 <h2>Browse everything</h2>

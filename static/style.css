@@ -2079,9 +2079,10 @@ details.admin-add > form { margin-top: 8px; max-width: 420px; }
 .hx .cl-grid .cl-sec { margin: 0 0 22px; }
 .hx .cl-grid .cl-head { display: flex; justify-content: space-between; gap: 8px; font: bold 13px "Courier New", Courier, monospace; text-transform: uppercase; background: none; border-bottom: 1px solid #ccc; padding: 0 0 4px; margin: 0 0 6px; }
 .hx .cl-grid .cl-head .hx-n { font-weight: normal; }
-.hx .cl-grid .cl-links { padding: 0; line-height: 1.8; }
+.hx .cl-links { padding: 0; line-height: 1.8; }
+.hx-bar + .cl-links li { margin: 0 0 6px; line-height: 1.5; }
 .hx .cl-grid .cl-links li { display: flex; align-items: baseline; gap: 6px; }
-.hx .cl-grid .cl-links a { color: #1a3fb0; }
+.hx .cl-links a { color: #1a3fb0; }
 .hx-lead { flex: 1 1 12px; border-bottom: 1px dotted #ccc; }
 .hx-n { font: 11px "Courier New", Courier, monospace; color: #666; white-space: nowrap; }
 .hx-badge { font: bold 9px "Courier New", Courier, monospace; padding: 1px 4px; border-radius: 3px; white-space: nowrap; }
