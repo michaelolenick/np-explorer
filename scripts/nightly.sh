@@ -12,10 +12,14 @@ src() {
     _t=$(mktemp)
     { { "$@" 2>&1 1>&3 3>&-; echo $? > "$_t.rc"; } | tee "$_t" >&2; } 3>&1
     _c=$(cat "$_t.rc" 2>/dev/null); _c=${_c:-1}
+    _w=
     if [ "$_c" -ne 0 ] && [ "$_c" -ne 9 ]; then          # 9 = nothing new to load (3 = the lock is held)
-        echo "$_n failed (exit $_c): $( { grep -iE 'HTTP|curl:|error|exception|another loader|killed|no space' "$_t" || grep -v '^ *$' "$_t"; } | tail -1 | cut -c1-300)" >&2
+        _w=$( { grep -iE 'HTTP|curl:|error|exception|another loader|killed|no space' "$_t" || grep -v '^ *$' "$_t"; } | tail -1 | cut -c1-300)
+        echo "$_n failed (exit $_c): $_w" >&2
     fi
     rm -f "$_t" "$_t.rc"
+    # The update register (loader/datasets.py): when each dataset last updated; the 8:11 report names the late ones.
+    .venv/bin/python -m loader.datasets record "$_n" "$_c" "$_w" < /dev/null > /dev/null 2>&1 || :
     return "$_c"
 }
 # The start mark: the site check (scripts/health.py) reads only the latest run's lines after it.
@@ -38,6 +42,7 @@ while :; do
     sleep 600
 done
 [ "$rc" -ne 0 ] && echo "irs nightly failed (exit $rc)" >&2
+.venv/bin/python -m loader.datasets record "irs nightly" "$rc" < /dev/null > /dev/null 2>&1 || :
 # IRS exempt status for every organization (loader/irs_status.py): the full BMF rows just refreshed above, 990-N
 # e-postcards, Pub 78 and auto-revocations (re-downloaded only when the IRS republishes them).
 src "suppression sweep" .venv/bin/python -m loader.suppression sweep
@@ -139,6 +144,7 @@ src "fara" .venv/bin/python -m loader.fara
 # page listing check a night; when a new snapshot is published: reload, summaries, cross-references; then the UK company boards
 # (exit 10 = changed, 0 = unchanged). NP_NOW=1: the night already is the quiet window.
 NP_NOW=1 .venv/bin/python -m loader.uk_companies nightly; ukco_rc=$?
+.venv/bin/python -m loader.datasets record "uk companies" "$([ "$ukco_rc" = 10 ] && echo 0 || echo "$ukco_rc")" < /dev/null > /dev/null 2>&1 || :
 [ "$ukco_rc" = 10 ] && { src "uk company boards" env NP_NOW=1 .venv/bin/python scripts/load.py boards --only uk-companies-new-by-sic,uk-psc-networks,uk-company-status-by-region; }
 [ "$ukco_rc" != 0 ] && [ "$ukco_rc" != 10 ] && echo "uk companies failed (exit $ukco_rc)" >&2
 # EPA ECHO (loader/epa.py, owner 2026-12-07): the exporter, case and registry zips; a conditional check on Last-Modified, and only when EPA has
@@ -168,6 +174,7 @@ src "uk officer boards" .venv/bin/python scripts/load.py boards --only uk-office
 # fetched when Last-Modified/ETag are unchanged); only when the register changed: reload, summary, UK to US matches, xlinks rows,
 # then the UK boards (exit 10 = changed, 0 = unchanged). NP_NOW=1: the night already is the quiet window.
 NP_NOW=1 .venv/bin/python -m loader.uk_charities nightly; uk_rc=$?
+.venv/bin/python -m loader.datasets record "uk charities" "$([ "$uk_rc" = 10 ] && echo 0 || echo "$uk_rc")" < /dev/null > /dev/null 2>&1 || :
 [ "$uk_rc" = 10 ] && { src "uk boards" env NP_NOW=1 .venv/bin/python scripts/load.py boards --only uk-largest-income,uk-most-trustees,uk-fastest-growing,uk-staff-over-60k,uk-with-us-counterpart,uk-us-grants,uk-income-by-region; }
 [ "$uk_rc" != 0 ] && [ "$uk_rc" != 10 ] && echo "uk charities failed (exit $uk_rc)" >&2
 # USDA FSIS meat, poultry and egg recalls (loader/fsis_recalls.py): ONE request a night to the FSIS recall API, as agreed

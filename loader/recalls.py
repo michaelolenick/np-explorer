@@ -119,21 +119,30 @@ def _row(r: dict) -> tuple:
             EVENT_URL.format(r["event_id"]) if r.get("event_id") else None, DATA_URL.format(r["recall_number"]))
 
 
+def cols_of(alias: str) -> str:
+    return ", ".join(f"{alias}.{c}" for c in COLS)
+
+
 def load(status=print) -> int:
     got = fetch_fda(status)
     if got is None:                      # deferred: keep what is loaded
         return 0
-    rows = [_row(r) for r in got if r.get("recall_number") and r.get("recalling_firm")]
+    rows = list({r["recall_number"]: _row(r) for r in got if r.get("recall_number") and r.get("recalling_firm")}.values())
     with db.connect() as conn:
-        conn.execute("DELETE FROM food_recalls WHERE source = 'fda'")
-        with conn.cursor() as cur, cur.copy(f"COPY food_recalls ({', '.join(COLS)}) FROM STDIN") as cp:
+        # Only the differences are written (owner, 2026-12-27); a report keeps its number when its status or class changes.
+        cols = ", ".join(COLS)
+        conn.execute("CREATE TEMP TABLE fda_now (LIKE food_recalls INCLUDING DEFAULTS) ON COMMIT DROP")
+        with conn.cursor() as cur, cur.copy(f"COPY fda_now ({cols}) FROM STDIN") as cp:
             for r in rows:
                 cp.write_row(r)
+        gone = conn.execute(f"""DELETE FROM food_recalls f WHERE source = 'fda' AND NOT EXISTS
+                                (SELECT 1 FROM fda_now n WHERE n.recall_number = f.recall_number
+                                 AND ({cols_of('n')}) IS NOT DISTINCT FROM ({cols_of('f')}))""").rowcount
+        new = conn.execute(f"""INSERT INTO food_recalls ({cols}) SELECT {cols} FROM fda_now n
+                               WHERE NOT EXISTS (SELECT 1 FROM food_recalls f WHERE f.source = 'fda' AND f.recall_number = n.recall_number)""").rowcount
         conn.commit()
-        conn.execute("ANALYZE food_recalls")
-        conn.commit()
-    status(f"recalls: {len(rows):,} FDA rows loaded")
-    return len(rows)
+    status(f"recalls: {len(rows):,} FDA reports read, {new:,} new or changed, {gone:,} replaced or withdrawn")
+    return new + gone
 
 
 def build_firms(status=print) -> dict:
@@ -210,7 +219,10 @@ def build_firms(status=print) -> dict:
             JOIN lda_filings f ON f.client_id = l.client_id GROUP BY 1""",
             ([x[0] for x in links if x[1] == "lobbying"], [x[2] for x in links if x[1] == "lobbying"])).fetchall()}
         pacs = {x[0] for x in links if x[1] == "pac"}
-        conn.execute("TRUNCATE food_recall_firms, food_recall_links")
+        # DELETE, not TRUNCATE: TRUNCATE waits for every reader, ran into the timeout each night from December 20 and stopped
+        # campaign finance, lobbying and federal awards behind it for eight days.
+        conn.execute("DELETE FROM food_recall_firms")
+        conn.execute("DELETE FROM food_recall_links")
         with conn.cursor() as cur:
             cur.executemany("""INSERT INTO food_recall_firms (firm_id, firm_key, name, city, state, recalls, events, class1,
                                class2, class3, first_recall, last_recall, fed_contracts, fed_food_contracts, lobby_spent,
@@ -229,7 +241,9 @@ def build_firms(status=print) -> dict:
 
 
 def run(status=print) -> dict:
-    load(status)
+    if not load(status):
+        status("recalls: nothing new")
+        return {}
     return build_firms(status)
 
 

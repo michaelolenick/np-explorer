@@ -260,13 +260,16 @@ def iapd(status=print) -> dict:
             el.clear()
     with db.connect() as conn:
         for table, rows in (("iapd_firms", firms.values()), ("iapd_individuals", people), ("iapd_employments", emps)):
-            conn.execute(f"DROP TABLE IF EXISTS {table}_new")
-            conn.execute(f"CREATE TABLE {table}_new (LIKE {table} INCLUDING ALL)")
-            with conn.cursor() as cur, cur.copy(f"COPY {table}_new FROM STDIN") as cp:
-                for r in rows:
-                    cp.write_row(r)
-            db.swap_table(conn, table)
+            # The feed is one whole file a day: only the rows that differ are written (owner, 2026-12-27). feed_date is the feed a row last
+            # changed in, moved into the new year once a year (people_index reads its year as "last seen").
+            cols = [r[0] for r in conn.execute("SELECT attname FROM pg_attribute WHERE attrelid = %s::regclass AND attnum > 0 AND NOT attisdropped "
+                                               "ORDER BY attnum", (table,)).fetchall()]
+            dated = "feed_date" in cols
+            added, removed = db.write_differences(conn, table, cols, rows, ignore=("feed_date",) if dated else ())
+            if dated:
+                conn.execute(f"UPDATE {table} SET feed_date = %s WHERE feed_date < date_trunc('year', %s::date)", (feed_date, feed_date))
             conn.commit()
+            status(f"registrations iapd: {table}: {added:,} added, {removed:,} removed")
     out = {"firms": len(firms), "individuals": len(people), "employments": len(emps)}
     status(f"registrations iapd: {len(firms):,} adviser firms, {len(people):,} representatives, {len(emps):,} registrations")
     return out

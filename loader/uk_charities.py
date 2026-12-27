@@ -353,7 +353,7 @@ LOAD_ORDER = ["charity", "return_history", "parta", "partb", "trustee", "classif
 
 
 def ensure_schema(conn) -> None:
-    conn.execute(DDL)
+    db.setup(conn, DDL)
     conn.commit()
 
 
@@ -417,28 +417,27 @@ def load(only: list[str] | None = None, force: bool = False) -> None:
                 continue
             cols = cols or columns_of(conn, table)
             t0, n = time.time(), 0
-            ph = ", ".join(cols)
             seen: set = set()
-            with conn.cursor() as cur:
-                cur.execute(f"TRUNCATE uk.{table}")
-                with cur.copy(f"COPY uk.{table} ({ph}) FROM STDIN") as cp:
-                    for r in read_rows(zpath, extract):
-                        row = fn(r)
-                        if table in ("charity", "governing"):
-                            if row[0] in seen or row[0] is None:
-                                continue
-                            seen.add(row[0])
-                        cp.write_row(row)
-                        n += 1
-                        if n % 500000 == 0:
-                            _log(f"load: {table}: {n:,} rows ...")
+
+            def rows_now():
+                nonlocal n
+                for r in read_rows(zpath, extract):
+                    row = fn(r)
+                    if table in ("charity", "governing"):
+                        if row[0] in seen or row[0] is None:
+                            continue
+                        seen.add(row[0])
+                    n += 1
+                    yield row
+            # The Commission publishes whole files only: write just the rows that differ (owner, 2026-12-27).
+            added, removed = db.write_differences(conn, f"uk.{table}", list(cols), rows_now())
             conn.execute("""INSERT INTO uk.meta (key, etag, rows, loaded, checked, note) VALUES (%s, %s, %s, now(), now(), 'loaded')
                             ON CONFLICT (key) DO UPDATE SET etag = EXCLUDED.etag, rows = EXCLUDED.rows, loaded = now(), note = 'loaded'""",
                          ("table:" + table, meta[0] if meta else None, n))
             conn.commit()
             conn.execute(f"ANALYZE uk.{table}")
             conn.commit()
-            _log(f"load: {table}: {n:,} rows in {time.time() - t0:.0f}s")
+            _log(f"load: {table}: {n:,} rows read, {added:,} added, {removed:,} removed in {time.time() - t0:.0f}s")
 
 
 # --- summarize ------------------------------------------------------------------------------------------------------
@@ -503,8 +502,9 @@ def summarize() -> None:
         conn.execute("SET lock_timeout = '60s'")
         if conn.execute("SELECT to_regclass('uk.charity_main') IS NOT NULL").fetchone()[0]:
             # the board views depend on uk.charity_main, so the table stays and its rows are swapped in one transaction
-            conn.execute("TRUNCATE uk.charity_main")
-            conn.execute("INSERT INTO uk.charity_main SELECT * FROM uk.charity_main_new")
+            # and only the rows that differ are written
+            main_cols = columns_of(conn, "charity_main")
+            db.write_differences(conn, "uk.charity_main", main_cols, conn.execute(f"SELECT {', '.join(main_cols)} FROM uk.charity_main_new").fetchall())
             conn.execute("DROP TABLE uk.charity_main_new")
         else:
             conn.execute("ALTER TABLE uk.charity_main_new RENAME TO charity_main")

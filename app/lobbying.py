@@ -151,6 +151,22 @@ def overview() -> dict:
 
 # --- links and summaries (after a parse) ------------------------------------------------------------
 
+def person_links(conn, only: str = "true") -> None:
+    """Temp table lda_pl (lobbyist_id, cluster_id). Each firm's and client's name is normalised once: doing it for every row of the join took
+    over 20 minutes (2026-12-27). only: a condition on x, to try it on a part."""
+    conn.execute("DROP TABLE IF EXISTS lda_who, lda_cores, lda_pl")
+    conn.execute(f"""CREATE TEMP TABLE lda_who AS
+        SELECT DISTINCT x.lobbyist_id, x.name_norm, v.org
+        FROM lda_activity_lobbyists x JOIN lda_filings f ON f.filing_uuid = x.filing_uuid
+        CROSS JOIN LATERAL (VALUES (f.registrant_name), (f.client_name)) v(org)
+        WHERE {only} AND v.org IS NOT NULL AND EXISTS (SELECT 1 FROM fec_person_keys k WHERE k.name_norm = x.name_norm)""")
+    conn.execute("CREATE TEMP TABLE lda_cores AS SELECT org, np_name_core(org) AS core FROM (SELECT DISTINCT org FROM lda_who) o")
+    conn.execute("ANALYZE lda_who")
+    conn.execute("ANALYZE lda_cores")
+    conn.execute("""CREATE TEMP TABLE lda_pl AS SELECT DISTINCT w.lobbyist_id, k.cluster_id
+        FROM lda_who w JOIN lda_cores c ON c.org = w.org JOIN fec_person_keys k ON k.name_norm = w.name_norm AND k.core = c.core""")
+
+
 def build(status=print) -> None:
     """lda_person_links: lobbyists matched to people on the site (same normalized name, and the lobbyist's
     registrant or client is one of the person's organizations: fec_person_keys). lda_client_years: spending
@@ -159,13 +175,9 @@ def build(status=print) -> None:
     from loader.fec_links import ensure_function
     with ldb.connect() as conn:
         ensure_function(conn)
+        person_links(conn)
         conn.execute("DROP TABLE IF EXISTS lda_person_links_new")
-        conn.execute("""
-            CREATE TABLE lda_person_links_new AS
-            SELECT DISTINCT x.lobbyist_id, k.cluster_id
-            FROM lda_activity_lobbyists x JOIN lda_filings f ON f.filing_uuid = x.filing_uuid
-            JOIN fec_person_keys k ON k.name_norm = x.name_norm
-                 AND k.core IN (np_name_core(f.registrant_name), np_name_core(f.client_name))""")
+        conn.execute("CREATE TABLE lda_person_links_new AS SELECT * FROM lda_pl")
         conn.execute("""DELETE FROM lda_person_links_new l USING (SELECT lobbyist_id FROM lda_person_links_new
                         GROUP BY 1 HAVING count(*) > 1) d WHERE l.lobbyist_id = d.lobbyist_id""")   # ambiguous
         conn.execute("CREATE INDEX ON lda_person_links_new (cluster_id)")

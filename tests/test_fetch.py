@@ -331,3 +331,16 @@ def test_a_connection_string_cut_by_the_shell_is_read_from_the_file(monkeypatch)
     monkeypatch.setattr(dotenv, "dotenv_values", lambda p: {"FURP_RAW_CONNECTION_STRING": whole})
     monkeypatch.setenv("FURP_RAW_CONNECTION_STRING", "DefaultEndpointsProtocol=https")
     assert rawarchive._connection_string() == whole
+
+
+def test_an_older_local_copy_is_not_taken_for_the_current_one(tmp_path, monkeypatch):
+    """The download history is shared by both servers, the disks are not (2026-12-27: old files were loaded over new rows)."""
+    import hashlib
+    from loader import fetch, rawarchive
+    dest, new = tmp_path / "f.zip", b"new bytes"
+    dest.write_bytes(b"old bytes")
+    prev = {"sha256": hashlib.sha256(new).hexdigest(), "size": len(new), "dest_name": "f.zip"}
+    monkeypatch.setattr(rawarchive, "restore", lambda *a, **k: dest.write_bytes(new))
+    r = fetch._unchanged(dest, prev, "https://x.test/f.zip", "x", lambda m: None, True)
+    assert r.status == "restored" and dest.read_bytes() == new
+    assert fetch._unchanged(dest, prev, "https://x.test/f.zip", "x", lambda m: None, True).status == "unchanged"

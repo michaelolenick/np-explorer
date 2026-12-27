@@ -455,9 +455,21 @@ def download(url: str, dest, *, source: str, headers=None, force: bool = False, 
     return _finish(part, dest, got[0], got[1], prev, url, source, got[2], got[3], got[4], status, archive)   # the archive upload happens outside the host lock
 
 
+def _is_current(dest: Path, prev) -> bool:
+    """The local copy is the version last downloaded. That may have been on the other server: the history is shared, the disks are not, and an
+    old local file taken for the current one put old rows back into live tables (2026-12-27)."""
+    if not dest.exists():
+        return False
+    if not prev or not prev.get("sha256"):
+        return True                        # nothing to compare with
+    if prev.get("size") and dest.stat().st_size != prev["size"]:
+        return False
+    return rawarchive.sha256_file(dest) == prev["sha256"]
+
+
 def _unchanged(dest: Path, prev, url, source, status, archive) -> Result:
-    """The source has nothing newer. If the local copy is gone but the archive has it, restore from the archive."""
-    if not dest.exists() and prev and archive:
+    """The source has nothing newer. If the local copy is gone or older but the archive has the current one, restore from the archive."""
+    if prev and archive and not _is_current(dest, prev):
         try:
             rawarchive.restore(source, dest, name=prev.get("dest_name"), url=url, status=status)
             return Result(dest, "restored", url, sha256=prev.get("sha256") or "", size=dest.stat().st_size, archived=True)
@@ -469,7 +481,7 @@ def _unchanged(dest: Path, prev, url, source, status, archive) -> Result:
 
 
 def _finish(part: Path, dest: Path, sha: str, n: int, prev, url, source, etag, lm, fname, status, archive) -> Result:
-    if prev and prev.get("sha256") == sha and dest.exists():
+    if prev and prev.get("sha256") == sha and _is_current(dest, prev):
         part.unlink(missing_ok=True)       # same bytes as the copy we already hold and archived
         return Result(dest, "unchanged", url, sha256=sha, etag=etag, last_modified=lm, size=n, archived=True)
     os.replace(part, dest)

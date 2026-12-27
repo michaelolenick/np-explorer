@@ -76,6 +76,47 @@ def merge_table(conn: psycopg.Connection, name: str, key: str) -> tuple[int, int
     return gone, put
 
 
+def write_differences(conn, table: str, cols: list[str], rows, ignore: tuple[str, ...] = (), least: float = 0.8) -> tuple[int, int]:
+    """Make `table` hold exactly `rows` (tuples of `cols`), writing only what differs: rows no longer there go, new or changed ones come
+    in, the rest is untouched (owner, 2026-12-27: never reload a whole dataset). For sources that publish only whole files.
+    ignore: columns stored with a new row but not compared (a "file date" that moves every day). A file with fewer than `least` of the rows
+    held is taken as cut off: it raises and nothing changes.
+    Returns (added, removed); a changed row counts in both. The caller commits."""
+    c = ", ".join(cols)
+    conn.execute(f"CREATE TEMP TABLE wd_now AS SELECT {c} FROM {table} WITH NO DATA")
+    with conn.cursor() as cur:
+        copy_rows(cur, "wd_now", cols, rows)
+    now, held = (conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("wd_now", table))
+    if not now or now < least * held:
+        raise RuntimeError(f"{table}: the new file has {now:,} rows, {held:,} are loaded; nothing changed")
+    key = f"md5(ROW({', '.join(x for x in cols if x not in ignore)})::text)"
+    numbered = f"SELECT ctid AS row_id, {key} AS h, row_number() OVER (PARTITION BY {key}) AS k FROM "
+    conn.execute(f"CREATE TEMP TABLE wd_old_keys AS {numbered}{table}")
+    conn.execute(f"CREATE TEMP TABLE wd_new_keys AS {numbered}wd_now")
+    conn.execute("ANALYZE wd_old_keys")
+    conn.execute("ANALYZE wd_new_keys")
+    gone = conn.execute(f"""DELETE FROM {table} t USING wd_old_keys o WHERE t.ctid = o.row_id
+                            AND NOT EXISTS (SELECT 1 FROM wd_new_keys n WHERE n.h = o.h AND n.k = o.k)""").rowcount
+    new = conn.execute(f"""INSERT INTO {table} ({c}) SELECT {c} FROM wd_now w JOIN wd_new_keys n ON n.row_id = w.ctid
+                           WHERE NOT EXISTS (SELECT 1 FROM wd_old_keys o WHERE o.h = n.h AND o.k = n.k)""").rowcount
+    for t in ("wd_now", "wd_old_keys", "wd_new_keys"):
+        conn.execute(f"DROP TABLE {t}")
+    return new, gone
+
+
+def setup(conn, ddl: str) -> None:
+    """A loader's CREATE/ALTER ... IF NOT EXISTS statements, in a transaction of their own. Inside the load's transaction their locks were held for
+    minutes, and waiting for one made every search on the site queue behind it (2026-12-27: 12-second searches). The tables are there
+    already on a normal night, so when a lock isn't free within 3 seconds the statements are skipped."""
+    conn.commit()
+    try:
+        conn.execute("SET LOCAL lock_timeout = '3s'")
+        conn.execute(ddl)
+        conn.commit()
+    except psycopg.errors.LockNotAvailable:
+        conn.rollback()
+
+
 def only_one(name: str):
     """A connection holding the job's lock until it closes, or None when the job already runs (on this server or the other: they share the
     database). A catch-up started by hand and the nightly run must not load the same files at once."""

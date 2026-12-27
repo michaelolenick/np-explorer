@@ -82,6 +82,7 @@ def usaspending() -> None:
     try:
         U.refresh(status=log)                     # new monthly archive: every fiscal year with a newer file
     except Exception as e:                        # noqa: BLE001 - the backfill below still gets its turn
+        FAILED.append("federal awards")
         log(f"usaspending refresh failed: {e}")
     analyze("usa_awards", "usa_officers")
     today = dt.date.today()
@@ -113,7 +114,10 @@ def fec() -> None:
     try:
         fec.refresh(status=log)
     except Exception as e:                        # noqa: BLE001 - relink whatever did load; retried tomorrow
+        FAILED.append("campaign finance")
         log(f"fec refresh failed: {e}")
+    else:
+        mark("fec-checked")
     built = marked_at("fec-links")
     with db.connect() as conn:
         newer = [r[0] for r in conn.execute("""SELECT DISTINCT cycle FROM fec_runs WHERE status = 'done'
@@ -146,14 +150,44 @@ def lobbying() -> None:
     from loader import lda
     from app import lobbying as L
     lda.parse(status=log)
+    mark("lobbying-parsed")
     lda.link_orgs(status=log)
     L.build(status=log)
     analyze("lda_filings", "lda_activities", "lda_activity_lobbyists", "lda_client_years")
     refresh_group("lobbying")
 
 
-def main() -> None:
-    start_lobbying_crawl()                        # any time of day
+FAILED: list[str] = []
+
+
+def step(name: str, fn, *args, **kw):
+    """One dataset's turn. A failure is logged as one line and never stops the datasets after it (from December 20 to 27, 2026 the
+    food recalls step timed out every night, and campaign finance, lobbying and federal awards behind it stopped updating)."""
+    before, out, why = len(FAILED), None, ""
+    try:
+        out = fn(*args, **kw)
+    except Exception as e:                        # noqa: BLE001
+        FAILED.append(name)
+        why = f"{type(e).__name__}: {str(e).splitlines()[0][:300] if str(e) else ''}"
+        log(f"{name} failed: {why}")
+    try:                                          # the update register (loader/datasets.py)
+        from loader import datasets
+        with db.connect() as conn:
+            datasets.record(conn, name, 1 if len(FAILED) > before else 0, why)
+    except Exception as e:                        # noqa: BLE001
+        log(f"update register: {type(e).__name__}")
+    return out
+
+
+def recalls() -> None:
+    from loader import recalls as food_recalls
+    if food_recalls.run(status=log):              # FDA food recalls, firms and links; {} when nothing is new
+        refresh_group("recalls")
+    mark("recalls-checked")
+
+
+def main() -> int:
+    step("lobbying crawl", start_lobbying_crawl)  # any time of day
     # One run at a time: if last night's run is still going, this one leaves it to finish. Held until exit; the
     # lobbying crawl started above does not inherit it.
     lock = open(LOCK_FILE, "w")
@@ -161,24 +195,24 @@ def main() -> None:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         log(f"an earlier off-hours run is still going (lock held on {LOCK_FILE}); exiting")
-        return
+        return 0
     log("off-hours loads: start")
     # Recipient pages (app/fedspend.recipient) need this index; built once, off-hours (60 GB table).
-    with db.connect(autocommit=True) as conn:
-        conn.execute("CREATE INDEX CONCURRENTLY IF NOT EXISTS usa_awards_uei ON usa_awards (recipient_uei) "
-                     "WHERE recipient_uei IS NOT NULL")
+    def uei_index() -> None:
+        with db.connect(autocommit=True) as conn:
+            conn.execute("CREATE INDEX CONCURRENTLY IF NOT EXISTS usa_awards_uei ON usa_awards (recipient_uei) "
+                         "WHERE recipient_uei IS NOT NULL")
+    step("recipient index", uei_index)
     from loader import alt_names
-    alt_names.build(status=log)                                   # short names, acronyms, DBAs (2 minutes)
-    alt_names.llm_suggest(limit=50_000, status=log)               # new large filers only
-    from loader import recalls as food_recalls
-    food_recalls.run(status=log)                                  # FDA food recalls, firms and links
-    refresh_group("recalls")
+    step("alternate names", alt_names.build, status=log)                                   # short names, acronyms, DBAs (2 minutes)
+    step("alternate name suggestions", alt_names.llm_suggest, limit=50_000, status=log)               # new large filers only
+    step("food recalls", recalls)
     # Owner, 2026-10-22: leaderboards and ideas should draw from every dataset, so the campaign-money, lobbying and
     # federal-spending boards come first (federal spending from the years loaded so far, rebuilt in full once
     # every contract year is in); the remaining contract years load after.
-    fec()
-    lobbying()
-    if not done("usa-summaries-partial"):
+    step("campaign finance", fec)
+    step("lobbying", lobbying)
+    def partial_summaries() -> None:
         from loader import usaspending as U
         from app import fedspend
         U.link_orgs(status=log)
@@ -186,9 +220,12 @@ def main() -> None:
         analyze("usa_awards", "usa_recipient_totals", "usa_person_links")
         refresh_group("fedspend")
         mark("usa-summaries-partial")
-    usaspending()
-    log("off-hours loads: done for tonight")
+    if not done("usa-summaries-partial"):
+        step("federal award summaries", partial_summaries)
+    step("federal awards", usaspending)
+    log("off-hours loads: done for tonight" + (f"; failed: {', '.join(FAILED)}" if FAILED else ""))
+    return 1 if FAILED else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

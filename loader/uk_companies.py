@@ -186,7 +186,7 @@ def download(force: bool = False, psc_days: int = 25) -> int:
     RAW.mkdir(parents=True, exist_ok=True)
     changed = 0
     with db.connect() as conn:
-        conn.execute(DDL)
+        db.setup(conn, DDL)
         conn.commit()
         for key, page, pat, local in (("basic", PAGE_BASIC, r'href="(BasicCompanyDataAsOneFile-\d{4}-\d\d-\d\d\.zip)"', "basic.zip"),
                                       ("psc", PAGE_PSC, r'href="(persons-with-significant-control-snapshot-\d{4}-\d\d-\d\d\.zip)"', "psc.zip")):
@@ -268,19 +268,44 @@ def _rows_basic(zpath: Path):
                 yield company, prev
 
 
+def _loaded(conn, table: str, name: str | None, rows: int) -> None:
+    conn.execute("""INSERT INTO uk_companies.meta (key, name, rows, loaded, checked, note) VALUES (%s, %s, %s, now(), now(), 'loaded')
+                    ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, rows = EXCLUDED.rows, loaded = now(), checked = now()""", ("table:" + table, name, rows))
+
+
+def _load_differences(conn, zpath: Path, name: str | None) -> None:
+    """A new monthly snapshot against the tables: only the rows that differ are written (owner, 2026-12-27: never reload a whole dataset)."""
+    t0 = time.time()
+    conn.execute("SET statement_timeout = 0")
+    conn.execute("SET work_mem = '256MB'")
+    counts = {}
+    for table, cols, rows in (("company", COMPANY_COLS, (c for c, _ in _rows_basic(zpath))),
+                              ("previous_name", ["company_number", "seq", "ceased", "name", "name_core"],
+                               ((c[0], seq, ceased, p, core_uk(p)) for c, prev in _rows_basic(zpath) for seq, ceased, p in prev))):
+        added, removed = db.write_differences(conn, f"uk_companies.{table}", list(cols), rows)
+        counts[table] = conn.execute(f"SELECT count(*) FROM uk_companies.{table}").fetchone()[0]
+        _loaded(conn, table, name, counts[table])
+        _log(f"load: {table}: {counts[table]:,} rows, {added:,} added, {removed:,} removed ({time.time() - t0:.0f}s)")
+    conn.execute("UPDATE uk_companies.meta SET loaded = now(), note = 'loaded' WHERE key = 'file:basic'")
+    conn.commit()
+
+
 def load(force: bool = False) -> None:
     zpath = RAW / "basic.zip"
     if not zpath.exists():
         _log("load: no basic.zip; run download first")
         return
     with db.connect() as conn:
-        conn.execute(DDL)
+        db.setup(conn, DDL)
         row = conn.execute("SELECT name, loaded FROM uk_companies.meta WHERE key = 'file:basic'").fetchone()
         done = conn.execute("SELECT name FROM uk_companies.meta WHERE key = 'table:company'").fetchone()
         if not force and row and done and done[0] == row[0]:
             _log("load: company: up to date")
             return
         t0, n, m = time.time(), 0, 0
+        if conn.execute("SELECT to_regclass('uk_companies.company') IS NOT NULL").fetchone()[0]:
+            _load_differences(conn, zpath, row[0] if row else None)
+            return
         conn.execute("DROP TABLE IF EXISTS uk_companies.company_new")
         conn.execute("DROP TABLE IF EXISTS uk_companies.previous_name_new")
         conn.execute(COMPANY_DDL)
@@ -363,19 +388,41 @@ def _psc_row(d: dict):
             None if indiv else txt(addr.get("postal_code")), stmt)
 
 
+def _psc_rows(zpath: Path):
+    with zipfile.ZipFile(zpath) as z:
+        with z.open(next(nm for nm in z.namelist() if nm.endswith(".txt"))) as raw:
+            for line in io.TextIOWrapper(raw, encoding="utf-8", errors="replace"):
+                try:
+                    r = _psc_row(json.loads(line))
+                except ValueError:
+                    continue
+                if r is not None:
+                    yield r
+
+
 def load_psc(force: bool = False) -> None:
     zpath = RAW / "psc.zip"
     if not zpath.exists():
         _log("psc: no psc.zip; run download first")
         return
     with db.connect() as conn:
-        conn.execute(DDL)
+        db.setup(conn, DDL)
         row = conn.execute("SELECT name FROM uk_companies.meta WHERE key = 'file:psc'").fetchone()
         done = conn.execute("SELECT name FROM uk_companies.meta WHERE key = 'table:psc'").fetchone()
         if not force and row and done and done[0] == row[0]:
             _log("psc: up to date")
             return
         t0, n, bad = time.time(), 0, 0
+        if conn.execute("SELECT to_regclass('uk_companies.psc') IS NOT NULL").fetchone()[0]:
+            conn.execute("SET statement_timeout = 0")
+            conn.execute("SET work_mem = '256MB'")
+            added, removed = db.write_differences(conn, "uk_companies.psc", list(PSC_COLS), _psc_rows(zpath))
+            n = conn.execute("SELECT count(*) FROM uk_companies.psc").fetchone()[0]
+            _loaded(conn, "psc", row[0] if row else None, n)
+            conn.execute("UPDATE uk_companies.meta SET loaded = now(), note = 'loaded' WHERE key = 'file:psc'")
+            conn.commit()
+            _log(f"psc: {n:,} rows, {added:,} added, {removed:,} removed in {time.time() - t0:.0f}s")
+            return
         conn.execute("DROP TABLE IF EXISTS uk_companies.psc_new")
         conn.execute(PSC_DDL)
         conn.commit()
@@ -536,7 +583,7 @@ SUMMARY_SQL = [
 def summarize() -> None:
     t0 = time.time()
     with db.connect() as conn:
-        conn.execute(DDL)
+        db.setup(conn, DDL)
         have_psc = conn.execute("SELECT to_regclass('uk_companies.psc') IS NOT NULL").fetchone()[0]
         for name, create, idx in SUMMARY_SQL:
             if name in ("company_psc", "psc_person") and not have_psc:

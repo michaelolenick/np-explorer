@@ -124,8 +124,92 @@ def _master(conn, table: str, cols: list[str], cycle: int, path: Path) -> int:
     return n
 
 
+MERGE_CHUNK = 200_000
+
+
+def merge_indiv(conn, cycle: int, path: Path, status=print) -> tuple[int, int, int, int]:
+    """Only the differences between the cycle's file and what is loaded (owner, 2026-12-27: never reload a whole dataset; the FEC publishes
+    each cycle only as one file). Rows are told apart by SUB_ID: new ones are added, a changed amount replaces the row, and rows the FEC has
+    taken out are removed. Returns (rows in the file, added, changed, removed)."""
+    import numpy as np
+    part = f"fec_contributions_{cycle}"
+    ids, amounts = [], []
+    with conn.cursor(name="held") as cur:
+        cur.itersize = 500_000
+        cur.execute(f"SELECT sub_id, coalesce(amount, 'NaN')::float8 FROM {part}")
+        while rows := cur.fetchmany(500_000):
+            a = np.array(rows, dtype=[("i", "i8"), ("a", "f8")])
+            ids.append(a["i"])
+            amounts.append(a["a"])
+    held = np.concatenate(ids) if ids else np.empty(0, "i8")
+    amount = np.concatenate(amounts) if amounts else np.empty(0, "f8")
+    order = np.argsort(held)
+    held, amount, seen = held[order], amount[order], np.zeros(len(held), bool)
+    conn.commit()
+    t0, n, added, changed, bad = time.time(), 0, 0, 0, 0
+    fresh: set[int] = set()                              # SUB_IDs added in this run: the file can repeat one
+
+    def flush(chunk: list[list[str]]) -> None:
+        nonlocal added, changed
+        want = np.array([int(f[20]) for f in chunk], "i8")
+        at = np.searchsorted(held, want)
+        at_ok = np.minimum(at, max(len(held) - 1, 0))
+        found = held[at_ok] == want if len(held) else np.zeros(len(want), bool)
+        rows, drop = [], []
+        for f, i, sub, hit in zip(chunk, at_ok.tolist(), want.tolist(), found.tolist()):
+            if hit:
+                if seen[i]:
+                    continue                             # a repeated SUB_ID: the first one stands
+                seen[i] = True
+                try:
+                    a = float(f[14]) if f[14].strip() else None
+                except ValueError:
+                    a = None
+                if (a is None and np.isnan(amount[i])) or (a is not None and abs(a - amount[i]) < 0.005):
+                    continue
+                drop.append(sub)
+            elif sub in fresh:
+                continue
+            else:
+                fresh.add(sub)
+            rows.append(indiv_row(cycle, f))
+        if drop:
+            conn.execute(f"DELETE FROM {part} WHERE cycle = %s AND sub_id = ANY(%s)", (cycle, drop))
+        if rows:
+            with conn.cursor().copy(f"COPY {part} ({', '.join(INDIV_COLS)}) FROM STDIN") as cp:
+                for r in rows:
+                    cp.write_row(r)
+        conn.commit()
+        changed += len(drop)
+        added += len(rows) - len(drop)
+
+    chunk = []
+    for f in _lines(path):
+        if len(f) < 21 or not f[20].strip().isdigit():
+            bad += 1
+            continue
+        chunk.append(f)
+        n += 1
+        if len(chunk) >= MERGE_CHUNK:
+            flush(chunk)
+            chunk = []
+        if n % 10_000_000 == 0:
+            status(f"fec {cycle}: {n:,} rows compared, {added:,} new ({time.time() - t0:.0f}s)")
+    if chunk:
+        flush(chunk)
+    gone = held[~seen]
+    if len(held) and len(gone) > 0.05 * len(held):       # a cut-off file must not empty the table
+        raise RuntimeError(f"fec {cycle}: the file lacks {len(gone):,} of the {len(held):,} rows loaded; nothing removed")
+    for i in range(0, len(gone), 50_000):
+        conn.execute(f"DELETE FROM {part} WHERE cycle = %s AND sub_id = ANY(%s)", (cycle, gone[i:i + 50_000].tolist()))
+        conn.commit()
+    status(f"fec {cycle}: {n:,} rows in the file, {added:,} added, {changed:,} changed, {len(gone):,} removed ({bad} unreadable) in {time.time() - t0:.0f}s")
+    return n, added, changed, len(gone)
+
+
 def load_cycle(cycle: int, status=print, keep_zip: bool = False) -> int:
-    """Committees, candidates and individual contributions for one cycle, swapped in when complete."""
+    """Committees, candidates and individual contributions for one cycle: the differences when the cycle is loaded already, else all of it,
+    swapped in when complete."""
     t0 = time.time()
     p = _download("indiv", cycle)          # the big file first: if it is deferred to a quiet hour, nothing changes this run
     if p is None:
@@ -142,6 +226,15 @@ def load_cycle(cycle: int, status=print, keep_zip: bool = False) -> int:
                 conn.commit()
                 pm.unlink()
             status(f"fec {cycle}: downloaded {p.stat().st_size / 1e9:.1f} GB in {time.time() - t0:.0f}s")
+            if conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"fec_contributions_{cycle}",)).fetchone()[0]:
+                conn.execute("SET statement_timeout = 0")
+                n, added, changed, gone = merge_indiv(conn, cycle, p, status)
+                conn.execute("UPDATE fec_runs SET finished = now(), status = 'done', rows = %s, note = %s WHERE id = %s",
+                             (n, f"{added} added, {changed} changed, {gone} removed", run))
+                conn.commit()
+                if not keep_zip:
+                    p.unlink()
+                return n
             new = f"fec_contributions_{cycle}_new"
             conn.execute(f"DROP TABLE IF EXISTS {new}")
             conn.execute(f"CREATE TABLE {new} (LIKE fec_contributions INCLUDING DEFAULTS)")

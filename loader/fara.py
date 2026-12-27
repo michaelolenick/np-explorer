@@ -84,8 +84,10 @@ def _s(v: str | None, n: int = 300) -> str | None:
     return v[:n] or None
 
 
-def download(status=print) -> None:
+def download(status=print) -> bool:
+    """True when at least one of the files changed."""
     RAW.mkdir(parents=True, exist_ok=True)
+    changed = False
     for key, name in FILES.items():
         r = fetch.download(BULK + name, RAW / name, source="fara", status=status)
         if r.deferred:
@@ -94,7 +96,9 @@ def download(status=print) -> None:
         if r.path is None or not r.path.exists():
             status(f"fara: {name} not available")
             continue
+        changed = changed or r.status != "unchanged"
         status(f"fara: {name} {r.path.stat().st_size:,} bytes ({r.status})")
+    return changed
 
 
 def rows(key: str) -> list[dict]:
@@ -105,7 +109,7 @@ def rows(key: str) -> list[dict]:
 
 
 def load(status=print) -> dict:
-    """Replace the three tables from the downloaded files, then rebuild the links."""
+    """Bring the three tables in line with the downloaded files, writing only the rows that differ, then rebuild the links if any did."""
     regs = rows("registrants")
     prins = rows("principals")
     shorts = rows("short_forms")
@@ -116,52 +120,51 @@ def load(status=print) -> dict:
     for r in shorts:
         n_sf[r["Registration Number"].strip()] += 1
     with db.connect() as conn:
-        conn.execute(DDL)
-        conn.execute("TRUNCATE fara_registrants, fara_principals, fara_short_forms, fara_person_links, fara_org_links")
-        with conn.cursor() as cur:
-            seen = set()
-            def reg_rows():
-                for r in regs:
-                    num = r["Registration Number"].strip()
-                    name = _s(r["Name"])
-                    if not num or not name or num in seen:
-                        continue
-                    seen.add(num)
-                    yield (num, name, _s(r["Business Name"]), core(name)[:300], _date(r["Registration Date"]),
-                           _date(r["Termination Date"]), _s(r["Address 1"]), _s(r["Address 2"]), _s(r["City"], 100),
-                           _s(r["State"], 40), _s(r["Zip"], 20), n_pr.get(num, 0), n_sf.get(num, 0), now)
-            n = db.copy_rows(cur, "fara_registrants", ["reg_number", "name", "business_name", "name_core", "registration_date",
-                                                       "termination_date", "address1", "address2", "city", "state", "zip",
-                                                       "n_principals", "n_people", "loaded"], reg_rows())
-            def prin_rows():
-                for r in prins:
-                    num, name = r["Registration Number"].strip(), _s(r["Foreign Principal"])
-                    if not num or not name:
-                        continue
-                    yield (num, name, core(name)[:300], _s(r["Country/Location Represented"], 100),
-                           _date(r["Foreign Principal Registration Date"]), _date(r["Foreign Principal Termination Date"]),
-                           _date(r["Registrant Date"]), _s(r["Registrant Name"]), _s(r["Address 1"]), _s(r["Address 2"]),
-                           _s(r["City"], 100), _s(r["State"], 40), _s(r["Zip"], 20))
-            p = db.copy_rows(cur, "fara_principals", ["reg_number", "principal", "principal_core", "country", "registration_date",
-                                                      "termination_date", "registrant_date", "registrant_name", "address1",
-                                                      "address2", "city", "state", "zip"], prin_rows())
-            def sf_rows():
-                for r in shorts:
-                    num = r["Registration Number"].strip()
-                    first, last = _s(r["Short Form First Name"], 100), _s(r["Short Form Last Name"], 100)
-                    name = " ".join(x for x in (first, last) if x)
-                    if not num or not name:
-                        continue
-                    yield (num, last, first, name, normalize_name(name) or None, _date(r["Short Form Date"]),
-                           _date(r["Short Form Termination Date"]), _date(r["Registration Date"]), _s(r["Registrant Name"]),
-                           _s(r["Address 1"]), _s(r["Address 2"]), _s(r["City"], 100), _s(r["State"], 40), _s(r["Zip"], 20))
-            s = db.copy_rows(cur, "fara_short_forms", ["reg_number", "last_name", "first_name", "name", "name_norm", "form_date",
-                                                       "termination_date", "registration_date", "registrant_name", "address1",
-                                                       "address2", "city", "state", "zip"], sf_rows())
+        db.setup(conn, DDL)
+        seen = set()
+        def reg_rows():
+            for r in regs:
+                num = r["Registration Number"].strip()
+                name = _s(r["Name"])
+                if not num or not name or num in seen:
+                    continue
+                seen.add(num)
+                yield (num, name, _s(r["Business Name"]), core(name)[:300], _date(r["Registration Date"]),
+                       _date(r["Termination Date"]), _s(r["Address 1"]), _s(r["Address 2"]), _s(r["City"], 100),
+                       _s(r["State"], 40), _s(r["Zip"], 20), n_pr.get(num, 0), n_sf.get(num, 0), now)
+        n = db.write_differences(conn, "fara_registrants", ["reg_number", "name", "business_name", "name_core", "registration_date",
+                                                   "termination_date", "address1", "address2", "city", "state", "zip",
+                                                   "n_principals", "n_people", "loaded"], reg_rows(), ignore=("loaded",))
+        def prin_rows():
+            for r in prins:
+                num, name = r["Registration Number"].strip(), _s(r["Foreign Principal"])
+                if not num or not name:
+                    continue
+                yield (num, name, core(name)[:300], _s(r["Country/Location Represented"], 100),
+                       _date(r["Foreign Principal Registration Date"]), _date(r["Foreign Principal Termination Date"]),
+                       _date(r["Registrant Date"]), _s(r["Registrant Name"]), _s(r["Address 1"]), _s(r["Address 2"]),
+                       _s(r["City"], 100), _s(r["State"], 40), _s(r["Zip"], 20))
+        p = db.write_differences(conn, "fara_principals", ["reg_number", "principal", "principal_core", "country", "registration_date",
+                                                  "termination_date", "registrant_date", "registrant_name", "address1",
+                                                  "address2", "city", "state", "zip"], prin_rows())
+        def sf_rows():
+            for r in shorts:
+                num = r["Registration Number"].strip()
+                first, last = _s(r["Short Form First Name"], 100), _s(r["Short Form Last Name"], 100)
+                name = " ".join(x for x in (first, last) if x)
+                if not num or not name:
+                    continue
+                yield (num, last, first, name, normalize_name(name) or None, _date(r["Short Form Date"]),
+                       _date(r["Short Form Termination Date"]), _date(r["Registration Date"]), _s(r["Registrant Name"]),
+                       _s(r["Address 1"]), _s(r["Address 2"]), _s(r["City"], 100), _s(r["State"], 40), _s(r["Zip"], 20))
+        s = db.write_differences(conn, "fara_short_forms", ["reg_number", "last_name", "first_name", "name", "name_norm", "form_date",
+                                                   "termination_date", "registration_date", "registrant_name", "address1",
+                                                   "address2", "city", "state", "zip"], sf_rows())
         conn.commit()
-        status(f"fara: {n:,} registrants, {p:,} foreign principals, {s:,} short-form registrants")
+        status(f"fara (added, removed): registrants {n}, foreign principals {p}, short-form registrants {s}")
         out = {"registrants": n, "principals": p, "short_forms": s}
-        out.update(links(conn, status))
+        if any(sum(x) for x in (n, p, s)):
+            out.update(links(conn, status))
         conn.commit()
     return out
 
@@ -221,8 +224,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--no-download", action="store_true", help="load the files already in %s" % RAW)
     a = ap.parse_args(argv)
-    if not a.no_download:
-        download()
+    if not a.no_download and not download():
+        print("fara: no new files")
+        return 9                         # nothing new: not a failure (scripts/nightly.sh)
     load()
     return 0
 

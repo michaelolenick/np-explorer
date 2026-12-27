@@ -120,6 +120,12 @@ def index_path(year: int, q: int) -> Path:
     return RAW / "index" / f"{year}QTR{q}.master.gz"
 
 
+def _complete(p: Path, y: int, q: int) -> bool:
+    """A past quarter's index fetched after the quarter ended: one fetched during it lacks its last days."""
+    end = dt.date(y + (q == 4), 1 if q == 4 else 3 * q + 1, 1)
+    return dt.date.fromtimestamp(p.stat().st_mtime) >= end
+
+
 def download(status=print, companies: bool = True) -> None:
     """The quarterly indexes (the current quarter again each run; the others only when missing) and, weekly, the
     submissions zip."""
@@ -127,7 +133,7 @@ def download(status=print, companies: bool = True) -> None:
     qs = quarters()
     for y, q in qs:
         p = index_path(y, q)
-        if p.exists() and (y, q) != qs[-1] and not fetch.FROM_ARCHIVE:
+        if p.exists() and (y, q) != qs[-1] and not fetch.FROM_ARCHIVE and _complete(p, y, q):
             continue
         if _get(INDEX.format(year=y, q=q), p) is None:
             status(f"s1: {y} QTR{q}: no index yet")
@@ -274,46 +280,49 @@ def load(status=print, companies: bool = True) -> dict:
     facts = read_companies(set(summary), status) if companies else known_companies()
     now = dt.datetime.now(dt.UTC)
     with db.connect() as conn:
-        conn.execute(DDL)
+        db.setup(conn, DDL)
         conn.execute("SET statement_timeout = 0")
-        conn.execute("TRUNCATE ipo_filings, ipo_companies")
-        with conn.cursor() as cur:
-            seen = set()
-            def filing_rows():
-                for cik, name, form, filed, acc in filings:
-                    if (acc, cik) in seen:
-                        continue
-                    seen.add((acc, cik))
-                    yield (acc, cik, name, form, filed, filed.year, filing_url(cik, acc))
-            nf = db.copy_rows(cur, "ipo_filings", ["accession", "cik", "company_name", "form", "filed", "year", "url"],
-                              filing_rows())
-            def company_rows():
-                for cik, s in summary.items():
-                    f = facts.get(cik) or {}
-                    name = f.get("name") or s["index_name"]
-                    yield (cik, name, s["index_name"], core(name)[:300], s["kind"], f.get("sic"), f.get("sic_desc"),
-                           f.get("state_inc"), f.get("entity_type"), f.get("street"), f.get("city"), f.get("state"),
-                           f.get("zip"), f.get("ein"), f.get("tickers"), f.get("exchanges"),
-                           json.dumps(f.get("former_names") or []), s["first_filed"], s["last_filed"], s["n_filings"],
-                           s["n_reg"], s["n_amend"], s["priced"], s["effect"], s["withdrawn"], now)
-            nc = db.copy_rows(cur, "ipo_companies", ["cik", "name", "index_name", "name_core", "kind", "sic", "sic_desc",
-                                                     "state_inc", "entity_type", "street", "city", "state", "zip", "ein",
-                                                     "tickers", "exchanges", "former_names", "first_filed", "last_filed",
-                                                     "n_filings", "n_reg", "n_amend", "priced", "effect", "withdrawn",
-                                                     "loaded"], company_rows())
+        seen = set()
+        def filing_rows():
+            for cik, name, form, filed, acc in filings:
+                if (acc, cik) in seen:
+                    continue
+                seen.add((acc, cik))
+                yield (acc, cik, name, form, filed, filed.year, filing_url(cik, acc))
+        nf = db.write_differences(conn, "ipo_filings", ["accession", "cik", "company_name", "form", "filed", "year", "url"],
+                          filing_rows())             # (added, removed): only what differs is written (owner, 2026-12-27)
+        def company_rows():
+            for cik, s in summary.items():
+                f = facts.get(cik) or {}
+                name = f.get("name") or s["index_name"]
+                yield (cik, name, s["index_name"], core(name)[:300], s["kind"], f.get("sic"), f.get("sic_desc"),
+                       f.get("state_inc"), f.get("entity_type"), f.get("street"), f.get("city"), f.get("state"),
+                       f.get("zip"), f.get("ein"), f.get("tickers"), f.get("exchanges"),
+                       json.dumps(f.get("former_names") or []), s["first_filed"], s["last_filed"], s["n_filings"],
+                       s["n_reg"], s["n_amend"], s["priced"], s["effect"], s["withdrawn"], now)
+        nc = db.write_differences(conn, "ipo_companies", ["cik", "name", "index_name", "name_core", "kind", "sic", "sic_desc",
+                                                 "state_inc", "entity_type", "street", "city", "state", "zip", "ein",
+                                                 "tickers", "exchanges", "former_names", "first_filed", "last_filed",
+                                                 "n_filings", "n_reg", "n_amend", "priced", "effect", "withdrawn",
+                                                 "loaded"], company_rows(), ignore=("loaded",))
+        if conn.execute("SELECT to_regclass('ipo_offerings') IS NOT NULL").fetchone()[0]:
+            from loader import s1_terms
+            s1_terms.headline(conn)               # a replaced company row gets its price back before anyone can see it
         for file, (year, n) in per_file.items():
             db.progress(conn, file, "done", kind="s1", year=year, rows=n)
-        db.progress(conn, "s1:filings", "done", kind="s1", rows=nf)
-        db.progress(conn, "s1:companies", "done", kind="s1", rows=nc)
+        db.progress(conn, "s1:filings", "done", kind="s1", rows=len(filings))
+        db.progress(conn, "s1:companies", "done", kind="s1", rows=len(summary))
         conn.commit()
-        status(f"s1: {nf:,} filings, {nc:,} companies")
+        status(f"s1 (added, removed): filings {nf}, companies {nc}")
+        if not any((*nf, *nc)) and not companies:
+            return {}                                                 # nothing new: the ties and terms stand
         out = {"filings": nf, "companies": nc}
         out.update(links(conn, status))
         conn.commit()
         try:                                     # the offering terms live on ipo_companies too (loader/s1_terms.py)
             from loader import s1_terms
             if conn.execute("SELECT to_regclass('ipo_offerings') IS NOT NULL").fetchone()[0]:
-                conn.execute(s1_terms.DDL)
+                db.setup(conn, s1_terms.DDL)
                 out.update(s1_terms.rollup(conn, status))
                 conn.commit()
         except Exception as e:  # noqa: BLE001 - the registrations are loaded; the terms can be rolled up by hand
@@ -478,14 +487,13 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.links_only:
         with db.connect() as conn:
-            conn.execute(DDL)
+            db.setup(conn, DDL)
             links(conn)
             conn.commit()
         return 0
     if not a.no_download:
         download(companies=not a.skip_companies)
-    load(companies=not a.skip_companies)
-    return 0
+    return 0 if load(companies=not a.skip_companies) else 9        # 9 = nothing new (scripts/nightly.sh)
 
 
 if __name__ == "__main__":

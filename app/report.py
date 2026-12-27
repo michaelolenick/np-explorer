@@ -394,7 +394,13 @@ def data_loads(conn, start: datetime, until: datetime) -> dict:
     except Exception:  # noqa: BLE001 - the table is created by migration 0080
         conn.rollback()
         suppressed = []
-    return {"loads": [dict(r) for r in rows], "errors": [dict(r) for r in errors], "totals_estimated": totals,
+    try:
+        from loader import datasets
+        overdue = datasets.overdue(conn)
+    except Exception as e:  # noqa: BLE001 - said in the report, never silent
+        conn.rollback()
+        overdue = [f"the update register could not be read ({type(e).__name__})"]
+    return {"overdue": overdue, "loads": [dict(r) for r in rows], "errors": [dict(r) for r in errors], "totals_estimated": totals,
             "suppressed": suppressed,
             "nightly_succeeded": ok, "nightly_last_line": last_line}
 
@@ -945,6 +951,10 @@ def render(m: dict, comp: dict, text: str | None, status: str, notes: list[str])
     head = [title, f"Window: {w['first_day']} to {w['last_day']} ({w['days']} day{'s' if w['days'] != 1 else ''}), "
                    f"America/Chicago. Compared with the {'day before and the trailing 7-day average' if w['days'] == 1 else 'previous period'}.",
             "Humans and bots are reported separately; internal traffic and the dev box are excluded.", *notes]
+    # Owner, 2026-12-27: every dataset whose last successful update is older than its schedule, named at the top.
+    late = (m.get("data") or {}).get("overdue") or []
+    if late:
+        head[1:1] = [f"DATA NOT UP TO DATE ({len(late)}):", *(f"  {x}" for x in late), ""]
     numbers = "THE NUMBERS\n" + numbers_table(m["core"], comp) + "\n\n" + details(m)
     if text:
         q = text.find("QUESTIONS TO CHECK")

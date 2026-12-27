@@ -988,7 +988,7 @@ def process(conn, job: dict, status=print) -> dict:
 
 def run(ciks: list[str] | None = None, limit: int | None = None, workers: int = 3, status=print, reparse: bool = False) -> dict:
     with db.connect() as conn:
-        conn.execute(DDL)
+        db.setup(conn, DDL)
         conn.commit()
         jobs = plan(conn, ciks, limit, reparse)
     status(f"terms: {len(jobs):,} documents to read ({sum(1 for j in jobs if j['role'] == 'final'):,} final prospectuses, "
@@ -1052,7 +1052,7 @@ def run(ciks: list[str] | None = None, limit: int | None = None, workers: int = 
     if STOP_FILE.exists():
         status("terms: stopped by the STOP file")
     with db.connect() as conn:
-        conn.execute(DDL)
+        db.setup(conn, DDL)
         out = rollup(conn, status)
         db.progress(conn, "s1:terms", "done", kind="s1", rows=conn.execute("SELECT count(*) FROM ipo_offerings").fetchone()[0])
         conn.commit()
@@ -1061,32 +1061,44 @@ def run(ciks: list[str] | None = None, limit: int | None = None, workers: int = 
 
 # --- roll-ups --------------------------------------------------------------------------------------------
 
-def rollup(conn, status=print) -> dict:
-    """ipo_companies' headline terms and ipo_underwriters from ipo_offerings. Idempotent; runs after every
-    loader.s1 load too (that load truncates ipo_companies)."""
-    conn.execute("SET statement_timeout = 0")
+def headline(conn) -> int:
+    """ipo_companies' prices and terms from ipo_offerings, writing only the rows that differ. The caller commits: loader.s1 calls this in the
+    same transaction that replaces company rows, so the live pages never show a company without its price (they did on 2026-12-27)."""
     conn.execute("""UPDATE ipo_companies SET price_low = NULL, price_high = NULL, offer_price = NULL, offer_shares = NULL,
                     offer_proceeds = NULL, offer_exchange = NULL, offer_ticker = NULL, offer_date = NULL, offer_is_ipo = NULL,
                     lead_underwriters = NULL, n_underwriters = NULL
-                    WHERE offer_price IS NOT NULL OR price_low IS NOT NULL OR lead_underwriters IS NOT NULL OR offer_shares IS NOT NULL""")
-    n = conn.execute("""
+                    WHERE (offer_price IS NOT NULL OR price_low IS NOT NULL OR lead_underwriters IS NOT NULL OR offer_shares IS NOT NULL)
+                      AND NOT EXISTS (SELECT 1 FROM ipo_offerings o WHERE o.cik = ipo_companies.cik AND o.role IN ('final', 'reg'))""")
+    conn.execute("""
         WITH fin AS (SELECT DISTINCT ON (cik) * FROM ipo_offerings WHERE role = 'final'
                      ORDER BY cik, price IS NULL, filed, accession),
              reg AS (SELECT DISTINCT ON (cik) * FROM ipo_offerings WHERE role = 'reg'
                      ORDER BY cik, price_low IS NULL, filed DESC, accession DESC)
         UPDATE ipo_companies c SET
-            price_low = reg.price_low, price_high = reg.price_high,
-            offer_price = fin.price, offer_shares = coalesce(fin.shares_offered, reg.shares_offered),
-            offer_proceeds = fin.proceeds, offer_exchange = coalesce(fin.exchange, reg.exchange),
-            offer_ticker = coalesce(fin.ticker, reg.ticker), offer_date = CASE WHEN fin.price IS NOT NULL THEN fin.filed END,
-            offer_is_ipo = coalesce(fin.is_ipo, reg.is_ipo),
-            lead_underwriters = nullif(array_to_string(ARRAY(SELECT jsonb_array_elements_text(coalesce(
+            (price_low, price_high, offer_price, offer_shares, offer_proceeds, offer_exchange, offer_ticker, offer_date, offer_is_ipo,
+             lead_underwriters, n_underwriters) = (n.price_low, n.price_high, n.offer_price, n.offer_shares, n.offer_proceeds, n.offer_exchange,
+             n.offer_ticker, n.offer_date, n.offer_is_ipo, n.lead_underwriters, n.n_underwriters)
+        FROM (SELECT k.cik, reg.price_low, reg.price_high,
+            fin.price AS offer_price, coalesce(fin.shares_offered, reg.shares_offered) AS offer_shares,
+            fin.proceeds AS offer_proceeds, coalesce(fin.exchange, reg.exchange) AS offer_exchange,
+            coalesce(fin.ticker, reg.ticker) AS offer_ticker, CASE WHEN fin.price IS NOT NULL THEN fin.filed END AS offer_date,
+            coalesce(fin.is_ipo, reg.is_ipo) AS offer_is_ipo,
+            nullif(array_to_string(ARRAY(SELECT jsonb_array_elements_text(coalesce(
                 CASE WHEN jsonb_array_length(coalesce(fin.lead_underwriters, '[]'::jsonb)) > 0 THEN fin.lead_underwriters END,
-                reg.lead_underwriters, '[]'::jsonb))), '; '), ''),
-            n_underwriters = coalesce(nullif(fin.n_underwriters, 0), reg.n_underwriters)
+                reg.lead_underwriters, '[]'::jsonb))), '; '), '') AS lead_underwriters,
+            coalesce(nullif(fin.n_underwriters, 0), reg.n_underwriters) AS n_underwriters
         FROM (SELECT cik FROM fin UNION SELECT cik FROM reg) k
-        LEFT JOIN fin ON fin.cik = k.cik LEFT JOIN reg ON reg.cik = k.cik
-        WHERE c.cik = k.cik""").rowcount
+        LEFT JOIN fin ON fin.cik = k.cik LEFT JOIN reg ON reg.cik = k.cik) n
+        WHERE c.cik = n.cik AND (c.price_low, c.price_high, c.offer_price, c.offer_shares, c.offer_proceeds, c.offer_exchange, c.offer_ticker,
+              c.offer_date, c.offer_is_ipo, c.lead_underwriters, c.n_underwriters) IS DISTINCT FROM (n.price_low, n.price_high, n.offer_price,
+              n.offer_shares, n.offer_proceeds, n.offer_exchange, n.offer_ticker, n.offer_date, n.offer_is_ipo, n.lead_underwriters, n.n_underwriters)""")
+    return conn.execute("SELECT count(DISTINCT cik) FROM ipo_offerings WHERE role IN ('final', 'reg')").fetchone()[0]
+
+
+def rollup(conn, status=print) -> dict:
+    """ipo_companies' headline terms and ipo_underwriters from ipo_offerings. Idempotent; runs after every loader.s1 load too."""
+    conn.execute("SET statement_timeout = 0")
+    n = headline(conn)
     conn.commit()
     # the firms
     conn.execute("DELETE FROM ipo_underwriters")
@@ -1163,7 +1175,7 @@ def main(argv=None) -> int:
     log = lambda s: print(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {s}", flush=True)  # noqa: E731
     if a.rollup_only or a.rekey:
         with db.connect() as conn:
-            conn.execute(DDL)
+            db.setup(conn, DDL)
             (rekey if a.rekey else rollup)(conn, log)
             conn.commit()
         return 0

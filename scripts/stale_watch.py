@@ -47,33 +47,10 @@ def dataset(reason: str) -> str | None:
     return NAMES.get(m.group(1), m.group(1).replace("_", " ")) if m else None
 
 
-# The newest record each dataset holds, and how many days old it may get before it means the loader has quietly stopped (owner, 2026-12-27: patents
-# sat two months behind while the loader reported "no new release"). Set from how often the source publishes, with slack for holidays.
-NEWEST = [("Patents", "SELECT max(granted) FROM pat_patents", 14), ("Trademarks", "SELECT max(src_date) FROM tm_marks", 6),
-          ("Patent assignments", "SELECT max(src_date) FROM pat_assignments", 10), ("Insider trades", "SELECT max(filing_date) FROM sec_insider_filings", 10),
-          ("Form D offerings", "SELECT max(filing_date) FROM sec_formd", 10), ("IPO registrations", "SELECT max(filed) FROM ipo_filings", 12),
-          ("Lobbying filings", "SELECT max(dt_posted) FROM lda_filings", 10), ("Vehicle complaints", "SELECT max(received) FROM nhtsa.complaints", 10),
-          ("Radio licenses", "SELECT max(grant_date) FROM fcc.licenses", 14), ("FERC filings", "SELECT max(filed) FROM ferc.documents", 7),
-          ("Clinical trials", "SELECT max(last_update) FROM ct.studies", 10), ("Medical device clearances", "SELECT max(decision_date) FROM fdadevice.clearances", 35),
-          ("Food recalls", "SELECT max(report_date) FROM food_recalls", 14), ("Investment advisers", "SELECT max(feed_date) FROM iapd_firms", 5),
-          ("SAM registrations", "SELECT max(updated) FROM sam.entities", 45), ("Subawards", "SELECT max(action_date) FROM usasub.awards", 21),
-          ("Foreign agents (FARA)", "SELECT max(registration_date) FROM fara_registrants", 35), ("Bank data (FDIC)", "SELECT max(updated) FROM fdic.institutions", 14),
-          ("Utility dockets", "SELECT max(filed) FROM puc.dockets", 10), ("Economic data (FRED)", "SELECT max(last_updated) FROM fred.series", 14)]
-
-
-def old_records(conn, today: dt.date | None = None) -> dict[str, str]:
-    today, out = today or dt.date.today(), {}
-    for name, sql, days in NEWEST:
-        try:
-            with conn.transaction():
-                v = next(iter(conn.execute(sql.replace(" FROM", " AS d FROM", 1)).fetchone().values()))
-        except Exception as e:  # noqa: BLE001 - one unreadable table must not hide the others
-            out[f"{name}: newest record"] = f"could not be checked ({type(e).__name__})"
-            continue
-        v = v.date() if isinstance(v, dt.datetime) else v
-        if v is None or (today - v).days > days:
-            out[f"{name}: newest record"] = f"is from {v}, more than {days} days ago"
-    return out
+def old_records(conn) -> dict[str, str]:
+    """Datasets whose job or newest record is behind (the update register, loader/datasets.py)."""
+    from loader import datasets
+    return {f"{r['name']}: out of date": r["late"] for r in datasets.state(conn) if r["late"]}
 
 
 def stale(conn) -> dict[str, str]:
@@ -107,7 +84,7 @@ def due(now: dict[str, str], state: dict, today: dt.date, at_once: bool = False)
     for k in now:
         s = dict(state.get(k) or {"first": today.isoformat(), "told": None})
         age = (today - dt.date.fromisoformat(s["first"])).days
-        wait = 0 if k.startswith("Police releases") or k.endswith("newest record") else WAIT       # already late when it gets here
+        wait = 0 if k.startswith("Police releases") or k.endswith("out of date") else WAIT       # already late when it gets here
         if (not s["told"] and (at_once or age >= wait)) or (s["told"] and (today - dt.date.fromisoformat(s["told"])).days >= REMIND):
             tell.append(k)
             s["told"] = today.isoformat()

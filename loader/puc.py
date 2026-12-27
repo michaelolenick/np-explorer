@@ -13,7 +13,7 @@ organization names); contact details (emails, phones, addresses) of parties are 
 
   python -m loader.puc run [tx fl ny ca]      load the named states (default all four), replacing each state's rows
   python -m loader.puc status
-  python -m loader.puc nightly                run all four; Florida's this year and last only, except Sundays (owner, 2026-12-27: short daily
+  python -m loader.puc nightly                run all four; Texas's and Florida's this year and last only, except Sundays (owner, 2026-12-27: short daily
                                               checks; every Florida docket since 1990 and its parties took hours each night)
 """
 from __future__ import annotations
@@ -105,7 +105,8 @@ def put(conn, state: str, dockets: list[tuple], parties: list[tuple] | None = No
                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (state, docket) DO UPDATE SET title=EXCLUDED.title,
                                utility=EXCLUDED.utility, industry=EXCLUDED.industry, status=EXCLUDED.status, filed=EXCLUDED.filed,
                                closed=EXCLUDED.closed, year=EXCLUDED.year, n_filings=EXCLUDED.n_filings, company=EXCLUDED.company,
-                               url=EXCLUDED.url, fetched=now()""", dockets)
+                               url=EXCLUDED.url, fetched=now()
+                               WHERE puc.dockets.year IS NULL OR EXCLUDED.year IS NULL OR puc.dockets.year >= EXCLUDED.year""", dockets)
         if parties is not None:
             conn.execute("DELETE FROM puc.parties WHERE state = %s AND docket = ANY(%s)", (state, parties_read or []))
             with conn.cursor() as cur:
@@ -115,10 +116,11 @@ def put(conn, state: str, dockets: list[tuple], parties: list[tuple] | None = No
 
 # --- Texas ---------------------------------------------------------------------------------------------------------
 
-def load_tx(conn) -> int:
+def load_tx(conn, full: bool = True) -> int:
+    """full: every filing year since 1996. Otherwise this year and last."""
     base = "https://interchange.puc.texas.gov"
     found: dict[str, tuple] = {}
-    for year in range(date.today().year, 1995, -1):
+    for year in range(date.today().year, 1995 if full else date.today().year - 2, -1):
         q = urllib.parse.urlencode({"UtilityType": "A", "ItemMatch": "Equal", "DocumentType": "ALL",
                                     "DateFiledFrom": f"01/01/{year} 00:00:00", "DateFiledTo": f"12/31/{year} 00:00:00",
                                     "SortBy": "ControlNumber", "SortOrder": "Ascending"})
@@ -142,7 +144,7 @@ def load_tx(conn) -> int:
             found[ctl] = ("TX", ctl, title, util, None, None, None, None, first, nf, None,
                           f"{base}/search/filings/?UtilityType=A&ControlNumber={ctl}&ItemMatch=Equal&DocumentType=ALL")
         print("TX", year, len(found), flush=True)
-    put(conn, "TX", list(found.values()))
+    put(conn, "TX", list(found.values()), full=full)
     return len(found)
 
 
@@ -292,7 +294,7 @@ LOADERS = {"tx": load_tx, "fl": load_fl, "ny": load_ny, "ca": load_ca}
 
 
 def ensure(conn) -> None:
-    conn.execute(DDL)
+    db.setup(conn, DDL)
     for s in SOURCES:
         conn.execute("""INSERT INTO puc.sources (state, commission, home, search_url, method, status, note) VALUES (%s,%s,%s,%s,%s,%s,%s)
                         ON CONFLICT (state) DO UPDATE SET commission=EXCLUDED.commission, home=EXCLUDED.home, search_url=EXCLUDED.search_url,
@@ -306,7 +308,7 @@ def run(states: list[str], full: bool = True) -> list[str]:
     ensure(conn)
     for st in states:
         try:
-            n = load_fl(conn, full) if st == "fl" else LOADERS[st](conn)
+            n = LOADERS[st](conn, full) if st in ("fl", "tx") else LOADERS[st](conn)
             conn.commit()
             print(st.upper(), "dockets", n, flush=True)
         except Exception as e:  # noqa: BLE001 - one state failing must not stop the others
