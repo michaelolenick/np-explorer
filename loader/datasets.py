@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 from loader import db
 
-DDL = """CREATE TABLE IF NOT EXISTS dataset_updates (step text PRIMARY KEY, checked timestamptz, changed timestamptz, failed timestamptz, error text)"""
+DDL = """CREATE TABLE IF NOT EXISTS dataset_updates (step text PRIMARY KEY, checked timestamptz, changed timestamptz, failed timestamptz, error text, fails int NOT NULL DEFAULT 0)"""
 DAILY, WEEKLY, MONTHLY = 2, 9, 35                 # days since the last success before it is late
 
 
@@ -84,6 +84,8 @@ DATASETS = [
     D("Public payroll", "state and city portals", "yearly", "when a file changes", "gov payroll", WEEKLY),
     D("Public pension commitments", "CalPERS, CalSTRS", "quarterly, yearly", "new reports", "pensions", MONTHLY),
     D("State business registries", "state open data portals", "daily to quarterly", "changed records", "business registry"),
+    D("Alaska business registry (the state blocks automatic downloads: open commerce.alaska.gov/cbp/DBDownloads/CorporationsDownload.CSV in a browser)",
+      "Alaska Division of Corporations", "daily", "a file downloaded by hand", None, MONTHLY, sql="SELECT loaded FROM biz_runs WHERE source = 'ak'"),
     D("Minnesota registry", "Minnesota Secretary of State", "irregular", "new file", "minnesota registry"),
     D("Property records", "Maricopa, Prince William, state portals", "weekly", "changed records", "property", WEEKLY),
     D("Legal entity identifiers", "GLEIF change files", "daily", "change files", "gleif"),
@@ -112,9 +114,10 @@ def record(conn, step: str, rc: int, why: str = "") -> None:
     db.setup(conn, DDL)
     if rc in (0, 9):
         conn.execute("""INSERT INTO dataset_updates (step, checked, changed) VALUES (%s, now(), CASE WHEN %s THEN now() END) ON CONFLICT (step) DO UPDATE SET
-                        checked = now(), changed = coalesce(excluded.changed, dataset_updates.changed), error = NULL""", (step, rc == 0))
+                        checked = now(), changed = coalesce(excluded.changed, dataset_updates.changed), error = NULL, fails = 0""", (step, rc == 0))
     else:
-        conn.execute("""INSERT INTO dataset_updates (step, failed, error) VALUES (%s, now(), %s) ON CONFLICT (step) DO UPDATE SET
+        conn.execute("""INSERT INTO dataset_updates (step, failed, error, fails) VALUES (%s, now(), %s, 1) ON CONFLICT (step) DO UPDATE SET
+                        fails = dataset_updates.fails + CASE WHEN dataset_updates.fails = 0 OR dataset_updates.failed < now() - interval '12 hours' THEN 1 ELSE 0 END,
                         failed = now(), error = excluded.error""", (step, (why or f"exit {rc}")[:300]))
     conn.commit()
 
@@ -162,6 +165,12 @@ def state(conn, now: dt.datetime | None = None) -> list[dict]:
 def overdue(conn, now: dt.datetime | None = None) -> list[str]:
     """One line for each late dataset (the 8:11 report)."""
     return [f"{r['name']}: {r['late']}" for r in state(conn, now) if r["late"]]
+
+
+def repeats(conn) -> list[str]:
+    """Every load that failed two or more nights in a row (tries of the same night count once)."""
+    rows = conn.execute("SELECT step, fails, error FROM dataset_updates WHERE fails >= 2 ORDER BY fails DESC, step").fetchall()
+    return [f"{s}: failed {n} times in a row: {e}" for s, n, e in (tuple(r.values()) if isinstance(r, dict) else r for r in rows)]
 
 
 def main() -> int:

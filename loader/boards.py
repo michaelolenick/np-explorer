@@ -16,7 +16,7 @@ import datetime as dt
 import hashlib
 
 from app import boards as B
-from loader import db
+from loader import db, turn
 
 # One build at a time: refresh_board builds into <view>__new and refresh_entries into board_entries__new, names
 # shared by every caller (nightly, health repair, one-off scripts). Session-level advisory lock, re-entrant.
@@ -41,11 +41,19 @@ def _prepare(conn) -> None:
 
 @contextlib.contextmanager
 def build_lock(conn):
-    """Hold the board-build advisory lock (waits for another build to finish)."""
-    conn.execute("SELECT pg_advisory_lock(%s)", (BUILD_LOCK,))
+    """Hold the board-build advisory lock, after waiting in the load queue for another build to finish (loader/turn.py)."""
+    if getattr(conn, "building_boards", 0):             # this run already has it
+        yield
+        return
+    let_go = []
+    turn.wait("boards", "leaderboards", lambda: conn if conn.execute("SELECT pg_try_advisory_lock(%s)", (BUILD_LOCK,)).fetchone()[0] else None,
+              lambda c: not let_go and not c.closed)
+    conn.building_boards = 1
     try:
         yield
     finally:
+        conn.building_boards = 0
+        let_go.append(1)
         with contextlib.suppress(Exception):
             conn.rollback()
             conn.execute("SELECT pg_advisory_unlock(%s)", (BUILD_LOCK,))

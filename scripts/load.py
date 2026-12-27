@@ -27,7 +27,7 @@ Usage:
   load.py split-care-of    give people listed "c/o Wells Fargo" etc. their own person records
 
 Prints one status line a minute to stdout and /var/log/np-explorer/loader.log.
-Exit codes: 0 ok, 2 stopped for low disk space, 3 another loader holds the lock.
+Exit codes: 0 ok, 2 stopped for low disk space. While another loader runs this waits its turn (loader/turn.py).
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import RAW_DIR  # noqa: E402
-from loader import boards, bmf, cluster, db, finalize, indexes, indexnow, irs, sitemap  # noqa: E402
+from loader import boards, bmf, cluster, db, finalize, indexes, indexnow, irs, sitemap, turn  # noqa: E402
 from loader.status import Status  # noqa: E402
 from loader import fetch  # noqa: E402,F401  (strips --from-archive <date|latest> from argv: downloads then come from the raw archive)
 
@@ -109,31 +109,18 @@ def cmd_parse(status, year: int, loader) -> int:
     return new
 
 
-# How long a command waits for another loader to finish before giving up with exit 3 (seconds). Every Sunday at 03:00 the funders job holds
-# the lock for about an hour; the nightly's board rebuilds of that hour used to fail on the spot (10 on December 20, 7 on December 27).
-# The others keep giving up at once: their callers retry (scripts/nightly.sh, scripts/deferred_boards.py).
-LOCK_WAIT = {"boards": 3 * 3600, "funders": 3 * 3600, "colleges": 3 * 3600}
-
-
-def take_lock(path: Path, who: str, wait: float, sleep=time.sleep, clock=time.monotonic):
-    """The loader lock (keep the returned file open), or None when another loader still holds it after `wait` seconds."""
+def take_lock(path: Path, who: str, **kw):
+    """The loader lock (keep the returned file open). While another loader has it this waits in the load queue (loader/turn.py): every Sunday at
+    03:00 the funders job holds it for about an hour, and the board rebuilds of that hour used to give up (December 20 and 27, 2026)."""
     lock = open(path, "a+")                       # never truncated here: the holder's name is in it
-    end, said = clock() + wait, False
-    while True:
+
+    def attempt():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
         except BlockingIOError:
-            lock.seek(0)
-            holder = lock.read(200).strip() or "unknown"
-            if clock() >= end:
-                print(f"another loader is already running: {holder} (lock held on {path})", file=sys.stderr)
-                lock.close()
-                return None
-            if not said:
-                print(f"waiting up to {wait / 60:.0f} min for another loader to finish: {holder}", flush=True)
-                said = True
-            sleep(15)
+            return None
+        return lock
+    turn.wait(f"loader on {turn.HOST}", who, attempt, lambda f: not f.closed, **kw)
     lock.seek(0)
     lock.truncate()
     lock.write(who)
@@ -158,9 +145,7 @@ def main() -> int:
         ap.error(f"{args.command} needs a YEAR")
 
     RAW_DIR.mkdir(parents=True, exist_ok=True)
-    lock = take_lock(RAW_DIR / ".loader.lock", " ".join(sys.argv[1:])[:80], LOCK_WAIT.get(args.command, 0))
-    if lock is None:
-        return 3
+    lock = take_lock(RAW_DIR / ".loader.lock", " ".join(sys.argv[1:])[:80])
 
     status = Status()
     status.start_ticker()

@@ -578,6 +578,13 @@ def repair_load(key: str, cmd: list[str], missing: list[str]) -> tuple[bool, str
     return ok, "; ".join(steps)
 
 
+def clear_failure(key: str) -> None:
+    """A retry that worked: the register's count of failures in a row starts again (loader/datasets.py)."""
+    name = next((x[2] for x in LOADS if x[0] == key), "").removesuffix(" failed")
+    if name and "|" not in name:
+        subprocess.run([PY, "-m", "loader.datasets", "record", name, "0"], cwd=ROOT, capture_output=True, timeout=120)
+
+
 def describe(c: Check) -> str:
     """What the repair for this check would do (for --dry-run and the report)."""
     if not c.repair:
@@ -607,7 +614,10 @@ def repair(name: str, arg=None) -> tuple[bool, str]:
     if name == "create_paths":
         return create_paths(arg or [])
     if name == "retry_load":
-        return repair_load(*arg)
+        ok, msg = repair_load(*arg)
+        if ok:
+            clear_failure(arg[0])
+        return ok, msg
     if name == "restart_app":
         ok, out = _sh(["sudo", "systemctl", "restart", "np-explorer"], 120)
         for _ in range(12):

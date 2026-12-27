@@ -400,7 +400,13 @@ def data_loads(conn, start: datetime, until: datetime) -> dict:
     except Exception as e:  # noqa: BLE001 - said in the report, never silent
         conn.rollback()
         overdue = [f"the update register could not be read ({type(e).__name__})"]
-    return {"overdue": overdue, "loads": [dict(r) for r in rows], "errors": [dict(r) for r in errors], "totals_estimated": totals,
+    try:                                         # owner, 2026-12-27: name what waited, for how long, and what failed twice in a row
+        from loader import turn
+        waited, repeats = turn.waits(conn), datasets.repeats(conn)
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        waited, repeats = [], [f"the load queue could not be read ({type(e).__name__})"]
+    return {"overdue": overdue, "waited": waited, "repeats": repeats, "loads": [dict(r) for r in rows], "errors": [dict(r) for r in errors], "totals_estimated": totals,
             "suppressed": suppressed,
             "nightly_succeeded": ok, "nightly_last_line": last_line}
 
@@ -955,6 +961,12 @@ def render(m: dict, comp: dict, text: str | None, status: str, notes: list[str])
     late = (m.get("data") or {}).get("overdue") or []
     if late:
         head[1:1] = [f"DATA NOT UP TO DATE ({len(late)}):", *(f"  {x}" for x in late), ""]
+    again = (m.get("data") or {}).get("repeats") or []
+    if again:
+        head[1:1] = [f"REPEAT FAILURES ({len(again)}):", *(f"  {x}" for x in again), ""]
+    waited = (m.get("data") or {}).get("waited") or []
+    if waited:
+        head += ["", f"LOADS THAT WAITED THEIR TURN ({len(waited)}):", *(f"  {x}" for x in waited)]
     numbers = "THE NUMBERS\n" + numbers_table(m["core"], comp) + "\n\n" + details(m)
     if text:
         q = text.find("QUESTIONS TO CHECK")

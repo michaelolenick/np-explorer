@@ -84,20 +84,19 @@ def test_reasons():
         assert why(detail) == words, detail
 
 
-def test_boards_wait_for_the_other_loader(tmp_path):
+def test_a_load_waits_its_turn_and_never_gives_up(tmp_path):
     """The Sunday funders job held the lock and every board rebuild of that hour gave up at once (December 20 and 27)."""
-    load, path, now = _load("load"), tmp_path / "lock", [0.0]
-    held = load.take_lock(path, "funders", 0)
+    from test_turn import Line
+    load, path, naps = _load("load"), tmp_path / "lock", []
+    held = load.take_lock(path, "funders", place=Line("loader", "funders"))
     assert held and path.read_text() == "funders"
 
     def sleep(s):
-        now[0] += s
-        if now[0] > 100:
+        naps.append(s)
+        if len(naps) == 10_000:                 # half a day later
             held.close()
-    got = load.take_lock(path, "boards", 3600, sleep=sleep, clock=lambda: now[0])
-    assert got and 100 < now[0] < 200 and path.read_text() == "boards"
-    assert load.take_lock(path, "other", 0) is None and path.read_text() == "boards"
-    assert all(load.LOCK_WAIT[c] >= 3600 for c in ("boards", "funders", "colleges")) and "nightly" not in load.LOCK_WAIT
+    got = load.take_lock(path, "boards", sleep=sleep, place=Line("loader", "boards"))
+    assert got and len(naps) == 10_000 and path.read_text() == "boards"
 
 
 def test_the_check_runs_before_anything_that_waits_for_the_evening():

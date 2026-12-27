@@ -10,10 +10,10 @@ export NP_DEFER=1
 src() {
     _n=$1; shift
     _t=$(mktemp)
-    { { "$@" 2>&1 1>&3 3>&-; echo $? > "$_t.rc"; } | tee "$_t" >&2; } 3>&1
+    { { NP_STEP="$_n" "$@" 2>&1 1>&3 3>&-; echo $? > "$_t.rc"; } | tee "$_t" >&2; } 3>&1
     _c=$(cat "$_t.rc" 2>/dev/null); _c=${_c:-1}
     _w=
-    if [ "$_c" -ne 0 ] && [ "$_c" -ne 9 ]; then          # 9 = nothing new to load (3 = the lock is held)
+    if [ "$_c" -ne 0 ] && [ "$_c" -ne 9 ]; then          # 9 = nothing new to load (a busy lock is waited for: loader/turn.py)
         _w=$( { grep -iE 'HTTP|curl:|error|exception|another loader|killed|no space' "$_t" || grep -v '^ *$' "$_t"; } | tail -1 | cut -c1-300)
         echo "$_n failed (exit $_c): $_w" >&2
     fi

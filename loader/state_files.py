@@ -126,6 +126,12 @@ def fresh(url: str, p: Path, source: str, **kw):
     return r
 
 
+# Alaska put a bot check (DataDome) in front of its file: HTTP 401 for any program since December 2026. Not to be worked around, so the file is
+# downloaded in a browser and placed on the server; the site is asked again on Sundays in case the check is gone. Not a failed load:
+# loader/datasets.py names Alaska in the 8:11 report when its file is over five weeks old.
+BY_HAND = {"ak"}
+
+
 def path(src: str) -> Path:
     return ROOT / src / SOURCES[src][0]
 
@@ -210,10 +216,14 @@ def update(src: str, status=print) -> int:
     """Fetch; load only a file newer than the one loaded. Returns rows written."""
     from loader.business_registry import ensure_runs, note_run, run_row
     try:
-        fetch(src, status)
+        if src not in BY_HAND or dt.date.today().weekday() == 6:
+            fetch(src, status)
     except DownloadFailed as e:
         # A file the owner dropped in /bulk/registry/<state>/ still loads (if newer); otherwise this state is skipped.
-        status(f"business registry {src}: {e}; skipped unless a newer file is on disk")
+        if src in BY_HAND:
+            status(f"{src}: the state's site still turns away automatic downloads; only a file placed in {path(src).parent} is loaded")
+        else:
+            status(f"business registry {src}: {e}; skipped unless a newer file is on disk")
     p = path(src)
     if not p.exists():
         return 0

@@ -118,14 +118,23 @@ def setup(conn, ddl: str) -> None:
 
 
 def only_one(name: str):
-    """A connection holding the job's lock until it closes, or None when the job already runs (on this server or the other: they share the
-    database). A catch-up started by hand and the nightly run must not load the same files at once."""
+    """A connection holding the job's lock until it closes. When the job already runs (on this server or the other: they share the database) this
+    waits its turn in the load queue (loader/turn.py); it never gives up, so it never returns None."""
+    from loader import turn
     conn = connect()
-    if conn.execute("SELECT pg_try_advisory_lock(hashtext(%s))", (f"job:{name}",)).fetchone()[0]:
-        conn.commit()
-        return conn
-    conn.close()
-    return None
+
+    def attempt():
+        nonlocal conn
+        if conn.closed:                                # the connection dropped during a long wait
+            conn = connect()
+        try:
+            ok = conn.execute("SELECT pg_try_advisory_lock(hashtext(%s))", (f"job:{name}",)).fetchone()[0]
+            conn.commit()
+        except psycopg.OperationalError:
+            conn.close()
+            return None
+        return conn if ok else None
+    return turn.wait(f"job:{name}", name, attempt, lambda c: not c.closed)
 
 
 def swap_table(conn: psycopg.Connection, name: str) -> None:

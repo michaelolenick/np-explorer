@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Cron, 19:05 Central: rebuild the leaderboards the nightly run queued because the quiet hours were over
-(loader/boards.py DEFERRED). Waits for another loader's lock; what fails stays queued for tomorrow."""
+(loader/boards.py DEFERRED). What fails stays queued for tomorrow."""
 from __future__ import annotations
 
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,11 +22,7 @@ def main() -> int:
     slugs = DEFERRED.read_text().split() if DEFERRED.exists() else []
     if not slugs:
         return 0
-    for _ in range(150):                                    # up to 5 hours, inside the quiet window
-        rc = subprocess.run(command(slugs), cwd=ROOT).returncode
-        if rc != 3:                                         # 3 = another loader holds the lock
-            break
-        time.sleep(120)
+    rc = subprocess.run(command(slugs), cwd=ROOT).returncode      # waits its turn behind any other loader (loader/turn.py)
     if rc == 0:
         left = DEFERRED.read_text().split()[len(slugs):]    # queued while this ran
         DEFERRED.write_text("".join(s + "\n" for s in left))

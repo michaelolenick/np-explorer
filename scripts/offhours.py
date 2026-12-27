@@ -81,8 +81,6 @@ def usaspending() -> int:
     loaded yet. Everything is summarized again only when a whole year was added (owner, 2026-12-27: never re-read a whole dataset)."""
     from loader import usaspending as U
     rc = U.update(log)
-    if rc == 3:                                   # another run is on it
-        return rc
     today = dt.date.today()
     current = today.year + (1 if today.month >= 10 else 0)
     with db.connect() as conn:

@@ -13,7 +13,7 @@ organization names); contact details (emails, phones, addresses) of parties are 
 
   python -m loader.puc run [tx fl ny ca]      load the named states (default all four), replacing each state's rows
   python -m loader.puc status
-  python -m loader.puc nightly                run all four; Texas's and Florida's this year and last only, except Sundays (owner, 2026-12-27: short daily
+  python -m loader.puc nightly                run all four; Texas's and Florida's this year and last only (owner, 2026-12-27: short daily
                                               checks; every Florida docket since 1990 and its parties took hours each night)
 """
 from __future__ import annotations
@@ -329,6 +329,6 @@ def status() -> None:
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     if cmd in ("run", "nightly"):
-        sys.exit(1 if run([s.lower() for s in sys.argv[2:]] or list(LOADERS), cmd == "run" or date.today().weekday() == 6) else 0)
+        sys.exit(1 if run([s.lower() for s in sys.argv[2:]] or list(LOADERS), cmd == "run") else 0)
     else:
         status()

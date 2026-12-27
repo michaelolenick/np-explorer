@@ -332,7 +332,7 @@ def history(award_key: str) -> list[dict]:
     """Every transaction of one award, from the API."""
     out, page = [], 1
     while True:
-        r = fetch.post(TRANSACTIONS, json={"award_id": award_key, "limit": 5000, "page": page, "sort": "action_date", "order": "asc"},
+        r = fetch.post(TRANSACTIONS, json={"award_id": award_key, "limit": 500, "page": page, "sort": "action_date", "order": "asc"},
                        timeout=90, crawl=False)
         r.raise_for_status()
         j = r.json()
