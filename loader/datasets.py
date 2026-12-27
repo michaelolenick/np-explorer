@@ -56,7 +56,7 @@ DATASETS = [
     D("Campaign finance", "FEC bulk files", "weekly", "only the rows that differ", None, sql="SELECT max(at) FROM offhours_done WHERE key = 'fec-checked'"),
     D("Lobbying", "Senate LDA API", "daily", "filings posted since the last run", None, sql="SELECT max(at) FROM offhours_done WHERE key = 'lobbying-parsed'",
       newest="SELECT max(dt_posted) FROM lda_filings", newest_days=10),
-    D("Federal awards", "USAspending monthly change files", "monthly", "new change files", "usaspending"),
+    D("Federal awards", "USAspending monthly change files", "monthly", "new change files", "federal awards"),
     D("Federal subawards", "USAspending", "monthly", "recent months", "usasub", WEEKLY, newest="SELECT max(action_date) FROM usasub.awards WHERE action_date <= current_date + 1", newest_days=21),
     D("Federal contractors (SAM)", "SAM.gov extracts", "monthly", "new extract", "sam", newest="SELECT max(updated) FROM sam.entities", newest_days=45),
     D("Small business research (SBIR)", "sbir.gov award file", "monthly", "when the file changes", "sbir"),

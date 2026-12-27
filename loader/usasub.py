@@ -10,8 +10,9 @@ The API blocks some cloud IP ranges (the dev server's among them), so the downlo
 Schema usasub: awards (one row per subaward; officer names and pay are NOT stored), recipients (roll-up per subawardee),
 primes (roll-up per prime awardee), agencies, states, loads (windows done).
 
-Usage: python -m loader.usasub run [--from YYYY-MM] [--to YYYY-MM] [--redo] | recent | link | summarize
-Refresh: weekly (Sunday), `recent` re-reads the last three months (SAM reports are late and amended), link, summarize.
+Usage: python -m loader.usasub update | run [--from YYYY-MM] [--to YYYY-MM] [--redo] | recent | link | summarize
+Refresh: `update` (daily or weekly) asks only for subawards modified since the last successful update (the API's last_modified_date filter), upserts
+them, then links and rewrites the roll-up rows that differ. Exit 9 = nothing new, 3 = already running. usasub.loads: 'modified:<a>..<b>' windows.
 """
 from __future__ import annotations
 
@@ -146,24 +147,24 @@ def _api_json(path, data=None, timeout=120):
         raise RuntimeError("usaspending api: " + r.text[:200].replace("\n", " "))
 
 
-def request_window(a: date, b: date) -> Path | None:
-    """Ask the API for the subawards with action dates a..b, wait for the zip, download it, return its path (None when the
+def request_window(a: date, b: date, date_type: str = "action_date") -> Path | None:
+    """Ask the API for the subawards whose date_type (action_date or last_modified_date) falls in a..b, wait for the zip, download it, return its path (None when the
     download was deferred to a later run). The zip is kept in the raw archive as subawards_<a>_<b>.zip; with --from-archive it
     comes back from there and the API is not called."""
     RAW.mkdir(parents=True, exist_ok=True)
-    dest = RAW / f"subawards_{a}_{b}.zip"
+    dest = RAW / f"subawards_{'' if date_type == 'action_date' else 'modified_'}{a}_{b}.zip"
     if fetch.FROM_ARCHIVE:
         try:
             return rawarchive.restore(SOURCE, dest, name=dest.name, date=fetch.FROM_ARCHIVE)
         except rawarchive.NotArchived as e:
             raise RuntimeError(str(e))
-    body = {"filters": {"sub_award_types": ["procurement", "grant"], "date_type": "action_date",
+    body = {"filters": {"sub_award_types": ["procurement", "grant"], "date_type": date_type,
                         "date_range": {"start_date": a.isoformat(), "end_date": b.isoformat()}}, "file_format": "csv"}
     j = _api_json("bulk_download/awards/", body)
     if "file_name" not in j:
         raise RuntimeError(f"request refused: {json.dumps(j)[:300]}")
     name = j["file_name"]
-    for _ in range(360):                       # up to an hour
+    for _ in range(1080):                      # up to three hours: the queue is slow some days (over an hour on 2026-12-27)
         time.sleep(10)
         s = _api_json("download/status?file_name=" + name)
         if s.get("status") == "finished":
@@ -182,7 +183,8 @@ def request_window(a: date, b: date) -> Path | None:
     return dest
 
 
-def load_zip(path: Path) -> int:
+def load_zip(path: Path, changed: list | None = None) -> int:
+    """Upsert the zip's rows; returns the rows read, appends the rows actually written to `changed`."""
     n = 0
     with db.connect() as conn, zipfile.ZipFile(path) as z:
         conn.execute("SET statement_timeout = 0")
@@ -196,10 +198,14 @@ def load_zip(path: Path) -> int:
                     for row in rows_of(f, kind):
                         cp.write_row(row)
                         n += 1
-        conn.execute(f"""INSERT INTO usasub.awards ({', '.join(COLS)})
+        written = conn.execute(f"""INSERT INTO usasub.awards AS a ({', '.join(COLS)})
                          SELECT DISTINCT ON (skey) {', '.join(COLS)} FROM st ORDER BY skey
                          ON CONFLICT (skey) DO UPDATE SET amount = excluded.amount, description = excluded.description,
-                             permalink = excluded.permalink, prime_amount = excluded.prime_amount""")
+                             permalink = excluded.permalink, prime_amount = excluded.prime_amount
+                         WHERE (a.amount, a.description, a.permalink, a.prime_amount) IS DISTINCT FROM
+                               (excluded.amount, excluded.description, excluded.permalink, excluded.prime_amount)""").rowcount
+        if changed is not None:
+            changed.append(written)
         conn.commit()
     return n
 
@@ -266,6 +272,51 @@ def recent(status=print) -> int:
     return run((y, m), (t.year, t.month), redo=True, status=status)
 
 
+def since(conn) -> date | None:
+    """The end of the last modified-date window loaded; before the first, the day of the last load."""
+    r = conn.execute("SELECT max(split_part(win, '..', 2)) FROM usasub.loads WHERE win LIKE 'modified:%'").fetchone()[0]
+    if r:
+        return date.fromisoformat(r)
+    t = conn.execute("SELECT max(loaded) FROM usasub.loads").fetchone()[0]
+    return t.date() if t else None
+
+
+def update(status=print) -> int:
+    """Subawards modified since the last update. 0 = rows written, 9 = nothing new, 3 = already running."""
+    lock = db.only_one("usasub")
+    if lock is None:
+        status("usasub: already running")
+        return 3
+    try:
+        with db.connect() as conn:
+            conn.execute("SET lock_timeout = '10s'")
+            conn.execute(DDL)
+            conn.commit()
+            last = since(conn)
+        if last is None:
+            raise RuntimeError("usasub: nothing loaded yet; use `run` first")
+        a, b = last - timedelta(days=3), date.today()      # three days of overlap: the upsert ignores what we have
+        path = request_window(a, b, "last_modified_date")
+        if path is None:
+            status("usasub: download deferred; nothing new this run")
+            return 9
+        changed: list = []
+        n = load_zip(path, changed)
+        path.unlink()
+        wrote = sum(changed)
+        if wrote:
+            link(status)
+            summarize(status)
+        with db.connect() as conn:          # recorded last: a failed summary is redone next run
+            conn.execute("""INSERT INTO usasub.loads (win, rows, loaded) VALUES (%s, %s, now())
+                            ON CONFLICT (win) DO UPDATE SET rows = excluded.rows, loaded = now()""", (f"modified:{a}..{b}", wrote))
+            conn.commit()
+        status(f"usasub: modified {a}..{b}: {n:,} subawards read, {wrote:,} new or changed")
+        return 0 if wrote else 9
+    finally:
+        lock.close()
+
+
 # ---- links and roll-ups -------------------------------------------------------------------------
 
 def link(status=print) -> None:
@@ -288,17 +339,31 @@ def link(status=print) -> None:
     status(f"usasub: subawardees linked to a 990 filer {n[0]:,} of {n[1]:,}")
 
 
+KEYS = {"recipients": "rkey", "primes": "pkey", "agencies": "agency", "states": "state"}
+
+
+def _merge(conn, t: str, key: str) -> tuple[int, int]:
+    """Make usasub.<t> match the temp table <t>_new, writing only the rows that differ (never swapped: boards read it)."""
+    cols = [r[0] for r in conn.execute("""SELECT column_name FROM information_schema.columns WHERE table_schema = 'usasub' AND table_name = %s
+                                          ORDER BY ordinal_position""", (t,)).fetchall()]
+    rest = [c for c in cols if c != key]
+    new = conn.execute(f"""INSERT INTO usasub.{t} AS o ({', '.join(cols)}) SELECT {', '.join(cols)} FROM {t}_new
+                           ON CONFLICT ({key}) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in rest)}
+                           WHERE ({', '.join('o.' + c for c in rest)}) IS DISTINCT FROM ({', '.join('excluded.' + c for c in rest)})""").rowcount
+    gone = conn.execute(f"DELETE FROM usasub.{t} o WHERE NOT EXISTS (SELECT 1 FROM {t}_new n WHERE n.{key} = o.{key})").rowcount
+    return new, gone
+
+
 def summarize(status=print) -> None:
     with db.connect() as conn:
         conn.execute(DDL)
         conn.commit()
         conn.execute("SET statement_timeout = 0")
         conn.execute("SET work_mem = '512MB'")
-        for t in ("recipients", "primes", "agencies", "states"):
-            conn.execute(f"DROP TABLE IF EXISTS usasub.{t}_new")
-            conn.execute(f"CREATE TABLE usasub.{t}_new (LIKE usasub.{t} INCLUDING DEFAULTS)")
+        for t in KEYS:
+            conn.execute(f"CREATE TEMP TABLE {t}_new (LIKE usasub.{t} INCLUDING DEFAULTS)")
         conn.execute(("""
-            INSERT INTO usasub.recipients_new
+            INSERT INTO recipients_new
             SELECT rkey, (array_agg(sub_name ORDER BY action_date DESC NULLS LAST))[1], max(name_norm), max(sub_uei), max(sub_duns),
                    (array_agg(state ORDER BY action_date DESC NULLS LAST))[1], (array_agg(city ORDER BY action_date DESC NULLS LAST))[1],
                    (array_agg(zip5 ORDER BY action_date DESC NULLS LAST))[1], count(*)::int, sum({OK}),
@@ -307,28 +372,31 @@ def summarize(status=print) -> None:
                    sum({OK}) FILTER (WHERE kind = 'contract'), sum({OK}) FILTER (WHERE kind = 'assistance'), max(action_date), NULL
             FROM usasub.awards WHERE rkey IS NOT NULL GROUP BY rkey""").replace("{OK}", OK))
         conn.execute(("""
-            INSERT INTO usasub.primes_new
+            INSERT INTO primes_new
             SELECT coalesce(prime_uei, 'n:' || md5(prime_name)), (array_agg(prime_name ORDER BY action_date DESC NULLS LAST))[1], max(prime_uei), NULL,
                    count(*)::int, sum({OK}), count(DISTINCT rkey)::int, mode() WITHIN GROUP (ORDER BY agency), min(fy), max(fy)
             FROM usasub.awards WHERE prime_name IS NOT NULL GROUP BY 1""").replace("{OK}", OK))
         conn.execute(("""
-            INSERT INTO usasub.agencies_new
+            INSERT INTO agencies_new
             SELECT agency, count(*)::int, sum({OK}), count(DISTINCT rkey)::int, mode() WITHIN GROUP (ORDER BY sub_name)
             FROM usasub.awards WHERE agency IS NOT NULL GROUP BY 1""").replace("{OK}", OK))
         conn.execute(("""
-            INSERT INTO usasub.states_new
+            INSERT INTO states_new
             SELECT state, count(*)::int, sum({OK}), count(DISTINCT rkey)::int, mode() WITHIN GROUP (ORDER BY sub_name)
             FROM usasub.awards WHERE state ~ '^[A-Z]{2}$' GROUP BY 1""").replace("{OK}", OK))
         conn.commit()
-        for t in ("recipients", "primes", "agencies", "states"):
-            db.swap_table(conn, f"usasub.{t}")
+        for t, key in KEYS.items():
+            new, gone = _merge(conn, t, key)
             conn.commit()
+            status(f"usasub: {t}: {new:,} rows added or changed, {gone:,} removed")
         n = conn.execute("SELECT count(*), coalesce(sum(total), 0) FROM usasub.recipients").fetchone()
     status(f"usasub: {n[0]:,} subawardees, ${n[1]:,.0f}")
 
 
 def main(argv=None) -> None:
-    a = list(argv if argv is not None else sys.argv[1:]) or ["recent", "link", "summarize"]
+    a = list(argv if argv is not None else sys.argv[1:]) or ["update"]
+    if "update" in a:
+        sys.exit(update(status=lambda m: print(m, flush=True)))
     if "run" in a:
         f = _ym(a[a.index("--from") + 1]) if "--from" in a else FIRST
         t = _ym(a[a.index("--to") + 1]) if "--to" in a else None

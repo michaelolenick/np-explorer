@@ -76,35 +76,30 @@ def marked_at(key: str):
     return r[0] if r else None
 
 
-def usaspending() -> None:
-    """Newer archive files for every fiscal year, contract years not loaded yet, then the summaries."""
+def usaspending() -> int:
+    """USAspending's new change files and the summaries of the recipients they touch (loader.usaspending update), then contract years not
+    loaded yet. Everything is summarized again only when a whole year was added (owner, 2026-12-27: never re-read a whole dataset)."""
     from loader import usaspending as U
-    try:
-        U.refresh(status=log)                     # new monthly archive: every fiscal year with a newer file
-    except Exception as e:                        # noqa: BLE001 - the backfill below still gets its turn
-        FAILED.append("federal awards")
-        log(f"usaspending refresh failed: {e}")
-    analyze("usa_awards", "usa_officers")
+    rc = U.update(log)
+    if rc == 3:                                   # another run is on it
+        return rc
     today = dt.date.today()
     current = today.year + (1 if today.month >= 10 else 0)
     with db.connect() as conn:
         have = {r[0] for r in conn.execute("SELECT DISTINCT fiscal_year FROM usa_runs WHERE kind = 'contract'").fetchall()}
-    for fy in range(current, FIRST_FY - 1, -1):
-        if fy in have:
-            continue
+    added = [fy for fy in range(current, FIRST_FY - 1, -1) if fy not in have]
+    for fy in added:
         log(f"usaspending: contracts FY{fy}")
         U.load([fy], kinds=("contract",), status=log)
-        analyze("usa_awards", "usa_officers")
-    with db.connect() as conn:
-        newest = conn.execute("SELECT max(finished) FROM usa_runs").fetchone()[0]
-    built = marked_at("usa-summaries")
-    if built is None or (newest and newest > built):
+    if added:
         U.link_orgs(status=log)
         from app import fedspend
         fedspend.build_summaries(status=log)
-        analyze("usa_awards", "usa_recipient_totals", "usa_person_links")
-        refresh_group("fedspend")
         mark("usa-summaries")
+    if added or rc == 0:
+        analyze("usa_awards", "usa_officers", "usa_recipient_totals", "usa_person_links")
+        refresh_group("fedspend")
+    return 0 if added else rc
 
 
 def fec() -> None:
@@ -173,7 +168,8 @@ def step(name: str, fn, *args, **kw):
     try:                                          # the update register (loader/datasets.py)
         from loader import datasets
         with db.connect() as conn:
-            datasets.record(conn, name, 1 if len(FAILED) > before else 0, why)
+            if out != 3:                          # 3 = another run is on it; 9 = checked, nothing new
+                datasets.record(conn, name, 1 if len(FAILED) > before else 9 if out == 9 else 0, why)
     except Exception as e:                        # noqa: BLE001
         log(f"update register: {type(e).__name__}")
     return out

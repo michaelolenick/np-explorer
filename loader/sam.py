@@ -9,8 +9,10 @@ mailing addresses, bank and financial information (not in the public extract any
 
 Raw zip in /bulk/sam. Schema sam: entities (one row per UEI), fed_totals (federal prime awards per UEI from USAspending, built by summarize), loads.
 
-Usage: python -m loader.sam [download] [load] [summarize] [--if-changed]
-Refresh: nightly check of the public file listing; a new monthly file (first Sunday of the month) is downloaded and loaded (about 10 minutes).
+Usage: python -m loader.sam nightly | [download] [load] [summarize] [--if-changed] [--force]
+Refresh: `python -m loader.sam nightly` checks the public file listing; a monthly file newer than the loaded one (first Sunday of the month) is
+downloaded and only the rows that differ are written. Exit 9 = nothing new, 3 = already running. The public listing has monthly files only; the daily
+change files need a SAM.gov account key, which we do not have. sam.loads: 'entities' = last load, 'checked' = last successful check.
 """
 from __future__ import annotations
 
@@ -82,7 +84,8 @@ def _s(v, n=300):
 
 def latest(status=print) -> str | None:
     """Newest monthly UTF-8 extract on SAM.gov's public file listing (no key). The listing is kept in the raw archive too."""
-    r = fetch.download(LIST, RAW / "listfiles.json", source="sam", status=status)
+    # force: the fetch history is shared between servers, so "unchanged" could leave an old listing on this disk
+    r = fetch.download(LIST, RAW / "listfiles.json", source="sam", force=True, status=status)
     if r.path is None or not r.path.exists():
         return None
     items = json.loads(r.path.read_text())["_embedded"]["customS3ObjectSummaryList"]
@@ -90,34 +93,54 @@ def latest(status=print) -> str | None:
     return names[-1] if names else None
 
 
+def stamp(conn, name: str = "entities") -> str:
+    """The source date (YYYYMMDD) recorded in sam.loads, '' when never."""
+    r = conn.execute("SELECT source_date FROM sam.loads WHERE name = %s", (name,)).fetchone()
+    return (r[0] or "") if r else ""
+
+
+def mark(conn, name: str, rows, source_date: str) -> None:
+    conn.execute("""INSERT INTO sam.loads (name, rows, source_date, loaded) VALUES (%s, %s, %s, now())
+                    ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, source_date = excluded.source_date, loaded = now()""",
+                 (name, rows, source_date))
+
+
 def download(status=print, force=False) -> bool:
-    RAW.mkdir(parents=True, exist_ok=True)
+    """True when there is an extract newer than the loaded one on disk, ready for load(). The database decides, not the
+    files here: the job runs on either server."""
     RAW.mkdir(parents=True, exist_ok=True)
     name = latest(status)
     if not name:
         raise RuntimeError("sam: no extract in the SAM.gov listing")
+    with db.connect() as conn:
+        have = stamp(conn)
+        if name[-12:-4] <= have and not force:
+            mark(conn, "checked", None, name[-12:-4])
+            conn.commit()
+            return False
     dat = RAW / name.replace(".ZIP", ".dat")
     if dat.exists() and not force:
-        return False
+        return True
     z = RAW / name
-    r = fetch.download(DL.format(name=urllib.parse.quote(name)), z, source="sam", heavy=True, name=name, status=status)
+    r = fetch.download(DL.format(name=urllib.parse.quote(name)), z, source="sam", heavy=True, name=name, force=True, status=status)
     if r.deferred:
         status("sam: download deferred to a quieter hour; nothing new this run")
         return False
     if r.path is None or not r.path.exists():
-        status("sam: no file available; nothing new this run")
-        return False
+        raise RuntimeError(f"sam: could not download {name}")
     with zipfile.ZipFile(z) as outer:
         inner = outer.namelist()[0]
         outer.extract(inner, RAW / "tmp")
     inner_path = RAW / "tmp" / inner
+    part = dat.with_name(dat.name + ".part")           # a cut-off unpack must not pass for the file
     # the public extract is a zip inside the zip
     if zipfile.is_zipfile(inner_path):
         with zipfile.ZipFile(inner_path) as zi:
             n0 = zi.namelist()[0]
-            with zi.open(n0) as src, open(dat, "wb") as out:
+            with zi.open(n0) as src, open(part, "wb") as out:
                 while chunk := src.read(1 << 22):
                     out.write(chunk)
+        part.replace(dat)
     else:
         inner_path.rename(dat)
     for p in (RAW / "tmp").glob("*"):
@@ -161,47 +184,82 @@ COLS = ("uei,cage,status,purpose,initial_reg,expires,updated,activated,name,name
         "biz_types,naics,naics_all,sole")
 
 
-def load(status=print) -> None:
+def unique(it):
+    seen = set()
+    for row in it:
+        if row[0] not in seen:
+            seen.add(row[0])
+            yield row
+
+
+def load(status=print, force=False) -> bool:
+    """Write the rows of the extract on disk that differ from sam.entities. Refuses a file that is not newer than the loaded one."""
     path = newest_dat()
     if not path:
         raise RuntimeError("sam: no extract downloaded")
+    day = path.stem[-8:]
     with db.connect() as conn:
         conn.execute(DDL)
-        conn.execute("SET statement_timeout = 0")
+        conn.execute("SET statement_timeout = '30min'")
+        conn.execute("SET work_mem = '256MB'")
         conn.commit()
-        conn.execute("DROP TABLE IF EXISTS sam.entities_new")
-        conn.execute("CREATE TABLE sam.entities_new (LIKE sam.entities INCLUDING DEFAULTS)")
+        have = stamp(conn)
+        if day < have or (day == have and not force):
+            status(f"sam: {path.name} is not newer than the loaded {have}; nothing written")
+            return False
+        added, removed = db.write_differences(conn, "sam.entities", COLS.split(","), unique(rows(path)))
+        n = conn.execute("SELECT count(*) FROM sam.entities").fetchone()[0]
+        mark(conn, "entities", n, day)
+        mark(conn, "checked", None, day)
         conn.commit()
-        n = 0
-        seen = set()
-        with conn.cursor() as cur, cur.copy(f"COPY sam.entities_new ({COLS}) FROM STDIN") as cp:
-            for row in rows(path):
-                if row[0] in seen:
-                    continue
-                seen.add(row[0])
-                cp.write_row(row)
-                n += 1
-        conn.execute("""INSERT INTO sam.loads (name, rows, source_date, loaded) VALUES ('entities', %s, %s, now())
-                        ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, source_date = excluded.source_date, loaded = now()""", (n, path.stem[-8:]))
-        conn.commit()
-        db.swap_table(conn, "sam.entities")
-        conn.commit()
-    status(f"sam: {n:,} entities from {path.name}")
+    status(f"sam: {n:,} entities from {path.name}; {added:,} rows written, {removed:,} removed (a changed row counts in both)")
+    return True
 
 
-def summarize(status=print) -> None:
-    """Federal prime awards per UEI (USAspending, usa_awards): one pass, only for UEIs registered in SAM."""
+TOTALS = """SELECT recipient_uei, sum(obligation)::numeric(18,2), count(*)::int, min(fiscal_year), max(fiscal_year),
+                   coalesce(sum(obligation) FILTER (WHERE fiscal_year >= %(since)s), 0)::numeric(18,2)
+            FROM usa_awards WHERE {where} GROUP BY recipient_uei"""
+UPSERT = """INSERT INTO sam.fed_totals AS t {select}
+            ON CONFLICT (uei) DO UPDATE SET total = excluded.total, n_awards = excluded.n_awards, first_fy = excluded.first_fy,
+                last_fy = excluded.last_fy, total_3y = excluded.total_3y
+            WHERE (t.total, t.n_awards, t.first_fy, t.last_fy, t.total_3y) IS DISTINCT FROM
+                  (excluded.total, excluded.n_awards, excluded.first_fy, excluded.last_fy, excluded.total_3y)"""
+
+
+def _since() -> int:
+    """First of the last three fiscal years (the year starts in October)."""
+    t = dt.date.today()
+    return t.year + (t.month >= 10) - 2
+
+
+def fed_totals(conn, ueis: list[str]) -> None:
+    """Recompute sam.fed_totals for these recipients only (loader/usaspending.py calls it for the ones whose awards changed)."""
+    for i in range(0, len(ueis), 5000):
+        part = ueis[i:i + 5000]
+        p = {"since": _since(), "u": part}
+        conn.execute(UPSERT.format(select=TOTALS.format(where="recipient_uei = ANY(%(u)s)")), p)
+        conn.execute("""DELETE FROM sam.fed_totals t WHERE t.uei = ANY(%(u)s)
+                        AND NOT EXISTS (SELECT 1 FROM usa_awards a WHERE a.recipient_uei = t.uei)""", p)
+        conn.commit()
+
+
+def summarize(status=print, force=False) -> None:
+    """Federal prime awards per UEI (USAspending, usa_awards). The monthly change files keep it current UEI by UEI
+    (fed_totals); the full pass is only needed when the three-year window moves (October) or with --force."""
     with db.connect() as conn:
-        conn.execute("SET statement_timeout = 0")
-        conn.execute("SET work_mem = '512MB'")
-        conn.execute("DROP TABLE IF EXISTS sam.fed_totals_new")
-        conn.execute("CREATE TABLE sam.fed_totals_new (LIKE sam.fed_totals INCLUDING DEFAULTS)")
-        conn.execute("""INSERT INTO sam.fed_totals_new
-                        SELECT recipient_uei, sum(obligation), count(*)::int, min(fiscal_year), max(fiscal_year),
-                               coalesce(sum(obligation) FILTER (WHERE fiscal_year >= extract(year FROM current_date + interval '3 months')::int - 2), 0)
-                        FROM usa_awards WHERE recipient_uei IS NOT NULL GROUP BY recipient_uei""")
+        conn.execute(DDL)
         conn.commit()
-        db.swap_table(conn, "sam.fed_totals")
+        window = str(_since())
+        if stamp(conn, "fed_totals") == window and not force:
+            status("sam: federal totals are kept current by the award change files; nothing to rebuild")
+            return
+        conn.execute("SET statement_timeout = '2h'")
+        conn.execute("SET work_mem = '256MB'")
+        conn.execute("CREATE TEMP TABLE ft (LIKE sam.fed_totals INCLUDING DEFAULTS)")
+        conn.execute("INSERT INTO ft " + TOTALS.format(where="recipient_uei IS NOT NULL"), {"since": int(window)})
+        conn.execute(UPSERT.format(select="SELECT * FROM ft"))
+        conn.execute("DELETE FROM sam.fed_totals t WHERE NOT EXISTS (SELECT 1 FROM ft WHERE ft.uei = t.uei)")
+        mark(conn, "fed_totals", None, window)
         conn.commit()
         n = conn.execute("SELECT count(*) FROM sam.fed_totals").fetchone()[0]
     status(f"sam: federal totals for {n:,} UEIs")
@@ -209,15 +267,25 @@ def summarize(status=print) -> None:
 
 def main(argv=None) -> None:
     args = list(argv if argv is not None else sys.argv[1:]) or ["download", "load", "summarize"]
-    if "download" in args:
-        got = download(force="--force" in args)
-        if "--if-changed" in args and not got:
-            print("sam: file unchanged")
-            sys.exit(9)          # nothing new: not a failure (scripts/nightly.sh)
-    if "load" in args:
-        load()
-    if "summarize" in args:
-        summarize()
+    if "nightly" in args:
+        args = ["download", "load", "--if-changed"]
+    lock = db.only_one("sam")
+    if lock is None:
+        print("sam: already running")
+        sys.exit(3)
+    force = "--force" in args
+    try:
+        if "download" in args:
+            got = download(force=force)
+            if "--if-changed" in args and not got:
+                print("sam: file unchanged")
+                sys.exit(9)          # nothing new: not a failure (scripts/nightly.sh)
+        if "load" in args:
+            load(force=force)
+        if "summarize" in args:
+            summarize(force=force)
+    finally:
+        lock.close()
 
 
 if __name__ == "__main__":

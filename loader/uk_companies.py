@@ -180,9 +180,9 @@ def _fetch(name: str, dest: Path, status=print):
     return fetch.download(BASE + name, dest, source="uk_companies", heavy=True, timeout=1800, status=status)
 
 
-def download(force: bool = False, psc_days: int = 25) -> int:
+def download(force: bool = False, psc_days: int = 6) -> int:
     """One conditional download per product. Returns how many products changed. The PSC snapshot is daily; it is refetched
-    only when the loaded one is older than psc_days (the rest of the pipeline is monthly)."""
+    about once a week (16 million rows are compared); the company file is daily too and is read each night."""
     RAW.mkdir(parents=True, exist_ok=True)
     changed = 0
     with db.connect() as conn:
@@ -609,7 +609,7 @@ def summarize() -> None:
 
 
 def nightly(force: bool = False) -> int:
-    """Monthly refresh: download only when the listing shows a new file; reload what changed; summaries; then the cross-references
+    """Nightly: download only when the listing shows a new file; write the rows that differ; summaries; then the cross-references
     (loader.uk_companies_xref). Returns EXIT_CHANGED when anything was reloaded."""
     changed = download(force=force)
     if not changed and not force:
