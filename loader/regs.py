@@ -52,6 +52,9 @@ ORG = re.compile(r"\b(inc|llc|l\.l\.c|corp|corporation|co|company|ltd|lp|llp|plc
                  r"utility|utilities|electric|energy|power|gas|oil|petroleum|pipeline|resources|industries|bureau|office of|tribe|tribal|nation|"
                  r"club|league|project|campaign|action|watch|conservancy|sierra|earthjustice|riverkeeper|alliance)\b", re.I)
 TITLE = re.compile(r"^(?:comment|comments|public comment|public submission|submission|letter|response)s?\s+(?:submitted\s+|from\s+|by\s+|on\s+behalf\s+of\s+)+(.+)$", re.I)
+# The NRC's: "Comment (7) on FR Doc # 2026-20335, NRC-2025-1568-0002, from State of New York / NYSERDA"
+TAIL = re.compile(r"^comments?\b.*,\s*(?:from|submitted by|on behalf of)\s+(.+)$", re.I)
+PERSON = re.compile(r"^([\w'\u2019-]+),\s*([\w.'\u2019-]+(?:\s+[\w.'\u2019-]+)?)$")      # "Power, John": a surname that is also a company word
 
 
 def norm(s: str) -> str:
@@ -60,11 +63,14 @@ def norm(s: str) -> str:
 
 def commenter(title: str | None) -> str | None:
     """The organization named in a comment title, or None for a private individual or an anonymous comment."""
-    m = TITLE.match((title or "").strip())
+    title = (title or "").strip()
+    m = TITLE.match(title) or TAIL.match(title)
     if not m:
         return None
     name = re.sub(r"\s*\(.*?\)\s*$", "", m.group(1)).strip(" .")
     if not name or name.lower().startswith(("anonymous", "no name", "unknown", "an anonymous")):
+        return None
+    if (p := PERSON.match(name)) and not ORG.search(p[2]):
         return None
     return name[:300] if ORG.search(name) else None
 

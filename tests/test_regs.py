@@ -89,3 +89,10 @@ def test_pages():
     assert c.get("/regulations/docket/none").status_code == 404 and c.get("/regulations/commenter/no such name").status_code == 404
     if o:
         assert f"/regulations/docket/{o['docket_id']}" in c.get("/regulations/commenter/" + o["norm"]).text
+
+
+def test_the_nrcs_titles_and_surnames():
+    assert regs.commenter("Comment on FR Doc # 2026-20335, NRC-2025-1568-0002, from State of New York / NYSERDA") == "State of New York / NYSERDA"
+    assert regs.commenter("Comment (7) on FR Doc # 2026-20335, from NO THREE MILE ISLAND RESTART, INC.") == "NO THREE MILE ISLAND RESTART, INC"
+    assert regs.commenter("Comment on FR Doc # 2026-20335") is None and regs.commenter("Comment on FR Doc # 2026-20335, from Jane Doe") is None
+    assert regs.commenter("Comment from Power, John") is None and regs.commenter("Comment from Acme, Inc.") == "Acme, Inc"
