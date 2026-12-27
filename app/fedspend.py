@@ -94,7 +94,9 @@ def overview() -> dict:
         # view took over 5 seconds and the hub page timed out.
         src = "usa_year_totals" if _has(conn, "usa_year_totals") else "(" + YEAR_TOTALS + ") y"
         years = conn.execute(f"SELECT * FROM {src} ORDER BY 1 DESC, 2").fetchall()
-        runs = conn.execute("SELECT max(finished) AS updated, sum(transactions) AS transactions FROM usa_runs").fetchone()
+        runs = conn.execute("""SELECT (SELECT max(finished) FROM usa_runs) AS updated, sum(transactions) AS transactions
+                                   FROM (SELECT DISTINCT ON (fiscal_year, kind) transactions FROM usa_runs    -- each year once, from its latest file
+                                         WHERE fiscal_year > 0 AND finished IS NOT NULL ORDER BY fiscal_year, kind, finished DESC) x""").fetchone()
     return {"years": years, "runs": runs}
 
 
