@@ -9,7 +9,7 @@ institution word) are stored by name; every other comment is counted on its dock
 
 Comments are read by agency in the order they were last modified, 250 a request (docket by docket would take months). Each agency has two readers
 in regs.agency_state: "new" starts 30 days before the first run and is what the nightly continues; "old" is the history up to there (8.7 million
-comments, about 40 hours), read by `backfill` in chunks that give the load queue back in between. The dates come back in UTC and the filter takes
+comments, about 40 hours), read newest first by `backfill` in chunks that give the load queue back in between. The dates come back in UTC and the filter takes
 Eastern time (tested 2026-12-27).
 
   python -m loader.regs nightly     dockets and comments changed since the last run (exit 9: nothing new)
@@ -97,26 +97,24 @@ def eastern(t: dt.datetime) -> str:
     return t.astimezone(EASTERN).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def pages(path: str, params: dict, since: dt.datetime | None, until: dt.datetime | None = None):
+def pages(path: str, params: dict, cursor: dt.datetime | None, newest_first: bool = False):
     """Yield (rows, the date to go on from) in the order last modified: 250 a page, 20 pages a query, then again from the last date seen."""
-    F, cursor = "filter[lastModifiedDate]", since
+    pick, step = (min, -1) if newest_first else (max, 1)
     while True:
-        p, start = {**params, "page[size]": 250, "sort": "lastModifiedDate"}, cursor
+        p, start = {**params, "page[size]": 250, "sort": ("-" if newest_first else "") + "lastModifiedDate"}, cursor
         if cursor:
-            p[F + "[ge]"] = eastern(cursor)
-        if until:
-            p[F + "[le]"] = eastern(until)
+            p[f"filter[lastModifiedDate][{'le' if newest_first else 'ge'}]"] = eastern(cursor)
         for page in range(1, 21):
             d = api(path, {**p, "page[number]": page})
             rows = d.get("data") or []
             seen = [when(r["attributes"].get("lastModifiedDate")) for r in rows]
-            cursor = max([x for x in (*seen, cursor) if x], default=None)
+            cursor = pick([x for x in (*seen, cursor) if x], default=None)
             yield rows, cursor
             if not (d.get("meta") or {}).get("hasNextPage"):
                 return
         if cursor == start:                      # 5,000 rows in one second: the API can't list the rest
-            print(f"regs: more than 5,000 {path} at {cursor}; going on after it", flush=True)
-            cursor += dt.timedelta(seconds=1)
+            print(f"regs: more than 5,000 {path} at {cursor}; going on past it", flush=True)
+            cursor += dt.timedelta(seconds=step)
 
 
 def dockets(conn, agencies: list[str]) -> int:
@@ -163,37 +161,63 @@ def store(conn, ag: str, rows: list, known: set) -> set:
         WHERE (c.title, c.withdrawn) IS DISTINCT FROM (EXCLUDED.title, EXCLUDED.withdrawn) RETURNING docket_id""").fetchall()}
 
 
-def comments(conn, part: str, seconds: float) -> tuple[int, bool]:
-    """Go on with each agency's reader for up to `seconds`. Returns (dockets that got comments, whether every agency is up to date)."""
-    end, touched, finished = time.time() + seconds, set(), True
-    known = {r[0] for r in conn.execute("SELECT id FROM regs.dockets").fetchall()}
-    todo = conn.execute("SELECT agency, cursor, until FROM regs.agency_state WHERE part = %s AND NOT done ORDER BY updated, agency", (part,)).fetchall()
-    for ag, cursor, until in todo:
-        whole = False
-        if time.time() < end:
-            for rows, cursor in pages("comments", {"filter[agencyId]": ag}, cursor, until):
-                touched |= store(conn, ag, rows, known)
-                conn.execute("UPDATE regs.agency_state SET cursor = %s, updated = now() WHERE agency = %s AND part = %s", (cursor, ag, part))
-                conn.commit()
-                if time.time() > end:
-                    break
-            else:
-                whole = True
-        if whole and part == "old":
-            conn.execute("UPDATE regs.agency_state SET done = true WHERE agency = %s AND part = 'old'", (ag,))
-            print(f"regs: {ag} history done", flush=True)
-        finished = finished and whole
+def count(conn, touched: set) -> int:
     conn.execute("""UPDATE regs.dockets d SET n_comments = c.n, n_org_comments = c.o FROM (SELECT docket_id, count(*) AS n, count(commenter) AS o
                     FROM regs.comments WHERE docket_id = ANY(%s) GROUP BY 1) c WHERE d.id = c.docket_id""", (list(touched),))
     conn.commit()
-    return len(touched), finished
+    return len(touched)
+
+
+def read(conn, ag: str, part: str, cursor, known: set, end: float, n_pages: int = 10 ** 9) -> tuple[set, bool]:
+    """Go on with one agency's reader until `end` or for n_pages. Returns (dockets that got comments, whether it reached the end of the list)."""
+    touched = set()
+    for i, (rows, cursor) in enumerate(pages("comments", {"filter[agencyId]": ag}, cursor, part == "old"), 1):
+        touched |= store(conn, ag, rows, known)
+        conn.execute("UPDATE regs.agency_state SET cursor = %s, updated = now() WHERE agency = %s AND part = %s", (cursor, ag, part))
+        conn.commit()
+        if i >= n_pages or time.time() > end:
+            return touched, False
+    return touched, True
+
+
+def dockets_held(conn) -> set:
+    return {r[0] for r in conn.execute("SELECT id FROM regs.dockets").fetchall()}
+
+
+def new_comments(conn, seconds: float) -> tuple[int, bool]:
+    """Every agency's changes since the last run. Returns (dockets that got comments, whether all were read)."""
+    end, touched, whole, known = time.time() + seconds, set(), True, dockets_held(conn)
+    for ag, cursor in conn.execute("SELECT agency, cursor FROM regs.agency_state WHERE part = 'new' ORDER BY updated, agency").fetchall():
+        if time.time() > end:
+            whole = False
+            break
+        got, done = read(conn, ag, "new", cursor, known, end)
+        touched |= got
+        whole = whole and done
+    return count(conn, touched), whole
+
+
+def history(conn, seconds: float) -> tuple[int, dt.datetime | None]:
+    """The history, newest first over all agencies (owner, 2026-12-27): always the agency whose next comment is the most recent, a query at a time.
+    Returns (dockets that got comments, how far back every agency has been read; None when all is done)."""
+    end, touched, known = time.time() + seconds, set(), dockets_held(conn)
+    nxt = "SELECT agency, cursor FROM regs.agency_state WHERE part = 'old' AND NOT done ORDER BY cursor DESC, agency LIMIT 1"
+    while time.time() < end and (r := conn.execute(nxt).fetchone()):
+        got, done = read(conn, r[0], "old", r[1], known, end, 20)
+        touched |= got
+        if done:
+            conn.execute("UPDATE regs.agency_state SET done = true WHERE agency = %s AND part = 'old'", (r[0],))
+            conn.commit()
+            print(f"regs: {r[0]} history done", flush=True)
+    r = conn.execute(nxt).fetchone()
+    return count(conn, touched), r and r[1]
 
 
 def setup(conn) -> None:
     db.setup(conn, DDL)
     start = dt.datetime.now(dt.timezone.utc).replace(microsecond=0) - dt.timedelta(days=30)
     for ag in AGENCIES:
-        conn.execute("""INSERT INTO regs.agency_state (agency, part, cursor, until) VALUES (%s, 'new', %s, NULL), (%s, 'old', NULL, %s)
+        conn.execute("""INSERT INTO regs.agency_state (agency, part, cursor, until) VALUES (%s, 'new', %s, NULL), (%s, 'old', %s, NULL)
                         ON CONFLICT DO NOTHING""", (ag, start, ag, start))
     conn.commit()
 
@@ -202,7 +226,7 @@ def nightly() -> int:
     with db.only_one("regs"), db.connect() as conn:
         setup(conn)
         n = dockets(conn, AGENCIES)
-        m, whole = comments(conn, "new", 3600)
+        m, whole = new_comments(conn, 3600)
     print(f"regs: {n:,} dockets new or changed, {m:,} dockets with new comments" + ("" if whole else "; the rest tomorrow"), flush=True)
     return 0 if n or m else 9
 
@@ -212,11 +236,11 @@ def backfill(chunk: float = 900) -> int:
     while True:
         with db.only_one("regs"), db.connect() as conn:
             setup(conn)
-            if not conn.execute("SELECT 1 FROM regs.agency_state WHERE part = 'old' AND NOT done LIMIT 1").fetchone():
-                print("regs: the history is complete", flush=True)
+            n, back = history(conn, chunk)
+            print(f"{dt.datetime.now():%m-%d %H:%M} regs history: read back to {back:%Y-%m-%d}," if back else "regs: the history is complete,", f"{n:,} dockets this turn,",
+                  conn.execute("SELECT count(*), count(commenter) FROM regs.comments").fetchone(), flush=True)
+            if not back:
                 return 0
-            n, _ = comments(conn, "old", chunk)
-            print(f"{dt.datetime.now():%m-%d %H:%M} regs history: {n:,} dockets this turn,", conn.execute("SELECT count(*), count(commenter) FROM regs.comments").fetchone(), flush=True)
         time.sleep(15)
 
 

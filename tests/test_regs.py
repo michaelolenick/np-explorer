@@ -49,3 +49,17 @@ def test_a_stuck_second_is_stepped_over(monkeypatch):
     monkeypatch.setattr(regs, "api", api)
     list(regs.pages("comments", {}, None))
     assert asked[40]["filter[lastModifiedDate][ge]"] == "2026-07-01 08:00:01"
+
+
+def test_the_history_goes_backward(monkeypatch):
+    import datetime as dt
+    asked = []
+
+    def api(path, p):
+        asked.append(p)
+        n = len(asked)
+        return {"data": [{"id": str(n), "attributes": {"lastModifiedDate": f"2026-07-01T12:00:{40 - n:02d}Z"}}], "meta": {"hasNextPage": n < 22}}
+    monkeypatch.setattr(regs, "api", api)
+    got = list(regs.pages("comments", {}, dt.datetime(2026, 8, 1, 12, tzinfo=dt.timezone.utc), newest_first=True))
+    assert asked[0]["filter[lastModifiedDate][le]"] == "2026-08-01 08:00:00" and asked[0]["sort"] == "-lastModifiedDate"
+    assert asked[20]["filter[lastModifiedDate][le]"] == "2026-07-01 08:00:20" and got[-1][1].second == 18
