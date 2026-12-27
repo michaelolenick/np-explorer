@@ -131,14 +131,17 @@ CREATE TABLE IF NOT EXISTS fred.meta (key text PRIMARY KEY, value text, updated 
 CREATE OR REPLACE VIEW fred.cpi_annual AS
     SELECT extract(year FROM date)::int AS year, avg(value) AS cpi, count(*) AS months
     FROM fred.observations WHERE series_id = 'CPIAUCSL' AND value IS NOT NULL GROUP BY 1;
+-- The same yearly averages stored: real_dollars() is called once a row, and working them out from the observations each time kept a 75,000-row
+-- board refreshing for over 40 minutes (2026-12-27). sync_cpi() keeps it equal to the view.
+CREATE TABLE IF NOT EXISTS fred.cpi_year (year int PRIMARY KEY, cpi numeric NOT NULL, months bigint NOT NULL);
 -- real_dollars(amount, year) = the amount in the dollars of the latest full CPI year (or to_year): the FURP deflator.
 -- A full year is a past year with at least eleven monthly values (October 2025 was never published: the shutdown).
 CREATE OR REPLACE FUNCTION fred.cpi_latest_year() RETURNS int LANGUAGE sql STABLE AS $f$
-    SELECT max(year) FROM fred.cpi_annual WHERE months >= 11 AND year < extract(year FROM now())
+    SELECT max(year) FROM fred.cpi_year WHERE months >= 11 AND year < extract(year FROM now())
 $f$;
 CREATE OR REPLACE FUNCTION fred.real_dollars(amount numeric, yr int, to_year int DEFAULT NULL) RETURNS numeric
 LANGUAGE sql STABLE AS $f$
-    SELECT amount * t.cpi / f.cpi FROM fred.cpi_annual f, fred.cpi_annual t
+    SELECT amount * t.cpi / f.cpi FROM fred.cpi_year f, fred.cpi_year t
     WHERE f.year = yr AND t.year = coalesce(to_year, fred.cpi_latest_year())
 $f$;
 """
@@ -314,7 +317,15 @@ def match_county(index: dict, name: str, st: str) -> dict | None:
 
 def ensure_schema(conn) -> None:
     conn.execute(SCHEMA_SQL)
+    sync_cpi(conn)
     conn.commit()
+
+
+def sync_cpi(conn) -> None:
+    """fred.cpi_year = fred.cpi_annual, writing only the years that differ."""
+    conn.execute("""INSERT INTO fred.cpi_year (year, cpi, months) SELECT year, cpi, months FROM fred.cpi_annual
+                    ON CONFLICT (year) DO UPDATE SET cpi = excluded.cpi, months = excluded.months
+                    WHERE (fred.cpi_year.cpi, fred.cpi_year.months) IS DISTINCT FROM (excluded.cpi, excluded.months)""")
 
 
 def set_meta(conn, key: str, value) -> None:
@@ -726,6 +737,7 @@ def _sync(conn, table: str, keys: tuple, sql: str, indexes=(), params=None, with
 def summarize(conn, boards: bool = True, series_ids: list | None = None, trend: bool = True) -> None:
     """The derived tables the pages and boards read, then the FRED leaderboards. series_ids: only those series' latest
     values are worked out again. trend=False leaves the county income-vs-nonprofit tables as they are."""
+    sync_cpi(conn)                        # before the boards: they show pay in today's dollars
     t = time.time()
     if series_ids is None:
         offpeak.wait("fred summary", log)
