@@ -9,7 +9,9 @@ definition, checked against the data).
 - Reading it: members cordata0.txt .. cordata9.txt are Deflate64, which Python's zipfile can't read, so each is
   streamed with `unzip -p` (nothing is extracted to disk).
 - Every row records where it came from (provenance: file, member, quarter, load date). Re-running replaces rows from
-  the same member; a full run then removes Florida entities the new file no longer lists.
+  the same member; a full run then removes Florida entities the new file no longer lists. Only rows that differ are
+  written (owner, 2026-12-27), and the nightly run reads the file only when it is newer than the one loaded (biz_runs.mark).
+- Sunbiz also has daily files (filings added each work day), on the same server behind the same login, so they are not fetched.
 
 Usage: .venv/bin/python -m loader.florida_registry [--limit N] [--member N] [--zip PATH]
 """
@@ -22,6 +24,7 @@ import json
 import re
 import subprocess
 import time
+import zipfile
 from pathlib import Path
 
 from loader import db
@@ -121,30 +124,13 @@ def quarter_of(path: Path) -> str:
     return "unknown quarter"
 
 
-def load_member(conn, path: Path, member: str, quarter: str, limit: int | None, stats: dict, status=print) -> int:
+def load_member(diff, path: Path, member: str, quarter: str, limit: int | None, stats: dict, status=print) -> int:
     from loader.recalls import core
     prov = f"FL Division of Corporations quarterly file {path.name} ({member}), {quarter}, loaded {dt.date.today()}"
-    ents, people, n = [], [], 0
+    ents, people, n = {}, {}, 0
 
     def flush():
-        if not ents:
-            return
-        conn.execute("CREATE TEMP TABLE IF NOT EXISTS fe (LIKE biz_entities INCLUDING DEFAULTS)")
-        conn.execute("TRUNCATE fe")
-        cols = ["state", "entity_id", "name", "name_core", "entity_type", "status", "formed", "street", "city", "addr_state",
-                "zip", "agent_name", "agent_address", "jurisdiction", "source", "ein", "provenance", "extra"]
-        with conn.cursor() as cur, cur.copy(f"COPY fe ({', '.join(cols)}) FROM STDIN") as cp:
-            for e in ents:
-                cp.write_row(e)
-        conn.execute(f"""INSERT INTO biz_entities ({', '.join(cols)}, loaded) SELECT {', '.join(cols)}, now() FROM fe
-                         ON CONFLICT (state, entity_id) DO UPDATE SET
-                         {', '.join(f'{c} = excluded.{c}' for c in cols[2:])}, loaded = now()""")
-        conn.execute("DELETE FROM biz_people WHERE state = %s AND entity_id = ANY(%s)", (STATE, [e[1] for e in ents]))
-        with conn.cursor() as cur, cur.copy("""COPY biz_people (state, entity_id, name, name_norm, role, is_entity, address,
-                                               source, provenance) FROM STDIN""") as cp:
-            for p in people:
-                cp.write_row(p)
-        conn.commit()
+        diff.batch(ents, people)
         ents.clear()
         people.clear()
 
@@ -169,17 +155,20 @@ def load_member(conn, path: Path, member: str, quarter: str, limit: int | None, 
         for k in ("report_year_1", "report_year_2", "report_year_3"):
             if f[k]:
                 extra[k] = f[k]
-        ents.append((STATE, f["cor_number"], f["name"][:500], core(f["name"])[:500],
-                     f"{FILING_TYPES.get(ftype, ftype)} ({ftype})" if ftype else None,
-                     {"A": "Active", "I": "Inactive"}.get(f["status"], f["status"] or None), mdy(f["file_date"]),
-                     " ".join(x for x in (f["addr1"], f["addr2"]) if x) or None, f["city"] or None, f["state"] or None,
-                     f["zip"] or None, agent or None,
-                     " ".join(x for x in (f["agent_address"], f["agent_city"], f["agent_state"], f["agent_zip"]) if x) or None,
-                     f["state_country"] or None, SOURCE, ein(f["fei_number"]), prov, json.dumps(extra)))
+        num = f["cor_number"]
+        ents[num] = {"name": f["name"][:500], "name_core": core(f["name"])[:500],
+                     "entity_type": f"{FILING_TYPES.get(ftype, ftype)} ({ftype})" if ftype else None,
+                     "status": {"A": "Active", "I": "Inactive"}.get(f["status"], f["status"] or None), "formed": mdy(f["file_date"]),
+                     "street": " ".join(x for x in (f["addr1"], f["addr2"]) if x) or None, "city": f["city"] or None,
+                     "addr_state": f["state"] or None, "zip": f["zip"] or None, "agent_name": agent or None,
+                     "agent_address": " ".join(x for x in (f["agent_address"], f["agent_city"], f["agent_state"], f["agent_zip"]) if x) or None,
+                     "jurisdiction": f["state_country"] or None, "source": SOURCE, "ein": ein(f["fei_number"]), "extra": extra,
+                     "provenance": prov}
+        people[num] = []
         for o in officers(s):
             show, norm, company = person_name(o["raw_name"], o["type"])
-            people.append((STATE, f["cor_number"], show[:300], norm, (o["title"] or "Officer")[:100], company,
-                           ", ".join(x for x in (o["city"], o["state"]) if x) or None, SOURCE, prov))
+            people[num].append((show[:300], norm, (o["title"] or "Officer")[:100], company,
+                                ", ".join(x for x in (o["city"], o["state"]) if x) or None, prov))
             stats["officers"] += 1
         n += 1
         if len(ents) >= 20000:
@@ -193,28 +182,61 @@ def load_member(conn, path: Path, member: str, quarter: str, limit: int | None, 
 
 
 def run(path: Path = ZIP, limit: int | None = None, only: int | None = None, status=print) -> dict:
+    from loader.business_registry import FILE_COLS, Diff
     t0 = time.time()
-    start = dt.datetime.now(dt.timezone.utc)
     stats = {"entities": 0, "officers": 0, "short_lines": 0, "odd_length": 0, "no_number_or_name": 0}
     mems = members(path)
     if only is not None:
         mems = [m for m in mems if re.search(rf"cordata{only}\.txt$", m)]
     quarter = quarter_of(path)
     with db.connect() as conn:
+        d = Diff(conn, STATE, SOURCE, cols=FILE_COLS, people=True)
         for m in mems:
-            k = load_member(conn, path, m, quarter, limit, stats, status)
-            stats["entities"] += k
-            status(f"florida {m}: {k:,} entities ({time.time() - t0:.0f}s)")
+            stats["entities"] += load_member(d, path, m, quarter, limit, stats, status)
+            status(f"florida {m}: {stats['entities']:,} entities so far, {d.n} ({time.time() - t0:.0f}s)")
         if only is None and not limit:
-            gone = conn.execute("DELETE FROM biz_entities WHERE source = %s AND loaded < %s", (SOURCE, start)).rowcount
-            conn.execute("DELETE FROM biz_people p WHERE p.source = %s AND NOT EXISTS (SELECT 1 FROM biz_entities e "
-                         "WHERE e.state = p.state AND e.entity_id = p.entity_id)", (SOURCE,))
-            stats["removed"] = gone
-        conn.execute("""INSERT INTO biz_runs (source, rows) VALUES (%s, %s)
-                        ON CONFLICT (source) DO UPDATE SET loaded = now(), rows = excluded.rows""", (SOURCE, stats["entities"]))
-        conn.commit()
+            d.gone()
+    stats.update(d.n)
     status(f"florida: {stats} in {time.time() - t0:.0f}s")
     return stats
+
+
+def file_date(path: Path) -> str:
+    with zipfile.ZipFile(path) as z:            # the directory only: the members are Deflate64
+        return "%04d-%02d-%02d" % max(i.date_time for i in z.infolist())[:3]
+
+
+def update(path: Path = ZIP, status=print) -> int:
+    """Load the file only when it is newer than the one loaded. Returns rows written."""
+    from loader.business_registry import ensure_runs, note_run, run_row
+    day, size = file_date(path), path.stat().st_size
+    with db.connect() as conn:
+        ensure_runs(conn)
+        mark = run_row(conn, SOURCE).get("mark")
+        if not mark:                                  # loaded before marks were kept: the file's date or quarter is in the rows
+            r = conn.execute("SELECT provenance FROM biz_entities WHERE state = %s AND source = %s ORDER BY loaded DESC LIMIT 1",
+                             (STATE, SOURCE)).fetchone()
+            prov = (r and r[0]) or ""
+            m = re.search(r"file dated (\d{4}-\d\d-\d\d)", prov)
+            if m:
+                mark = f"{m[1]}|"
+            elif quarter_of(path) in prov:
+                mark = f"{day}|"
+        conn.commit()
+    had, had_size = mark.split("|") if mark else ("", "")
+    if day < had:
+        status(f"florida: the file here ({day}) is older than the one loaded ({had}); not applied")
+        return 0
+    if day == had and had_size in ("", str(size)):
+        with db.connect() as conn:
+            note_run(conn, SOURCE, mark=f"{day}|{size}")
+        status(f"florida: nothing new (file of {day})")
+        return 0
+    stats = run(path, status=status)
+    wrote = stats["added"] + stats["changed"] + stats["removed"] + stats["people"]
+    with db.connect() as conn:
+        note_run(conn, SOURCE, mark=f"{day}|{size}", rows=stats["entities"], wrote=wrote, full=True)
+    return wrote
 
 
 if __name__ == "__main__":
@@ -223,4 +245,7 @@ if __name__ == "__main__":
     ap.add_argument("--member", type=int, help="only cordataN.txt")
     ap.add_argument("--zip", type=Path, default=ZIP)
     a = ap.parse_args()
-    run(a.zip, a.limit, a.member)
+    if a.limit or a.member is not None:
+        run(a.zip, a.limit, a.member)
+    else:
+        update(a.zip)

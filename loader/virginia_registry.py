@@ -7,9 +7,10 @@ Every status is listed, inactive too; filings the SCC rejected (StatusReason "Re
 - llc.csv has exactly 1,048,576 lines, Excel's row limit: the state's export looks cut off there, so some Virginia
   LLCs are missing until the SCC publishes a complete file.
 - Every row records where it came from (provenance: file, publish date, load date). A full run removes Virginia
-  entities the new files no longer list.
+  entities the new files no longer list. Only rows that differ are written, and only when a file is newer (owner,
+  2026-12-27; mark in biz_runs).
 
-Usage: .venv/bin/python -m loader.virginia_registry [fetch|load|officers] [--limit N]
+Usage: .venv/bin/python -m loader.virginia_registry [update|fetch|load] [--limit N]
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import argparse
 import csv
 import datetime as dt
 import json
+import re
 import time
 from pathlib import Path
 
@@ -39,7 +41,8 @@ def fetch(status=print) -> None:
     """Download the three files through loader.fetch (conditional, archived, paced); the file time is the server's Last-Modified."""
     DIR.mkdir(parents=True, exist_ok=True)
     for name, path in FILES.items():
-        r = polite.download(BASE + path, DIR / name, source="virginia_registry", heavy=name == "llc.csv", status=status)
+        from loader.state_files import fresh
+        r = fresh(BASE + path, DIR / name, "virginia_registry", heavy=name == "llc.csv", status=status)
         if r.deferred or r.path is None:
             status(f"virginia: {name} download deferred to the quiet hours; nothing new this run")
             continue
@@ -123,86 +126,105 @@ COLS = ["state", "entity_id", "name", "name_core", "entity_type", "status", "for
         "zip", "agent_name", "agent_address", "jurisdiction", "source", "ein", "provenance", "extra"]
 
 
-def _flush(conn, ents: list) -> None:
-    if not ents:
-        return
-    conn.execute("CREATE TEMP TABLE IF NOT EXISTS ve (LIKE biz_entities INCLUDING DEFAULTS)")
-    conn.execute("TRUNCATE ve")
-    with conn.cursor() as cur, cur.copy(f"COPY ve ({', '.join(COLS)}) FROM STDIN") as cp:
-        for e in ents:
-            cp.write_row(e)
-    conn.execute(f"""INSERT INTO biz_entities ({', '.join(COLS)}, loaded) SELECT DISTINCT ON (entity_id) {', '.join(COLS)}, now()
-                     FROM ve ORDER BY entity_id
-                     ON CONFLICT (state, entity_id) DO UPDATE SET
-                     {', '.join(f'{c} = excluded.{c}' for c in COLS[2:])}, loaded = now()""")
-    conn.commit()
-    ents.clear()
-
-
-def run(limit: int | None = None, status=print, officers_only: bool = False) -> dict:
+def officers(p: Path, limit: int | None = None) -> dict:
+    """EntityID -> [(name, name_norm, role, False, None, provenance)]."""
     from app.names import normalize_name
-    t0, start = time.time(), dt.datetime.now(dt.timezone.utc)
-    stats = {"llc": 0, "corp": 0, "rejected_or_blank": 0, "officers": 0, "officers_without_entity": 0}
+    prov = f"VA State Corporation Commission, data.virginia.gov officer.csv (published {published(p)}), loaded {dt.date.today()}"
+    out: dict = {}
+    for i, r in enumerate(rows_csv(p)):
+        eid = clean(r.get("EntityID"))
+        nm = " ".join(x for x in (clean(r.get("OfficerFirstName")), clean(r.get("OfficerMiddleName")),
+                                  clean(r.get("OfficerLastName"))) if x)
+        if eid and nm:
+            out.setdefault(eid, []).append((nm[:300], (normalize_name(nm[:300]) or "")[:200] or None,
+                                            (clean(r.get("OfficerTitle")) or "Officer")[:100], False, None, prov))
+        if limit and i >= limit * 3:
+            break
+    return out
+
+
+def run(limit: int | None = None, status=print) -> dict:
+    """The files on disk against Virginia's rows: write the differences; a whole read drops entities no longer listed."""
+    from loader.business_registry import BATCH, FILE_COLS, Diff
+    t0 = time.time()
+    stats = {"llc": 0, "corp": 0, "rejected_or_blank": 0}
     today = dt.date.today()
+    people = officers(DIR / "officer.csv", limit)
     with db.connect() as conn:
-        for name, kind, reader in () if officers_only else (("llc.csv", "llc", rows_csv), ("corp.xlsx", "corp", rows_xlsx)):
+        d = Diff(conn, STATE, SOURCE, cols=FILE_COLS, people=True)
+        for name, kind, reader in (("llc.csv", "llc", rows_csv), ("corp.xlsx", "corp", rows_xlsx)):
             p = DIR / name
             prov = f"VA State Corporation Commission, data.virginia.gov {name} (published {published(p)}), loaded {today}"
-            ents, n = [], 0
+            ents, n = {}, 0
             for r in reader(p):
                 e = entity(r, kind, prov)
                 if not e:
                     stats["rejected_or_blank"] += 1
                     continue
-                ents.append(e)
+                row = dict(zip(COLS, e))
+                row["extra"] = json.loads(row["extra"])
+                ents[e[1]] = row
                 n += 1
-                if len(ents) >= 20000:
-                    _flush(conn, ents)
+                if len(ents) >= BATCH:
+                    d.batch(ents, {i: people[i] for i in ents if i in people})
+                    ents = {}
                 if n % 250000 == 0:
-                    status(f"virginia {name}: {n:,}")
+                    status(f"virginia {name}: {n:,} {d.n}")
                 if limit and n >= limit:
                     break
-            _flush(conn, ents)
+            d.batch(ents, {i: people[i] for i in ents if i in people})
             stats[kind] = n
             status(f"virginia {name}: {n:,} entities ({time.time() - t0:.0f}s)")
-        if not limit and not officers_only:
+        if not limit:
             stats["llc_file_lines"] = sum(1 for _ in (DIR / "llc.csv").open("rb"))
             stats["llc_file_cut_at_excel_limit"] = stats["llc_file_lines"] == EXCEL_ROWS
-        # Officers: replaced as a whole, only for entities loaded above.
-        p = DIR / "officer.csv"
-        prov = f"VA State Corporation Commission, data.virginia.gov officer.csv (published {published(p)}), loaded {today}"
-        conn.execute("DELETE FROM biz_people WHERE source = %s", (SOURCE,))
-        conn.execute("CREATE TEMP TABLE vp (entity_id text, name text, name_norm text, role text)")
-        with conn.cursor() as cur, cur.copy("COPY vp FROM STDIN") as cp:
-            for i, r in enumerate(rows_csv(p)):
-                eid = clean(r.get("EntityID"))
-                nm = " ".join(x for x in (clean(r.get("OfficerFirstName")), clean(r.get("OfficerMiddleName")),
-                                          clean(r.get("OfficerLastName"))) if x)
-                if eid and nm:
-                    cp.write_row((eid, nm[:300], (normalize_name(nm[:300]) or '')[:200] or None, (clean(r.get("OfficerTitle")) or "Officer")[:100]))
-                if limit and i >= limit * 3:
-                    break
-        k = conn.execute("""INSERT INTO biz_people (state, entity_id, name, name_norm, role, is_entity, address, source, provenance)
-                            SELECT %s, vp.entity_id, vp.name, vp.name_norm, vp.role, false, NULL, %s, %s FROM vp
-                            JOIN biz_entities e ON e.state = %s AND e.entity_id = vp.entity_id""",
-                         (STATE, SOURCE, prov, STATE)).rowcount
-        stats["officers"] = k
-        stats["officers_without_entity"] = conn.execute("SELECT count(*) FROM vp").fetchone()[0] - k
-        if not limit and not officers_only:
-            stats["removed"] = conn.execute("DELETE FROM biz_entities WHERE source = %s AND loaded < %s",
-                                            (SOURCE, start)).rowcount
-        if not officers_only:
-            conn.execute("""INSERT INTO biz_runs (source, rows) VALUES (%s, %s)
-                            ON CONFLICT (source) DO UPDATE SET loaded = now(), rows = excluded.rows""",
-                         (SOURCE, stats["llc"] + stats["corp"]))
-        conn.commit()
+            d.gone()
+    stats.update(d.n)
     status(f"virginia: {stats} in {time.time() - t0:.0f}s")
     return stats
 
 
+def update(status=print) -> int:
+    """Fetch; load only when the files are newer than the ones loaded. Returns rows written."""
+    from loader.business_registry import ensure_runs, note_run, run_row
+    fetch(status)
+    if not all((DIR / n).exists() for n in FILES):
+        raise RuntimeError("virginia: a file is missing")
+    here = {n: published(DIR / n) for n in FILES}
+    now = "|".join(f"{n}:{d}" for n, d in here.items())
+    with db.connect() as conn:
+        ensure_runs(conn)
+        mark = run_row(conn, SOURCE).get("mark")
+        if not mark:                                  # loaded before marks were kept: the published dates are in the rows
+            have = {}
+            for table in ("biz_entities", "biz_people"):
+                for (prov,) in conn.execute(f"SELECT DISTINCT provenance FROM {table} WHERE state = %s AND source = %s",
+                                            (STATE, SOURCE)).fetchall():
+                    m = re.search(r"data\.virginia\.gov (\S+) \(published (\d{4}-\d\d-\d\d)\)", prov or "")
+                    if m:
+                        have[m[1]] = max(m[2], have.get(m[1], ""))
+            mark = "|".join(f"{n}:{have[n]}" for n in FILES if n in have) or None
+        conn.commit()
+    had = dict(x.split(":") for x in mark.split("|")) if mark else {}
+    older = [n for n in FILES if here[n] < had.get(n, "")]
+    if older:
+        status(f"virginia: {', '.join(older)} here is older than the one loaded; not applied")
+        return 0
+    if here == had:
+        with db.connect() as conn:
+            note_run(conn, SOURCE, mark=now)
+        status(f"virginia: nothing new ({now})")
+        return 0
+    stats = run(status=status)
+    wrote = stats["added"] + stats["changed"] + stats["removed"] + stats["people"]
+    with db.connect() as conn:
+        note_run(conn, SOURCE, mark=now, rows=stats["llc"] + stats["corp"], wrote=wrote, full=True)
+    return wrote
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", nargs="?", choices=["fetch", "load", "officers"], default="load")
+    ap.add_argument("cmd", nargs="?", choices=["update", "fetch", "load"], default="update")
     ap.add_argument("--limit", type=int, help="entities per file (a test run)")
     a = ap.parse_args()
-    fetch() if a.cmd == "fetch" else run(a.limit, officers_only=a.cmd == "officers")
+    fetch() if a.cmd == "fetch" else update() if a.cmd == "update" else run(a.limit)

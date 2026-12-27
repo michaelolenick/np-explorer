@@ -11,10 +11,10 @@ docs/minnesota-business-layout.md (the state's implementation guide, Rev08012025
 - Reading it: one CSV (about 3.5 GB, 26 million lines, no header, Windows-1252, every field double-quoted) holding
   three record types tied together by Master ID: 01 business master, 02 filing history, 03 names and addresses. A
   zip is streamed with `unzip -p` (nothing is extracted to disk).
-- The newest dated folder is used. `--if-new` (the nightly run) loads only when that file isn't the one last loaded
-  (/bulk/registry/mn/.loaded).
+- The newest dated folder is used. `--if-new` (the nightly run) loads only when that file is newer than the one last
+  loaded (biz_runs.mark) and exits 9 otherwise. Only rows that differ are written (owner, 2026-12-27).
 - Every row records where it came from (provenance: file, export date, download date, load date). A full run
-  replaces Minnesota's people and filings and removes Minnesota entities the new file no longer lists.
+  brings Minnesota's people and filings up to date and removes Minnesota entities the new file no longer lists.
 
 Usage: .venv/bin/python -m loader.minnesota_registry [--if-new] [--limit N] [--file PATH]
 """
@@ -33,10 +33,10 @@ from pathlib import Path
 
 from app.names import normalize_name
 from loader import db
+from loader.business_registry import ensure_runs, note_run, run_row
 from loader.virginia_registry import COLS, abbr, clean, day
 
 DIR = Path("/bulk/registry/mn")
-MARK = DIR / ".loaded"
 STATE = "MN"
 SOURCE = "mn"
 csv.field_size_limit(1 << 30)
@@ -182,14 +182,53 @@ def _case(col: str, labels: dict) -> str:
     return "CASE " + " ".join(f"WHEN {col} = '{k}' THEN '{v}'" for k, v in labels.items()) + " END"
 
 
+def differences(conn, table: str, new: str, cols: list[str], only: str, prov: str) -> int:
+    """Make this source's rows in `table` match temp table `new`, one business (entity_id) at a time: a business whose set of
+    rows differs is rewritten, the rest are not touched."""
+    c = ", ".join(cols)
+    now = f"SELECT entity_id, {c} FROM {new}"
+    was = f"SELECT entity_id, {c} FROM {table} WHERE source = '{SOURCE}'{only}"
+    conn.execute("DROP TABLE IF EXISTS pg_temp.differ")
+    conn.execute(f"""CREATE TEMP TABLE differ AS SELECT DISTINCT entity_id FROM
+                     ((({now}) EXCEPT ALL ({was})) UNION ALL (({was}) EXCEPT ALL ({now}))) x""")
+    conn.execute("ANALYZE differ")
+    n = conn.execute(f"DELETE FROM {table} WHERE source = %s AND entity_id IN (SELECT entity_id FROM differ)", (SOURCE,)).rowcount
+    n += conn.execute(f"""INSERT INTO {table} (state, entity_id, {c}, source, provenance)
+                          SELECT %s, entity_id, {c}, %s, %s FROM {new} WHERE entity_id IN (SELECT entity_id FROM differ)""",
+                      (STATE, SOURCE, prov)).rowcount
+    return n
+
+
+def exported_on(name: str) -> str:
+    m = re.search(r"RunOn(\d{8})", name)
+    return m[1] if m else ""
+
+
+def newer(path: Path, status=print) -> bool:
+    """Is this file newer than the one loaded? A check that finds nothing is recorded."""
+    with db.connect() as conn:
+        ensure_runs(conn)
+        mark = run_row(conn, SOURCE).get("mark")
+        if not mark:                                  # loaded before marks were kept: the file's name is in the rows
+            r = conn.execute("SELECT provenance FROM biz_entities WHERE state = %s AND source = %s ORDER BY loaded DESC LIMIT 1",
+                             (STATE, SOURCE)).fetchone()
+            m = re.search(r"order file (\S+) ", (r and r[0]) or "")
+            mark = m and m[1]
+        conn.commit()
+        if mark and (mark == path.name or exported_on(path.name) < exported_on(mark)):
+            note_run(conn, SOURCE, mark=mark)
+            status(f"minnesota: nothing newer than {mark}")
+            return False
+    return True
+
+
 def run(path: Path | None = None, limit: int | None = None, if_new: bool = False, status=print) -> dict:
     t0, start = time.time(), dt.datetime.now(dt.timezone.utc)
     path = path or newest()
     if not path:
         status("minnesota: no file in /bulk/registry/mn/<date>/ yet")
         return {}
-    if if_new and MARK.exists() and MARK.read_text().strip() == str(path):
-        status(f"minnesota: {path.name} already loaded")
+    if if_new and not newer(path, status):
         return {}
     m = re.search(r"RunOn(\d{4})(\d\d)(\d\d)", path.name)
     exported = dt.date(int(m[1]), int(m[2]), int(m[3])) if m else None
@@ -198,6 +237,8 @@ def run(path: Path | None = None, limit: int | None = None, if_new: bool = False
     keep: set | None = set() if limit else None
     with db.connect() as conn:
         conn.execute("SET work_mem = '256MB'")
+        conn.execute("SET statement_timeout = '30min'")
+        conn.execute("SET lock_timeout = '10s'")
         conn.execute("""CREATE TEMP TABLE mn_m (line bigint, master_id text, name text, name_core text, entity_type text,
                         status text, formed date, jurisdiction text, extra jsonb)""")
         conn.execute("""CREATE TEMP TABLE mn_f (master_id text, filing_number text, original_filing_number text,
@@ -264,15 +305,15 @@ def run(path: Path | None = None, limit: int | None = None, if_new: bool = False
         conn.execute("ANALYZE mn_f")
         conn.execute("""CREATE TEMP TABLE mn_addr AS SELECT DISTINCT ON (master_id) master_id, address_type, street, city,
                         region, zip FROM mn_p WHERE address_type = ANY(%s) AND (street IS NOT NULL OR city IS NOT NULL)
-                        ORDER BY master_id, array_position(%s::text[], address_type), filing_number DESC""",
+                        ORDER BY master_id, array_position(%s::text[], address_type), filing_number DESC, street, city, region, zip""",
                      (PRINCIPAL, PRINCIPAL))
         conn.execute("""CREATE TEMP TABLE mn_agent AS SELECT DISTINCT ON (master_id) master_id, name FROM mn_p
-                        WHERE name_type = '4' AND name IS NOT NULL ORDER BY master_id, filing_number DESC""")
+                        WHERE name_type = '4' AND name IS NOT NULL ORDER BY master_id, filing_number DESC, name""")
         conn.execute("""CREATE TEMP TABLE mn_ra AS SELECT DISTINCT ON (master_id) master_id, street, city, region, zip
                         FROM mn_p WHERE address_type IN ('21', '3') AND (street IS NOT NULL OR city IS NOT NULL)
-                        ORDER BY master_id, (address_type = '21') DESC, filing_number DESC""")
+                        ORDER BY master_id, (address_type = '21') DESC, filing_number DESC, street, city, region, zip""")
         conn.execute("""CREATE TEMP TABLE mn_end AS SELECT DISTINCT ON (master_id) master_id, filing_date, action
-                        FROM mn_f WHERE action = ANY(%s) ORDER BY master_id, filing_date DESC NULLS LAST""", (ENDS,))
+                        FROM mn_f WHERE action = ANY(%s) ORDER BY master_id, filing_date DESC NULLS LAST, action""", (ENDS,))
         for t in ("mn_addr", "mn_agent", "mn_ra", "mn_end"):
             conn.execute(f"CREATE INDEX ON {t} (master_id)")
             conn.execute(f"ANALYZE {t}")
@@ -299,42 +340,43 @@ def run(path: Path | None = None, limit: int | None = None, if_new: bool = False
                 LEFT JOIN mn_ra ra USING (master_id) LEFT JOIN mn_end en USING (master_id)
                 WHERE {where}
                 ORDER BY m.master_id, m.line DESC
-                ON CONFLICT (state, entity_id) DO UPDATE SET {sets}, loaded = now()""",
+                ON CONFLICT (state, entity_id) DO UPDATE SET {sets}, loaded = now()
+                WHERE ({', '.join('biz_entities.' + c for c in COLS[2:] if c != 'provenance')})
+                      IS DISTINCT FROM ({', '.join('excluded.' + c for c in COLS[2:] if c != 'provenance')})""",
                 (STATE, SOURCE, prov, *args)).rowcount
             conn.commit()
         status(f"minnesota: {stats['entities']:,} entities ({time.time() - t0:.0f}s)")
 
-        # People and filings: replaced as a whole on a full run (only the businesses read, on a test run).
+        # People and filings: only the businesses whose set differs are rewritten (only the ones read, on a test run).
         only = "" if keep is None else " AND entity_id IN (SELECT master_id FROM mn_m)"
-        conn.execute(f"DELETE FROM biz_people WHERE source = %s{only}", (SOURCE,))
-        stats["people"] = conn.execute(f"""
-            INSERT INTO biz_people (state, entity_id, name, name_norm, role, is_entity, address, source, provenance)
-            SELECT DISTINCT ON (p.master_id, p.name_type, upper(p.name)) %s, p.master_id, p.name, p.name_norm,
-                   {_case('p.name_type', ROLES)}, p.is_entity,
+        conn.execute(f"""CREATE TEMP TABLE mn_people AS
+            SELECT DISTINCT ON (p.master_id, p.name_type, upper(p.name)) p.master_id AS entity_id, p.name, p.name_norm,
+                   {_case('p.name_type', ROLES)} AS role, p.is_entity,
                    nullif(concat_ws(', ', coalesce(p.city, CASE WHEN p.name_type = '4' THEN ra.city END),
-                                    coalesce(p.region, CASE WHEN p.name_type = '4' THEN ra.region END)), ''), %s, %s
+                                    coalesce(p.region, CASE WHEN p.name_type = '4' THEN ra.region END)), '') AS address
             FROM mn_p p LEFT JOIN mn_ra ra USING (master_id)
             WHERE p.name IS NOT NULL AND p.name_type = ANY(%s) AND p.master_id IN (SELECT master_id FROM mn_m)
-            ORDER BY p.master_id, p.name_type, upper(p.name), p.filing_number DESC""",
-            (STATE, SOURCE, prov, list(ROLES))).rowcount
+            ORDER BY p.master_id, p.name_type, upper(p.name), p.filing_number DESC, p.name, p.city, p.region, p.is_entity""", (list(ROLES),))
+        stats["people"] = differences(conn, "biz_people", "mn_people", ["name", "name_norm", "role", "is_entity", "address"], only, prov)
         stats["parties_unnamed_or_other_type"] = stats["parties"] - conn.execute(
             "SELECT count(*) FROM mn_p WHERE name IS NOT NULL AND name_type = ANY(%s)", (list(ROLES),)).fetchone()[0]
         conn.commit()
-        status(f"minnesota: {stats['people']:,} people ({time.time() - t0:.0f}s)")
-        conn.execute(f"DELETE FROM biz_filings WHERE source = %s{only}", (SOURCE,))
-        stats["filings_loaded"] = conn.execute("""
-            INSERT INTO biz_filings (state, entity_id, filing_number, original_filing_number, action, rank, filing_date,
-                                     effective_date, source, provenance)
-            SELECT %s, master_id, filing_number, original_filing_number, action, rank, filing_date, effective_date, %s, %s
-            FROM mn_f""", (STATE, SOURCE, prov)).rowcount
+        status(f"minnesota: {stats['people']:,} people rows written ({time.time() - t0:.0f}s)")
+        conn.execute("""CREATE TEMP TABLE mn_filings AS SELECT master_id AS entity_id, filing_number, original_filing_number,
+                        action, rank, filing_date, effective_date FROM mn_f""")
+        stats["filings_written"] = differences(conn, "biz_filings", "mn_filings", ["filing_number", "original_filing_number",
+                                               "action", "rank", "filing_date", "effective_date"], only, prov)
         stats["filings_without_entity"] = conn.execute(
             "SELECT count(*) FROM mn_f f WHERE NOT EXISTS (SELECT 1 FROM mn_m m WHERE m.master_id = f.master_id)").fetchone()[0]
         conn.commit()
-        status(f"minnesota: {stats['filings_loaded']:,} filings ({time.time() - t0:.0f}s)")
+        status(f"minnesota: {stats['filings_written']:,} filing rows written ({time.time() - t0:.0f}s)")
 
         if not limit:
-            stats["removed"] = conn.execute("DELETE FROM biz_entities WHERE source = %s AND loaded < %s",
-                                            (SOURCE, start)).rowcount
+            conn.execute("CREATE INDEX ON mn_m (master_id)")
+            conn.execute("ANALYZE mn_m")
+            stats["removed"] = conn.execute("""DELETE FROM biz_entities e WHERE e.state = %s AND e.source = %s
+                                               AND NOT EXISTS (SELECT 1 FROM mn_m m WHERE m.master_id = e.entity_id)""",
+                                            (STATE, SOURCE)).rowcount
         conn.execute("""INSERT INTO biz_runs (source, rows) VALUES (%s, %s)
                         ON CONFLICT (source) DO UPDATE SET loaded = now(), rows = excluded.rows""",
                      (SOURCE, stats["entities"]))
@@ -343,7 +385,8 @@ def run(path: Path | None = None, limit: int | None = None, if_new: bool = False
             conn.execute(f"ANALYZE {t}")
         conn.commit()
     if not limit:
-        MARK.write_text(str(path) + "\n")
+        with db.connect() as conn:
+            note_run(conn, SOURCE, mark=path.name, rows=stats["masters"], wrote=1, full=True)
     status(f"minnesota: {stats} in {time.time() - t0:.0f}s")
     return stats
 
@@ -354,4 +397,5 @@ if __name__ == "__main__":
     ap.add_argument("--limit", type=int, help="business master records (a test run)")
     ap.add_argument("--file", type=Path, help="this file instead of the newest one")
     a = ap.parse_args()
-    run(a.file, a.limit, a.if_new)
+    if not run(a.file, a.limit, a.if_new) and a.if_new:
+        raise SystemExit(9)          # nothing new, not a failure

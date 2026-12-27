@@ -11,7 +11,10 @@ None of these files lists officers. Files go to /bulk/registry/<state>/ with the
 and every row records the file, its date and the load date (provenance). A full run of a state removes that state's
 entities the new file no longer lists. Virginia has its own loader (loader/virginia_registry.py).
 
-Usage: .venv/bin/python -m loader.state_files [fetch|load] [ia dc ak ...] [--limit N]
+A state is read again only when its file changed, and only rows that differ are written (owner, 2026-12-27). The mark
+(file date and hash) is in biz_runs.
+
+Usage: .venv/bin/python -m loader.state_files [update|fetch|load] [ia dc ak ...] [--limit N]
 """
 
 from __future__ import annotations
@@ -20,15 +23,16 @@ import argparse
 import csv
 import datetime as dt
 import io
-import json
+import re
 import time
 import zipfile
 from pathlib import Path
 
 from loader import db
 from loader import fetch as polite   # this module has its own fetch(src) command, so the helper is imported under another name
+from loader import rawarchive
 from loader.uspto import STATES
-from loader.virginia_registry import COLS, clean
+from loader.virginia_registry import clean
 
 ROOT = Path("/bulk/registry")
 csv.field_size_limit(1 << 30)
@@ -112,6 +116,16 @@ SOURCES = {
 }
 
 
+def fresh(url: str, p: Path, source: str, **kw):
+    """polite.download, but never leave an old local copy in place: the fetch history is shared by both servers, so
+    "unchanged" can be said of a file only the other one holds."""
+    r = polite.download(url, p, source=source, **kw)
+    if r.sha256 and p.exists() and rawarchive.sha256_file(p) != r.sha256:
+        p.replace(p.with_name(p.name + ".old"))
+        r = polite.download(url, p, source=source, force=True, **kw)
+    return r
+
+
 def path(src: str) -> Path:
     return ROOT / src / SOURCES[src][0]
 
@@ -126,7 +140,7 @@ def fetch(src: str, status=print) -> None:
     p = path(src)
     p.parent.mkdir(parents=True, exist_ok=True)
     try:
-        r = polite.download(SOURCES[src][1], p, source="state_files", status=status)
+        r = fresh(SOURCES[src][1], p, "state_files", status=status)
     except Exception as e:  # noqa: BLE001 - FetchError / HTTP status / network
         raise DownloadFailed(f"{src} download failed: {e} ({SOURCES[src][1]})")
     if r.deferred or r.path is None:
@@ -149,60 +163,91 @@ def rows(src: str):
         yield from csv.DictReader(f)
 
 
+def content_mark(src: str) -> str:
+    """Changes only when the data does: a zip is rebuilt on every download (Iowa), so there it is the data file inside."""
+    if not SOURCES[src][4]:
+        return rawarchive.sha256_file(path(src))[:16]
+    with zipfile.ZipFile(path(src)) as z:
+        i = z.infolist()[0]
+        return f"{i.CRC:08x}-{i.file_size}"
+
+
 def load(src: str, limit: int | None = None, status=print) -> dict:
+    """The file on disk against the state's rows: write the differences; a whole read drops entities no longer listed."""
+    from loader.business_registry import BATCH, FILE_COLS, Diff
     from loader.recalls import core
     file, _, label, mapper, _ = SOURCES[src]
-    state = src.upper()
     p = path(src)
     prov = f"{label}, file {file} (published {dt.date.fromtimestamp(p.stat().st_mtime)}), loaded {dt.date.today()}"
-    t0, start = time.time(), dt.datetime.now(dt.timezone.utc)
-    stats = {"entities": 0, "skipped": 0}
-    ents = {}
+    t0 = time.time()
+    n, skipped, ents = 0, 0, {}
     with db.connect() as conn:
-        def flush():
-            if not ents:
-                return
-            conn.execute("CREATE TEMP TABLE IF NOT EXISTS se (LIKE biz_entities INCLUDING DEFAULTS)")
-            conn.execute("TRUNCATE se")
-            with conn.cursor() as cur, cur.copy(f"COPY se ({', '.join(COLS)}) FROM STDIN") as cp:
-                for e in ents.values():
-                    extra = {k: v for k, v in (e.get("extra") or {}).items() if v}
-                    cp.write_row((state, e["entity_id"], e["name"][:500], core(e["name"])[:500],
-                                  *[(str(e[c])[:500] if e.get(c) is not None and not isinstance(e[c], dt.date) else e.get(c))
-                                    for c in COLS[4:14]], src, None, prov, json.dumps(extra)))
-            conn.execute(f"""INSERT INTO biz_entities ({', '.join(COLS)}, loaded) SELECT {', '.join(COLS)}, now() FROM se
-                             ON CONFLICT (state, entity_id) DO UPDATE SET
-                             {', '.join(f'{c} = excluded.{c}' for c in COLS[2:])}, loaded = now()""")
-            conn.commit()
-            ents.clear()
-
+        d = Diff(conn, src.upper(), src, cols=FILE_COLS)
         for r in rows(src):
             e = mapper(r)
             if not e or not e.get("entity_id") or not e.get("name"):
-                stats["skipped"] += 1
+                skipped += 1
                 continue
-            ents[e["entity_id"]] = e
-            stats["entities"] += 1
-            if len(ents) >= 20000:
-                flush()
-            if limit and stats["entities"] >= limit:
+            row = {c: (e[c] if isinstance(e.get(c), dt.date) else str(e[c])[:500]) for c in FILE_COLS[2:12] if e.get(c) is not None}
+            row.update(name=e["name"][:500], name_core=core(e["name"])[:500], source=src, provenance=prov,
+                       extra={k: v for k, v in (e.get("extra") or {}).items() if v})
+            ents[e["entity_id"]] = row
+            n += 1
+            if len(ents) >= BATCH:
+                d.batch(ents)
+                ents = {}
+            if limit and n >= limit:
                 break
-        flush()
+        d.batch(ents)
         if not limit:
-            stats["removed"] = conn.execute("DELETE FROM biz_entities WHERE source = %s AND loaded < %s",
-                                            (src, start)).rowcount
-        conn.execute("""INSERT INTO biz_runs (source, rows) VALUES (%s, %s)
-                        ON CONFLICT (source) DO UPDATE SET loaded = now(), rows = excluded.rows""", (src, stats["entities"]))
-        conn.commit()
+            d.gone()
+    stats = {"entities": n, "skipped": skipped, **d.n}
     status(f"{src}: {stats} in {time.time() - t0:.0f}s")
     return stats
 
 
+def update(src: str, status=print) -> int:
+    """Fetch; load only a file newer than the one loaded. Returns rows written."""
+    from loader.business_registry import ensure_runs, note_run, run_row
+    try:
+        fetch(src, status)
+    except DownloadFailed as e:
+        # A file the owner dropped in /bulk/registry/<state>/ still loads (if newer); otherwise this state is skipped.
+        status(f"business registry {src}: {e}; skipped unless a newer file is on disk")
+    p = path(src)
+    if not p.exists():
+        return 0
+    day, sha = dt.date.fromtimestamp(p.stat().st_mtime).isoformat(), content_mark(src)
+    with db.connect() as conn:
+        ensure_runs(conn)
+        mark = run_row(conn, src).get("mark")
+        if not mark:                                  # loaded before marks were kept: the published date is in the rows
+            r = conn.execute("SELECT provenance FROM biz_entities WHERE state = %s AND source = %s ORDER BY loaded DESC LIMIT 1",
+                             (src.upper(), src)).fetchone()
+            m = re.search(r"published (\d{4}-\d\d-\d\d)", (r and r[0]) or "")
+            mark = m and f"{m[1]}|"
+        conn.commit()
+    had, had_sha = mark.split("|") if mark else ("", "")
+    if day < had:
+        status(f"{src}: the file here ({day}) is older than the one loaded ({had}); not applied")
+        return 0
+    if sha == had_sha or (not had_sha and day == had):
+        with db.connect() as conn:
+            note_run(conn, src, mark=f"{had}|{sha}")
+        status(f"{src}: nothing new (file of {had})")
+        return 0
+    stats = load(src, status=status)
+    wrote = stats["added"] + stats["changed"] + stats["removed"]
+    with db.connect() as conn:
+        note_run(conn, src, mark=f"{day}|{sha}", rows=stats["entities"], wrote=wrote, full=True)
+    return wrote
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["fetch", "load"])
+    ap.add_argument("cmd", choices=["update", "fetch", "load"])
     ap.add_argument("states", nargs="*", default=list(SOURCES))
     ap.add_argument("--limit", type=int)
     a = ap.parse_args()
     for s in a.states:
-        fetch(s) if a.cmd == "fetch" else load(s, a.limit)
+        fetch(s) if a.cmd == "fetch" else update(s) if a.cmd == "update" else load(s, a.limit)

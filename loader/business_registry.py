@@ -17,10 +17,16 @@ Sources (official open-data portals, Socrata SODA API, paged; no login, no CAPTC
   MN  the Secretary of State's business bulk order file (loader/minnesota_registry.py): a one-time file the owner
       requests and drops in /bulk/registry/mn/<date>/, loaded by the nightly run when a newer one is there.
 
-Each source replaces its own rows: entities it no longer lists are dropped; people and names are reloaded.
+Updates are incremental (owner, 2026-12-27): only rows that differ are written, and entities a source no longer lists are dropped.
+  CO, TX (and TX outlets) change row by row: each night only rows whose :updated_at is newer than the last run are asked for.
+  NY, CO trade names, CT (all three), OR, PA replace their whole dataset at each refresh: read again only when the portal says the
+  data moved, at most weekly. IA, DC, VA, FL and MN are files: read again only when the file is a newer one.
+biz_runs keeps, per source, the mark reached (mark), the last successful check (checked) and the last change written (loaded).
 lookup() asks the same APIs for a name the local copy doesn't have (a cache miss) and keeps every result.
 
-Usage: .venv/bin/python -m loader.business_registry [source ...] | links | lookup NAME
+Usage: .venv/bin/python -m loader.business_registry               nightly; exit 9 when nothing changed, 1 when a source failed
+       .venv/bin/python -m loader.business_registry SOURCE ...    compare these Socrata sources in full now
+       .venv/bin/python -m loader.business_registry links | lookup NAME
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ import sys
 import tarfile
 import urllib.parse
 import urllib.request
+from collections import Counter
 from pathlib import Path
 
 from loader import db, fetch
@@ -76,8 +83,9 @@ def _get_json(url: str):
     return json.loads(_get_raw(url))
 
 
-def socrata(domain: str, dataset: str, where: str | None = None, limit: int | None = None, source: str | None = None):
-    """Every row of a Socrata dataset, paged in :id order (stable while the dataset is being updated).
+def socrata(domain: str, dataset: str, where: str | None = None, limit: int | None = None, source: str | None = None,
+            order: str = ":id", select: str | None = None):
+    """Every row of a Socrata dataset, paged in :id order (stable while the dataset is being updated), or in `order`.
     With source= (a full, unlimited read) the pages are kept in RAW/<source>/pages and bundled into the raw archive;
     with --from-archive they are read back from that bundle and the portal is not asked."""
     if source and not limit and fetch.FROM_ARCHIVE:
@@ -100,7 +108,9 @@ def socrata(domain: str, dataset: str, where: str | None = None, limit: int | No
             f.unlink()
     offset, n = 0, 0
     while True:
-        q = {"$limit": PAGE if not limit else min(PAGE, limit - offset), "$offset": offset, "$order": ":id"}
+        q = {"$limit": PAGE if not limit else min(PAGE, limit - offset), "$offset": offset, "$order": order}
+        if select:
+            q["$select"] = select
         if where:
             q["$where"] = where
         raw = _get_raw(f"https://{domain}/resource/{dataset}.json?" + urllib.parse.urlencode(q))
@@ -260,58 +270,302 @@ def _flush(conn, state, source, ents, people, names, replace_people=False):
     conn.commit()
 
 
-def load(source: str, status=print, limit: int | None = None) -> int:
-    src = next(s for s in SOURCES if s[0] == source)
-    name, state, domain, dataset, mapper, kind = src
-    start = dt.datetime.now(dt.timezone.utc)
-    n = 0
-    with db.connect() as conn:
-        if kind == "people":
-            conn.execute("DELETE FROM biz_people WHERE source = %s", (name,))
-        if kind == "names":
-            conn.execute("DELETE FROM biz_names WHERE source = %s", (name,))
-        if kind == "entities":
-            conn.execute("DELETE FROM biz_people WHERE source = %s", (name,))
+# --- writing only what differs ------------------------------------------------------------------------------------
+
+BATCH = 5000                                   # entities compared and committed at a time
+FILE_COLS = ECOLS[2:] + ["ein", "extra"]       # what a state's file sets (provenance is written with a changed row, never compared)
+INCREMENTAL = {"co", "tx", "tx_outlets"}
+ORDER = {"ny": "dos_id", "co": "entityid", "co_names": "entityid", "ct": "id", "ct_principals": "business_id",
+         "ct_agents": "business_id", "or": "registry_number", "pa": "filing_number", "tx": "taxpayer_number",
+         "tx_outlets": "taxpayer_number"}
+HAS_PEOPLE = {"ny", "or", "pa", "ct_principals", "ct_agents"}
+
+
+class Diff:
+    """One source's rows against biz_entities / biz_people / biz_names, a batch at a time: write only the differences, then
+    (when the whole source was read) drop what it no longer lists. keep_old: a column the new row lacks keeps its value."""
+
+    def __init__(self, conn, state, source, *, cols=None, keep_old=False, entities=True, people=False, names=False):
+        self.conn, self.state, self.source, self.keep_old = conn, state, source, keep_old
+        self.cols = cols if cols is not None else ECOLS[2:]
+        self.entities, self.people, self.names = entities, people, names
+        self.n = {"added": 0, "changed": 0, "removed": 0, "people": 0, "names": 0}
+        conn.execute("SET statement_timeout = '30min'")
+        conn.execute("SET lock_timeout = '10s'")
+        conn.execute("DROP TABLE IF EXISTS pg_temp.seen")
+        conn.execute("CREATE TEMP TABLE seen (eid text)")
+        conn.execute("DROP TABLE IF EXISTS pg_temp.wr")
+        conn.execute("CREATE TEMP TABLE wr (LIKE biz_entities INCLUDING DEFAULTS)")
         conn.commit()
-        ents, people, names = {}, [], []
-        for r in socrata(domain, dataset, limit=limit, source=name):
-            r = {k: v.strip() if isinstance(v, str) else v for k, v in r.items()}
-            e, ps, ns = mapper(r)
-            if not e or not e.get("entity_id"):
+
+    @property
+    def wrote(self) -> int:
+        return sum(self.n.values())
+
+    def batch(self, ents: dict, people: dict | None = None, names: dict | None = None) -> None:
+        """ents: id -> {column: value, "provenance": ..}; people: id -> [(name, name_norm, role, is_entity, address)];
+        names: id -> {(name, name_core, kind)}. Commits."""
+        people, names = people or {}, names or {}
+        ids = list(set(ents) | set(people) | set(names))
+        if not ids:
+            return
+        with self.conn.cursor() as cur:
+            db.copy_rows(cur, "seen", ["eid"], ((i,) for i in ids))
+        if ents:
+            self._entities(ents)
+        if self.people:
+            self._people(ids, people)
+        if self.names:
+            self._names(ids, names)
+        self.conn.commit()
+
+    def _entities(self, ents):
+        cols = self.cols
+        old = {r[0]: r[1:] for r in self.conn.execute(
+            f"SELECT entity_id, {', '.join(cols)} FROM biz_entities WHERE state = %s AND entity_id = ANY(%s)",
+            (self.state, list(ents))).fetchall()}
+        out = []
+        for eid, e in ents.items():
+            was = old.get(eid)
+            new = [e.get(c) for c in cols]
+            if was is not None and self.keep_old:
+                new = [w if v is None else v for v, w in zip(new, was)]
+            if was is not None and list(was) == new:
                 continue
-            eid = str(e["entity_id"]).strip()
-            if kind == "entities" and e.get("name"):
-                prev = ents.get(eid)
-                ents[eid] = {**(prev or {}), **{k: v for k, v in e.items() if v is not None}}
-            people += [(eid, p) for p in ps]
-            names += [(eid, x) for x in ns]
-            n += 1
-            if n % 20000 == 0:
-                _flush(conn, state, name, ents, people, names)
-                ents, people, names = {}, [], []
-            if n % 500000 == 0:
-                status(f"business registry {name}: {n:,} rows")
-        _flush(conn, state, name, ents, people, names)
-        if kind == "entities" and not limit:
-            # Entities this source no longer lists (dissolved, or dropped from an active-only list).
-            gone = conn.execute("DELETE FROM biz_entities WHERE source = %s AND loaded < %s", (name, start)).rowcount
-            status(f"business registry {name}: {gone:,} entities no longer listed, removed")
-        conn.execute("""INSERT INTO biz_runs (source, rows) VALUES (%s, %s)
-                        ON CONFLICT (source) DO UPDATE SET loaded = now(), rows = excluded.rows""", (name, n))
+            self.n["added" if was is None else "changed"] += 1
+            out.append([self.state, eid, *[json.dumps(v) if c == "extra" and v is not None else v for c, v in zip(cols, new)],
+                        e.get("provenance")])
+        if not out:
+            return
+        prov = any(r[-1] for r in out)
+        names = ["state", "entity_id", *cols] + (["provenance"] if prov else [])
+        self.conn.execute("TRUNCATE wr")
+        with self.conn.cursor() as cur:
+            db.copy_rows(cur, "wr", names, out if prov else (r[:-1] for r in out))
+        self.conn.execute(f"""INSERT INTO biz_entities ({', '.join(names)}, loaded) SELECT {', '.join(names)}, now() FROM wr
+                              ON CONFLICT (state, entity_id) DO UPDATE SET
+                              {', '.join(f'{c} = excluded.{c}' for c in names[2:])}, loaded = now()""")
+
+    def _people(self, ids, people):
+        have: dict = {}
+        for r in self.conn.execute("""SELECT entity_id, name, name_norm, role, is_entity, address FROM biz_people
+                                      WHERE state = %s AND entity_id = ANY(%s) AND source = %s""",
+                                   (self.state, ids, self.source)).fetchall():
+            have.setdefault(r[0], Counter())[tuple(r[1:])] += 1
+        differ = [i for i in ids if have.get(i, Counter()) != Counter(p[:5] for p in people.get(i, ()))]
+        if not differ:
+            return
+        self.n["people"] += self.conn.execute("DELETE FROM biz_people WHERE state = %s AND entity_id = ANY(%s) AND source = %s",
+                                              (self.state, differ, self.source)).rowcount
+        with self.conn.cursor() as cur:
+            # a sixth item, when a file gives one, is the row's provenance
+            self.n["people"] += db.copy_rows(cur, "biz_people", ["state", "entity_id", "name", "name_norm", "role", "is_entity",
+                                                                 "address", "source", "provenance"],
+                                             ((self.state, i, *p[:5], self.source, p[5] if len(p) > 5 else None)
+                                              for i in differ for p in people.get(i, ())))
+
+    def _names(self, ids, names):
+        have: dict = {}
+        for r in self.conn.execute("""SELECT entity_id, name, name_core, kind FROM biz_names
+                                      WHERE state = %s AND entity_id = ANY(%s) AND source = %s""",
+                                   (self.state, ids, self.source)).fetchall():
+            have.setdefault(r[0], set()).add(tuple(r[1:]))
+        for i in ids:
+            new, was = names.get(i, set()), have.get(i, set())
+            for name, _, kind in was - new:
+                self.n["names"] += self.conn.execute("""DELETE FROM biz_names WHERE state = %s AND entity_id = %s AND name = %s
+                                                        AND kind = %s AND source = %s""",
+                                                     (self.state, i, name, kind, self.source)).rowcount
+            for name, ncore, kind in new - was:
+                self.n["names"] += self.conn.execute("""INSERT INTO biz_names (state, entity_id, name, name_core, kind, source)
+                                                        VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                                                     (self.state, i, name, ncore, kind, self.source)).rowcount
+
+    def gone(self) -> None:
+        """Drop what the source no longer lists. Only after every id it lists is in temp table seen."""
+        conn = self.conn
+        conn.execute("CREATE INDEX IF NOT EXISTS seen_eid ON seen (eid)")
+        conn.execute("ANALYZE seen")
+        listed = conn.execute("SELECT count(DISTINCT eid) FROM seen").fetchone()[0]
+        tables = [t for t, on in (("biz_entities", self.entities), ("biz_people", self.people), ("biz_names", self.names)) if on]
+        for table in tables:
+            where, args = "source = %s", (self.source,)
+            if table != "biz_people":                    # these two are keyed by state first
+                where, args = "state = %s AND source = %s", (self.state, self.source)
+            if table == tables[0]:
+                held = conn.execute(f"SELECT count(DISTINCT entity_id) FROM {table} WHERE {where}", args).fetchone()[0]
+                if listed < 0.8 * held:
+                    raise RuntimeError(f"{self.source}: the source lists {listed:,}, {held:,} are held; nothing removed")
+            ids = [r[0] for r in conn.execute(f"""SELECT DISTINCT entity_id FROM {table} t WHERE {where}
+                       AND NOT EXISTS (SELECT 1 FROM seen s WHERE s.eid = t.entity_id)""", args).fetchall()]
+            key = {"biz_entities": "removed", "biz_people": "people", "biz_names": "names"}[table]
+            for i in range(0, len(ids), BATCH):
+                self.n[key] += conn.execute(f"DELETE FROM {table} WHERE {where} AND entity_id = ANY(%s)",
+                                            (*args, ids[i:i + BATCH])).rowcount
+                conn.commit()
         conn.commit()
-    status(f"business registry {name}: {n:,} rows loaded")
-    return n
+
+
+def ensure_runs(conn) -> None:
+    conn.execute("SET lock_timeout = '10s'")
+    have = {r[0] for r in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'biz_runs'").fetchall()}
+    for col, typ in (("mark", "text"), ("checked", "timestamptz"), ("full_read", "timestamptz")):
+        if col not in have:
+            conn.execute(f"ALTER TABLE biz_runs ADD COLUMN {col} {typ}")
+    conn.commit()
+
+
+def run_row(conn, source) -> dict:
+    r = conn.execute("SELECT mark, checked, full_read, loaded FROM biz_runs WHERE source = %s", (source,)).fetchone()
+    conn.commit()
+    return dict(zip(("mark", "checked", "full_read", "loaded"), r)) if r else {}
+
+
+def note_run(conn, source, *, mark, rows=None, wrote=0, full=False) -> None:
+    """A successful check: the mark reached and, when something was written, the load time."""
+    conn.execute("INSERT INTO biz_runs (source, rows) VALUES (%s, %s) ON CONFLICT (source) DO NOTHING", (source, rows))
+    conn.execute("""UPDATE biz_runs SET mark = %s, checked = now(), rows = coalesce(%s, rows),
+                    loaded = CASE WHEN %s THEN now() ELSE loaded END, full_read = CASE WHEN %s THEN now() ELSE full_read END
+                    WHERE source = %s""", (mark, rows, wrote > 0, full, source))
+    conn.commit()
+
+
+# --- the Socrata states -------------------------------------------------------------------------------------------
+
+def mapped(source: str, rows, mapper, kind: str):
+    """Batches (entities, people, names) from rows that arrive ordered by the entity id, so one entity is never split."""
+    from app.names import normalize_name
+    from loader.recalls import core
+    ents, people, names, ids, last = {}, {}, {}, set(), None
+    for r in rows:
+        r = {k: v.strip() if isinstance(v, str) else v for k, v in r.items()}
+        e, ps, ns = mapper(r)
+        if not e or not e.get("entity_id"):
+            continue
+        eid = str(e["entity_id"]).strip()
+        if eid != last and len(ids) >= BATCH:
+            yield ents, people, names
+            ents, people, names, ids = {}, {}, {}, set()
+        last = eid
+        if kind == "entities" and e.get("name"):
+            new = {c: (e[c] if isinstance(e[c], dt.date) else str(e[c])[:500]) for c in ECOLS[4:14] if e.get(c) is not None}
+            new.update(name=str(e["name"])[:500], name_core=core(e["name"])[:500], source=source)
+            ents[eid] = {**ents.get(eid, {}), **new}
+            ids.add(eid)
+        for p in ps:
+            people.setdefault(eid, []).append((p["name"][:300], None if p["is_entity"] else (normalize_name(p["name"]) or None),
+                                               (p["role"] or "")[:100], p["is_entity"], (p.get("address") or "")[:300] or None))
+            ids.add(eid)
+        for x in ns:
+            have = names.setdefault(eid, set())
+            if not any(h[0] == x["name"][:300] and h[2] == x["kind"] for h in have):
+                have.add((x["name"][:300], core(x["name"])[:300], x["kind"]))
+            ids.add(eid)
+    yield ents, people, names
+
+
+def load(source: str, status=print, limit: int | None = None, where: str | None = None) -> dict:
+    """One Socrata source: the whole dataset (entities it no longer lists are dropped), or only the rows matching `where`."""
+    name, state, domain, dataset, mapper, kind = next(s for s in SOURCES if s[0] == source)
+    full = not where and not limit
+    order = f"{ORDER[name]},:id"
+    with db.connect() as conn:
+        # keep_old: as the loads before did, a field the portal leaves empty keeps the value held
+        d = Diff(conn, state, name, keep_old=True, entities=kind == "entities", people=name in HAS_PEOPLE, names=kind == "names")
+        if name == "tx_outlets" and where:                  # a changed taxpayer's outlets are compared all together
+            ids = sorted({str(r["taxpayer_number"]).strip() for r in socrata(domain, dataset, where=where, select="taxpayer_number", order=order)
+                          if r.get("taxpayer_number")})
+            rows = (r for i in range(0, len(ids), 200) for r in socrata(
+                domain, dataset, where="taxpayer_number in (%s)" % ", ".join("'%s'" % x.replace("'", "''") for x in ids[i:i + 200]), order=order))
+        else:
+            rows = socrata(domain, dataset, where=where, limit=limit, source=name if full else None, order=order)
+        done, said = 0, 0
+        for ents, people, names in mapped(name, rows, mapper, kind):
+            d.batch(ents, people, names)
+            done += len(set(ents) | set(people) | set(names))
+            if done - said >= 500000:
+                said = done
+                status(f"business registry {name}: {done:,} compared, {d.n}")
+        if full:
+            d.gone()
+    status(f"business registry {name}: {done:,} compared, {d.n}")
+    return d.n
+
+
+def _api(domain: str, dataset: str, **q):
+    return _get_json(f"https://{domain}/resource/{dataset}.json?" + urllib.parse.urlencode(q))
+
+
+def _moved(domain: str, dataset: str) -> str:
+    at = _get_json(f"https://{domain}/api/views/{dataset}.json")["rowsUpdatedAt"]
+    return dt.datetime.fromtimestamp(at, dt.timezone.utc).isoformat()
+
+
+def sweep(source: str, status=print) -> int:
+    """Ids only: drop the entities a row-by-row source (TX) has stopped listing, which :updated_at cannot show."""
+    _, state, domain, dataset, _, _ = next(s for s in SOURCES if s[0] == source)
+    key = ORDER[source]
+    ids = {str(r[key]).strip() for r in socrata(domain, dataset, select=key, order=f"{key},:id") if r.get(key)}
+    with db.connect() as conn:
+        d = Diff(conn, state, source)
+        with conn.cursor() as cur:
+            db.copy_rows(cur, "seen", ["eid"], ((i,) for i in ids))
+        d.gone()
+    status(f"business registry {source}: id check, {d.n['removed']:,} no longer listed, removed")
+    return d.n["removed"]
+
+
+def refresh(source: str, status=print) -> int:
+    """What is new at one Socrata source since its mark. Returns rows written."""
+    name, state, domain, dataset, _, kind = next(s for s in SOURCES if s[0] == source)
+    with db.connect() as conn:
+        ensure_runs(conn)
+        last = run_row(conn, name)
+    mark, full_read = last.get("mark"), last.get("full_read") or last.get("loaded")
+    age = dt.datetime.now(dt.timezone.utc) - full_read if full_read else dt.timedelta(days=999)
+    wrote, full, rows = 0, False, None
+    if name in INCREMENTAL:
+        if not mark and last.get("loaded"):
+            mark = (last["loaded"] - dt.timedelta(days=1)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000")
+        top = _api(domain, dataset, **{"$select": "max(:updated_at) as hi, count(*) as n"})[0]
+        rows = int(top["n"])
+        since = f":updated_at > '{mark[:23]}'" if mark else None
+        new = int(_api(domain, dataset, **{"$select": "count(*) as n", "$where": since})[0]["n"]) if since else rows
+        if not since or new > rows / 2 or (name == "tx_outlets" and age >= dt.timedelta(days=7)):
+            wrote, full = sum(load(name, status).values()), True
+        else:
+            if new:
+                wrote = sum(load(name, status, where=since).values())
+            if name == "tx" and age >= dt.timedelta(days=7):
+                wrote += sweep(name, status)
+                full = True
+        mark = top["hi"].rstrip("Z")
+        status(f"business registry {name}: {new:,} rows changed at the source, {wrote:,} written")
+    else:
+        moved = _moved(domain, dataset)
+        if not mark and last.get("loaded") and dt.datetime.fromisoformat(moved) < last["loaded"] - dt.timedelta(minutes=20):
+            mark = moved                                       # the load already there is newer than the portal's last change
+        if mark and moved <= mark:
+            status(f"business registry {name}: unchanged at the portal since {moved[:16]}")
+        elif mark and age < dt.timedelta(days=6):
+            status(f"business registry {name}: portal changed {moved[:16]}; whole dataset, so read weekly (last {full_read:%Y-%m-%d})")
+        else:
+            wrote, full, mark = sum(load(name, status).values()), True, moved
+    with db.connect() as conn:
+        note_run(conn, name, mark=mark, rows=rows, wrote=wrote, full=full)
+        conn.execute("UPDATE biz_runs SET full_read = coalesce(full_read, %s) WHERE source = %s", (full_read, name))
+    return wrote
 
 
 # --- Florida (a file the owner places) ---------------------------------------------------------------------------
 
 def florida(status=print) -> int:
-    """Florida: the quarterly corporate file, when the owner has placed it (loader/florida_registry.py)."""
+    """Florida: the quarterly corporate file, when the owner has placed a newer one (loader/florida_registry.py)."""
     from loader import florida_registry
     if not florida_registry.ZIP.exists():
         status("business registry fl: no cordata.zip in /bulk/registry/fl yet")
         return 0
-    return florida_registry.run(status=status)["entities"]
+    return florida_registry.update(status=status)
 
 
 # --- on-demand lookups -------------------------------------------------------------------------------------------
@@ -371,12 +625,15 @@ def links(status=print) -> dict:
     name in the same state, held by one record on each side); officers to people (sec-style: unique full name
     with a middle part, in one of the person's states); other names into the firm alias table."""
     with db.connect() as conn:
-        conn.execute("SET work_mem = '1GB'")
-        conn.execute("TRUNCATE biz_links")
+        conn.execute("SET work_mem = '256MB'")
+        conn.execute("SET lock_timeout = '10s'")
+        conn.execute("DROP TABLE IF EXISTS pg_temp.nl")
+        conn.execute("CREATE TEMP TABLE nl (LIKE biz_links INCLUDING DEFAULTS INCLUDING INDEXES)")
         conn.execute("""CREATE TEMP TABLE ue AS SELECT name_core, addr_state, min(state) AS state, min(entity_id) AS entity_id
                         FROM biz_entities WHERE name_core <> '' GROUP BY 1, 2 HAVING count(*) = 1""")
         conn.execute("CREATE INDEX ON ue (name_core, addr_state)")
         n = {}
+        conn.commit()
         from loader.recalls import core
         # Nonprofits (core computed in Python: organizations has no core column).
         orgs = conn.execute("SELECT ein, name, state FROM organizations WHERE name IS NOT NULL").fetchall()
@@ -399,33 +656,50 @@ def links(status=print) -> dict:
                     if c:
                         cp.write_row((str(r[0]), c, r[2]))
             if kind == "sec":      # SEC filers have no state here: the name must be unique nationally
-                cnt = conn.execute("""INSERT INTO biz_links SELECT e.state, e.entity_id, 'sec', lk.key, 'business name'
+                cnt = conn.execute("""INSERT INTO nl SELECT e.state, e.entity_id, 'sec', lk.key, 'business name'
                                       FROM lk JOIN (SELECT name_core, min(state) AS state, min(entity_id) AS entity_id
                                                     FROM biz_entities GROUP BY 1 HAVING count(*) = 1) e ON e.name_core = lk.core
                                       ON CONFLICT DO NOTHING""").rowcount
             else:
-                cnt = conn.execute(f"""INSERT INTO biz_links SELECT ue.state, ue.entity_id, '{kind}', lk.key, 'business name and state'
+                cnt = conn.execute(f"""INSERT INTO nl SELECT ue.state, ue.entity_id, '{kind}', lk.key, 'business name and state'
                                        FROM lk JOIN ue ON ue.name_core = lk.core AND ue.addr_state = lk.state
                                        ON CONFLICT DO NOTHING""").rowcount
             n[kind] = cnt
+            conn.commit()                   # short transactions: the site shares this database
         # Florida publishes each entity's EIN (FEI number): the same EIN as a nonprofit is an exact match.
-        n["org_ein"] = conn.execute("""INSERT INTO biz_links SELECT e.state, e.entity_id, 'org', o.ein, 'EIN (EXACT)'
+        n["org_ein"] = conn.execute("""INSERT INTO nl SELECT e.state, e.entity_id, 'org', o.ein, 'EIN (EXACT)'
                                        FROM biz_entities e JOIN organizations o ON o.ein = e.ein
                                        WHERE e.ein IS NOT NULL
                                        ON CONFLICT (state, entity_id, kind, key) DO UPDATE SET how = excluded.how""").rowcount
-        n["person"] = conn.execute("""INSERT INTO biz_links SELECT DISTINCT ON (p.state, p.entity_id, u.id) p.state, p.entity_id, 'person', u.id::text, 'officer name and state'
+        conn.commit()
+        n["person"] = conn.execute("""INSERT INTO nl SELECT DISTINCT ON (p.state, p.entity_id, u.id) p.state, p.entity_id, 'person', u.id::text, 'officer name and state'
                                       FROM biz_people p JOIN (SELECT name_norm, min(id) AS id, min(states) AS states FROM person_clusters
                                                               WHERE NOT is_institution AND name_norm ~ '^\\S+ \\S+ \\S+'
                                                               GROUP BY 1 HAVING count(*) = 1) u ON u.name_norm = p.name_norm
                                       JOIN biz_entities e ON e.state = p.state AND e.entity_id = p.entity_id
                                       WHERE NOT p.is_entity AND coalesce(e.addr_state, e.state) = ANY(u.states)
                                       ON CONFLICT DO NOTHING""").rowcount
+        conn.execute("ANALYZE nl")
+        cols = [r[0] for r in conn.execute("""SELECT attname FROM pg_attribute WHERE attrelid = 'biz_links'::regclass
+                                               AND attnum > 0 AND NOT attisdropped ORDER BY attnum""").fetchall()]
+        rest = [c for c in cols if c not in ("state", "entity_id", "kind", "key")]
+        same = "n.state = t.state AND n.entity_id = t.entity_id AND n.kind = t.kind AND n.key = t.key"
+        conn.execute(f"DELETE FROM biz_links t WHERE NOT EXISTS (SELECT 1 FROM nl n WHERE {same})")
+        conn.execute(f"""INSERT INTO biz_links AS t ({', '.join(cols)}) SELECT {', '.join(cols)} FROM nl
+                         ON CONFLICT (state, entity_id, kind, key) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in rest)}
+                         WHERE ({', '.join('t.' + c for c in rest)}) IS DISTINCT FROM ({', '.join('excluded.' + c for c in rest)})""")
+        conn.commit()
         # Other names into the firm alias table, so a trade-name search finds the registered business.
-        conn.execute("DELETE FROM sec_firm_aliases WHERE kind = 'biz'")
+        conn.execute("DROP TABLE IF EXISTS pg_temp.na")
+        conn.execute("""CREATE TEMP TABLE na AS SELECT DISTINCT ON (name_core, state || ':' || entity_id) name_core AS alias_norm,
+                        name AS alias, 'biz'::text AS kind, state || ':' || entity_id AS key, kind AS source
+                        FROM biz_names WHERE name_core <> ''  """)
+        conn.execute("CREATE INDEX ON na (alias_norm, key)")
+        conn.execute("ANALYZE na")
+        conn.execute("""DELETE FROM sec_firm_aliases t WHERE t.kind = 'biz' AND NOT EXISTS
+                        (SELECT 1 FROM na n WHERE n.alias_norm = t.alias_norm AND n.key = t.key AND n.alias = t.alias AND n.source = t.source)""")
         n["aliases"] = conn.execute("""INSERT INTO sec_firm_aliases (alias_norm, alias, kind, key, source)
-                                       SELECT DISTINCT ON (name_core, state || ':' || entity_id) name_core, name, 'biz',
-                                              state || ':' || entity_id, kind
-                                       FROM biz_names WHERE name_core <> '' ON CONFLICT DO NOTHING""").rowcount
+                                       SELECT alias_norm, alias, kind, key, source FROM na ON CONFLICT DO NOTHING""").rowcount
         conn.commit()
         for t in ("biz_entities", "biz_people", "biz_names", "biz_links"):
             conn.execute(f"ANALYZE {t}")
@@ -434,39 +708,47 @@ def links(status=print) -> dict:
     return n
 
 
-def run(status=print) -> None:
-    for s in SOURCES:
+def run(status=print) -> int:
+    """The nightly run. 0: something changed. 9: nothing did. 1: a source failed."""
+    lock = db.only_one("business_registry")
+    if lock is None:
+        status("business registry: already running")
+        return 9
+    wrote, failed = 0, []
+
+    def step(label, fn):
+        nonlocal wrote
         try:
-            load(s[0], status)
+            wrote += fn() or 0
         except Exception as e:  # noqa: BLE001 - one state failing doesn't stop the rest
-            status(f"business registry {s[0]} failed: {type(e).__name__}: {str(e)[:200]}")
-    florida(status)
-    # States published as downloadable files (loader/state_files.py, loader/virginia_registry.py): fetched fresh.
-    from loader import state_files, virginia_registry
-    for st in state_files.SOURCES:
-        try:
-            try:
-                state_files.fetch(st, status)
-            except state_files.DownloadFailed as e:
-                # A file the owner dropped in /bulk/registry/<state>/ still loads; otherwise this state is skipped.
-                if not state_files.path(st).exists():
-                    raise
-                status(f"business registry {st}: {e}; loading the file already on disk")
-            state_files.load(st, status=status)
-        except Exception as e:  # noqa: BLE001
-            status(f"business registry {st} failed: {type(e).__name__}: {str(e)[:200]}")
-    try:
-        virginia_registry.fetch(status)
-        virginia_registry.run(status=status)
-    except Exception as e:  # noqa: BLE001
-        status(f"business registry va failed: {type(e).__name__}: {str(e)[:200]}")
-    links(status)
+            failed.append(label)
+            status(f"business registry {label} failed: {type(e).__name__}: {str(e)[:200]}")
+
+    with lock:
+        ensure_runs(lock)
+        # States published as downloadable files (loader/state_files.py, loader/virginia_registry.py): read when newer.
+        from loader import state_files, virginia_registry
+        for s in SOURCES:
+            step(s[0], lambda: refresh(s[0], status))
+        step("fl", lambda: florida(status))
+        step("va", lambda: virginia_registry.update(status))
+        for st in state_files.SOURCES:
+            step(st, lambda: state_files.update(st, status))
+        last = run_row(lock, "links")
+        if wrote and (not last.get("loaded") or dt.datetime.now(dt.timezone.utc) - last["loaded"] >= dt.timedelta(days=6)):
+            step("links", lambda: links(status) and 0)
+            if "links" not in failed:
+                note_run(lock, "links", mark=None, wrote=1)
+    status(f"business registry: {wrote:,} rows written" + (f"; failed: {', '.join(failed)}" if failed else ""))
+    return 1 if failed else 0 if wrote else 9
 
 
 if __name__ == "__main__":
     args = sys.argv[1:] or ["run"]
     if args[0] == "lookup":
         print(lookup(" ".join(args[1:])))
+    elif args == ["run"]:
+        sys.exit(run())
     else:
         for a in args:
             if a in {s[0] for s in SOURCES}:

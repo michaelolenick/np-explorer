@@ -88,7 +88,7 @@ src "clinicaltrials" .venv/bin/python -m loader.clinicaltrials download load sum
 src "nhtsa" .venv/bin/python -m loader.nhtsa download load summarize --if-changed && src "nhtsa boards" .venv/bin/python scripts/load.py boards --only nhtsa-manufacturers-most-recalls,nhtsa-recalls-most-vehicles,nhtsa-models-most-complaints,nhtsa-models-most-deaths
 # EPA UCMR drinking water testing (loader/ucmr.py, owner 2026-12-17): Sundays re-read when EPA republished a zip, rebuild the boards.
 src "ucmr" .venv/bin/python -m loader.ucmr download load summarize --if-changed && src "ucmr boards" .venv/bin/python scripts/load.py boards --only water-highest-pfoa,water-highest-pfos,water-most-pfas-compounds,water-highest-total-pfas
-# FCC radio licenses (loader/fcculs.py, owner 2026-12-17): Sundays re-read the groups the FCC republished (weekly), rebuild the boards.
+# FCC radio licenses (loader/fcculs.py, owner 2026-12-17): nightly, the FCC's daily change files, then the boards.
 src "fcc uls" .venv/bin/python -m loader.fcculs download load summarize --if-changed && src "fcc boards" .venv/bin/python scripts/load.py boards --only spectrum-most-licenses,spectrum-most-land-mobile,spectrum-most-microwave,spectrum-newest-grants
 # SBIR.gov awards (loader/sbir.py, owner 2026-12-17): every night the file's Last-Modified is checked (SBIR.gov republishes about weekly); a changed file is reloaded and the SBIR boards rebuilt.
 src "sbir" .venv/bin/python -m loader.sbir download load summarize --if-changed && src "sbir boards" .venv/bin/python scripts/load.py boards --only sbir-biggest-firms,sbir-phase2-firms,sbir-defense-firms,sbir-recent-firms,sbir-most-awards
@@ -119,8 +119,8 @@ src "buybacks" .venv/bin/python -m loader.buybacks run
 # Securities registration (loader/registrations.py): the SEC broker-dealer list (monthly) and the IAPD
 # compilation reports (daily), other business names, links to people and firms.
 src "registrations" .venv/bin/python -m loader.registrations
-# State business registries (loader/business_registry.py): weekly, Sunday night (states update daily to monthly).
-[ "$(date -u +%u)" = 7 ] && { src "business registry" .venv/bin/python -m loader.business_registry; }
+# State business registries (loader/business_registry.py): nightly, only the records each state changed; states that replace their whole set are compared at most weekly.
+src "business registry" .venv/bin/python -m loader.business_registry
 # Minnesota business registry (loader/minnesota_registry.py): a file the owner requests from the state and drops in
 # /bulk/registry/mn/YYYY-MM-DD/ (docs/minnesota-business-layout.md). Checked nightly; loads only when the newest file
 # isn't the one last loaded.
@@ -154,8 +154,8 @@ src "epa" .venv/bin/python -m loader.epa nightly
 src "ferc" .venv/bin/python -m loader.ferc nightly
 # State utility commission dockets (loader/puc.py): Texas, Florida, New York, California; each state's rows replaced from its public docket system.
 src "puc" .venv/bin/python -m loader.puc nightly
-# GLEIF Golden Copy (loader/gleif.py, owner 2026-12-07): the 5 GB entity file is republished daily; reload weekly (Sunday night), when GLEIF has a newer publish.
-[ "$(date -u +%u)" = 7 ] && { src "gleif" .venv/bin/python -m loader.gleif nightly; }
+# GLEIF Golden Copy (loader/gleif.py, owner 2026-12-07): nightly, from GLEIF's change files; the whole file only when the counts disagree.
+src "gleif" .venv/bin/python -m loader.gleif nightly
 # Regulations.gov rulemaking dockets and organization comments (loader/regs.py, owner 2026-12-07): runs only once REGULATIONS_API_KEY (free,
 # api.data.gov) is in .env; without it the command prints how to get one and exits 0.
 src "regulations" .venv/bin/python -m loader.regs nightly
