@@ -63,3 +63,29 @@ def test_the_history_goes_backward(monkeypatch):
     got = list(regs.pages("comments", {}, dt.datetime(2026, 8, 1, 12, tzinfo=dt.timezone.utc), newest_first=True))
     assert asked[0]["filter[lastModifiedDate][le]"] == "2026-08-01 08:00:00" and asked[0]["sort"] == "-lastModifiedDate"
     assert asked[20]["filter[lastModifiedDate][le]"] == "2026-07-01 08:00:20" and got[-1][1].second == 18
+
+
+def test_pages():
+    import pytest
+    from fastapi.testclient import TestClient
+
+    from app import db
+    from app.main import app
+    try:
+        db.pool.open(wait=True)
+    except Exception:
+        pytest.skip("no database")
+    with db.conn() as conn:
+        if conn.execute("SELECT to_regclass('regs.dockets') AS t").fetchone()["t"] is None:
+            pytest.skip("not loaded")
+        d = conn.execute("SELECT id FROM regs.dockets ORDER BY id LIMIT 1").fetchone()
+        o = conn.execute("SELECT norm, docket_id FROM regs.comments WHERE norm IS NOT NULL AND withdrawn IS NOT TRUE LIMIT 1").fetchone()
+    c = TestClient(app)
+    r = c.get("/regulations")
+    assert r.status_code == 200 and "Environmental Protection Agency" in r.text
+    assert c.get("/regulations", params={"q": "ozone 100%", "agency": "EPA"}).status_code == 200
+    assert f"/regulations/docket/{d['id']}" in c.get("/regulations", params={"q": d["id"]}).text
+    assert c.get(f"/regulations/docket/{d['id']}").status_code == 200
+    assert c.get("/regulations/docket/none").status_code == 404 and c.get("/regulations/commenter/no such name").status_code == 404
+    if o:
+        assert f"/regulations/docket/{o['docket_id']}" in c.get("/regulations/commenter/" + o["norm"]).text

@@ -290,6 +290,14 @@ UCMR_SQL = """
 SELECT pwsid, pwsid AS xkey, last_sample AS moddate, pwsid AS sk FROM ucmr.systems
 """
 
+REGS_SQL = """
+SELECT id, modified::date AS moddate, id AS sk FROM regs.dockets
+"""
+
+REGS_ORG_SQL = """
+SELECT norm, norm AS xkey, max(posted) AS moddate, norm AS sk FROM regs.comments WHERE norm IS NOT NULL AND withdrawn IS NOT TRUE GROUP BY 1
+"""
+
 AK_LICENSE_SQL = """
 SELECT kind, num, kind || ':' || num AS xkey, loaded::date AS moddate, kind || '/' || num AS sk FROM alaska.licenses WHERE kind = 'business' OR is_org
 """
@@ -434,6 +442,10 @@ KINDS = [
          fallback="SELECT max(loaded)::date FROM nhtsa.loads"),
     Kind("water-systems", UCMR_SQL, lambda r: f"/water/system/{r[0]}", requires=("ucmr.systems",), xkind="ucmr_system",
          fallback="SELECT max(loaded)::date FROM ucmr.loads"),
+    Kind("regulations-dockets", REGS_SQL, lambda r: "/regulations/docket/" + quote(r[0], safe=""), requires=("regs.dockets",),
+         fallback="SELECT max(fetched)::date FROM regs.dockets"),
+    Kind("regulations-commenters", REGS_ORG_SQL, lambda r: "/regulations/commenter/" + quote(r[0], safe=""), requires=("regs.comments",), xkind="regs_org",
+         fallback="SELECT max(fetched)::date FROM regs.dockets"),
     Kind("alaska-licenses", AK_LICENSE_SQL, lambda r: f"/alaska-licenses/{r[0]}/" + quote(r[1], safe=""), requires=("alaska.licenses",), xkind="ak_license",
          fallback="SELECT max(loaded)::date FROM alaska.licenses"),
     Kind("spectrum-licensees", FCC_SQL, lambda r: "/spectrum/licensee/" + quote(r[0], safe=""), requires=("fcc.licensees",), xkind="fcc_licensee",

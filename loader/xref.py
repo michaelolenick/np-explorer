@@ -416,6 +416,12 @@ def c_ucmr_system(conn, cur, n):
     return [_rec("ucmr_system", r[0], r[1], r[2]) for r in rows], (rows[-1][0] if rows else None)
 
 
+def c_regs_org(conn, cur, n):
+    """Organizations that commented on federal rulemaking dockets (loader/regs.py), one per normalized name; the comment list carries no state."""
+    rows = conn.execute("SELECT norm, min(commenter) FROM regs.comments WHERE norm > %s AND withdrawn IS NOT TRUE GROUP BY 1 ORDER BY 1 LIMIT %s", (cur or "", n)).fetchall()
+    return [_rec("regs_org", r[0], r[1]) for r in rows], (rows[-1][0] if rows else None)
+
+
 def c_ak_license(conn, cur, n):
     """Alaska licenses held by organizations, and business licenses with a trade name (loader/alaska.py); matched by exact name plus state. A person's own
     name is left to the people search. The cursor is the load time, so a monthly file's new and changed licenses are read on the next sweep."""
@@ -509,6 +515,7 @@ COLLECTORS = [
     ("collect:nhtsa_mfr", "nhtsa_mfr", "nhtsa.manufacturers", c_nhtsa_mfr, True),
     ("collect:ucmr_system", "ucmr_system", "ucmr.systems", c_ucmr_system, True),
     ("collect:ak_license", "ak_license", "alaska.licenses", c_ak_license, True),
+    ("collect:regs_org", "regs_org", "regs.comments", c_regs_org, True),
     ("collect:fcc_licensee", "fcc_licensee", "fcc.licensees", c_fcc_licensee, True),
     ("collect:sbir_firm", "sbir_firm", "sbir.firms", c_sbir_firm, True),
     ("collect:sam_entity", "sam_entity", "sam.entities", c_sam_entity, True),

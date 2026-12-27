@@ -1,0 +1,13 @@
+{% set page_path = rg.org_url(key) %}
+{% set page_title = name ~ ": comments on federal regulations" %}
+{% set page_description = "The federal rulemaking dockets " ~ name ~ " commented on, with links to each comment." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/regulations">Federal regulations</a></p>
+<h1>{{ name }}: comments on federal regulations</h1>
+<div class="scroll"><table class="sortable"><thead><tr><th>Docket</th><th>Agency</th><th>Posted</th><th>Comment</th></tr></thead><tbody>{% for r in rows %}<tr><td><a href="{{ rg.docket_url(r.docket_id) }}">{{ r.title or r.docket_id }}</a></td><td>{{ r.agency }}</td><td>{{ r.posted or "" }}</td><td><a href="https://www.regulations.gov/comment/{{ r.id | urlencode }}" rel="noopener">{{ r.id }}&nbsp;&#8599;</a></td></tr>{% endfor %}</tbody></table></div>{% if rows | length >= 1000 %}<p class="muted">The latest 1,000.</p>{% endif %}
+{% include "_regulations_note.html" %}
+{% set xl_kind, xl_key = "regs_org", key %}{% include "_xlinks_section.html" %}
+{% endblock %}

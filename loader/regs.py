@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS regs.agency_state (agency text, part text, cursor tim
     updated timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (agency, part));
 CREATE INDEX IF NOT EXISTS regs_comments_docket ON regs.comments (docket_id);
 CREATE INDEX IF NOT EXISTS regs_comments_norm ON regs.comments (norm);
+CREATE INDEX IF NOT EXISTS regs_comments_norm_like ON regs.comments (norm text_pattern_ops) WHERE norm IS NOT NULL;
 CREATE INDEX IF NOT EXISTS regs_dockets_agency ON regs.dockets (agency, modified DESC);
 """
 ORG = re.compile(r"\b(inc|llc|l\.l\.c|corp|corporation|co|company|ltd|lp|llp|plc|association|assn|coalition|council|alliance|institute|foundation|"

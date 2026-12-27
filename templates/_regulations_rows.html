@@ -1,0 +1,2 @@
+<div class="scroll"><table class="sortable"><thead><tr><th>Docket</th><th>Agency</th><th class="n">Comments</th><th class="n">From organizations</th><th>Last change</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td><a href="{{ rg.docket_url(r.id) }}">{{ r.title or r.id }}</a> <span class="muted">{{ r.id }}</span></td><td>{{ r.agency }}</td><td class="n">{{ (r.n_comments or 0) | num }}</td><td class="n">{{ (r.n_org_comments or 0) | num }}</td><td>{{ r.modified.date() if r.modified else "" }}</td></tr>{% endfor %}</tbody></table></div>

@@ -1,0 +1,22 @@
+{% set page_title = "Federal regulations: dockets and who commented" %}
+{% set page_path = "/regulations" %}
+{% set page_description = "Federal rulemaking dockets on energy, the environment, land and agriculture, with the companies, nonprofits and governments that commented on each." %}
+{% set robots = "noindex, follow" if q or agency else none %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Federal regulations: dockets and who commented</h1>
+<form method="get" action="/regulations"><input type="search" name="q" value="{{ q }}" placeholder="Words in a title, a docket number or an organization" maxlength="200"> <select name="agency" aria-label="Agency"><option value="">All agencies</option>{% for a in agencies %}<option value="{{ a.agency }}"{% if a.agency == agency %} selected{% endif %}>{{ rg.AGENCIES.get(a.agency, a.agency) }}</option>{% endfor %}</select> <button>Search</button></form>
+{% if found is not none %}
+{% if orgs %}<h2>Organizations that commented</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Organization</th><th class="n">Comments</th><th class="n">Dockets</th></tr></thead><tbody>{% for o in orgs %}<tr><td><a href="{{ rg.org_url(o.norm) }}">{{ o.name }}</a></td><td class="n">{{ o.n | num }}</td><td class="n">{{ o.dockets | num }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+<h2>Dockets</h2>
+{% if found %}{% set rows = found %}{% include "_regulations_rows.html" %}{% if found | length >= 200 %}<p class="muted">The 200 most recently changed. Add a word to narrow it down.</p>{% endif %}{% else %}<p class="muted">No docket found.</p>{% endif %}
+{% else %}
+{% if busy %}<h2>Most comments</h2>{% set rows = busy %}{% include "_regulations_rows.html" %}{% endif %}
+<h2>By agency</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Agency</th><th class="n">Dockets</th><th class="n">Comments</th><th class="n">From organizations</th></tr></thead><tbody>{% for a in agencies %}<tr><td><a href="/regulations?agency={{ a.agency }}">{{ rg.AGENCIES.get(a.agency, a.agency) }}</a></td><td class="n">{{ a.n | num }}</td><td class="n">{{ a.c | num }}</td><td class="n">{{ a.o | num }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% include "_regulations_note.html" %}
+{% endblock %}

@@ -1,0 +1,19 @@
+{% set page_path = rg.docket_url(x.id) %}
+{% set page_title = (x.title or x.id) ~ " (" ~ x.id ~ ")" %}
+{% set page_description = "Federal rulemaking docket " ~ x.id ~ ", " ~ rg.AGENCIES.get(x.agency, x.agency) ~ ": the organizations that commented." %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/regulations">Federal regulations</a></p>
+<h1>{{ x.title or x.id }}</h1>
+<dl class="facts">
+<dt>Docket</dt><dd><a href="https://www.regulations.gov/docket/{{ x.id | urlencode }}" rel="noopener">{{ x.id }}&nbsp;&#8599;</a></dd>
+<dt>Agency</dt><dd><a href="/regulations?agency={{ x.agency }}">{{ rg.AGENCIES.get(x.agency, x.agency) }}</a></dd>
+{% if x.modified %}<dt>Last change</dt><dd>{{ x.modified.date() }}</dd>{% endif %}
+<dt>Comments</dt><dd>{{ n.n | num }}{% if n.n %}, {{ n.o | num }} from organizations, posted {{ n.a }} to {{ n.b }}{% endif %}</dd>
+</dl>
+{% if rows %}<h2>Organizations that commented</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Organization</th><th>Posted</th><th>Comment</th></tr></thead><tbody>{% for r in rows %}<tr><td><a href="{{ rg.org_url(r.norm) }}">{{ r.commenter }}</a></td><td>{{ r.posted or "" }}</td><td><a href="https://www.regulations.gov/comment/{{ r.id | urlencode }}" rel="noopener">{{ r.id }}&nbsp;&#8599;</a></td></tr>{% endfor %}</tbody></table></div>{% if rows | length >= 1000 %}<p class="muted">The latest 1,000.</p>{% endif %}{% endif %}
+{% include "_regulations_note.html" %}
+{% endblock %}

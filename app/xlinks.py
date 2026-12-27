@@ -27,6 +27,7 @@ SOURCES = {
     "sbir_firm": ("SBIR and STTR awards", "Company with SBIR and STTR awards", lambda k: "/sbir/firm/" + quote(k, safe="")),
     "sam_entity": ("Federal contractor registry (SAM.gov)", "Organization registered in SAM.gov", lambda k: "/federal-contractors/" + quote(k, safe="")),
     "ak_license": ("Alaska licenses", "Alaska business or professional license", lambda k: "/alaska-licenses/" + quote(k.partition(":")[0], safe="") + "/" + quote(k.partition(":")[2], safe="")),
+    "regs_org": ("Federal regulations (Regulations.gov)", "Organization that commented on federal rules", lambda k: "/regulations/commenter/" + quote(k, safe="")),
     "ucmr_system": ("Drinking water testing (EPA UCMR)", "Public water system tested for PFAS and other contaminants", lambda k: "/water/system/" + quote(k, safe="")),
     "ct_sponsor": ("Clinical trials (ClinicalTrials.gov)", "Sponsor of clinical trials", lambda k: "/trials/sponsor/" + quote(k, safe="")),
     "tariff_company": ("Tariff exclusions (Section 232)", "Exclusion requester or objector", lambda k: "/tariffs/company/" + quote(k, safe="")),

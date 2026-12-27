@@ -1806,6 +1806,8 @@ app.include_router(ucmr_mod.router)                       # /water, /water/syste
 from app import alaska as alaska_mod  # noqa: E402  (Alaska business and professional licenses: app/alaska.py)
 app.include_router(alaska_mod.router)                     # /alaska-licenses, /alaska-licenses/<kind>/<number>
 templates.env.globals["ak"] = alaska_mod
+from app import regs as regs_mod  # noqa: E402  (federal rulemaking dockets and commenters: app/regs.py)
+app.include_router(regs_mod.router)                       # /regulations, /regulations/docket/<id>, /regulations/commenter/<name>
 from app import spectrum as spectrum_mod  # noqa: E402  (FCC radio licenses: app/spectrum.py)
 app.include_router(spectrum_mod.router)                   # /spectrum, /spectrum/license/<usi>, /spectrum/licensee/<key>
 from app import sbir as sbir_mod  # noqa: E402  (SBIR and STTR awards: app/sbir.py)
