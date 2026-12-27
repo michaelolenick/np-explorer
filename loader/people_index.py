@@ -91,6 +91,10 @@ SOURCES: list[tuple[str, str]] = [
       """ + ADDR.format(s="e.street", z="e.zip") + """, NULL::int, extract(year from e.formed)::int, NULL::int, NULL::numeric, p.state||'|'||p.entity_id,
       CASE WHEN e.status ILIKE 'act%' THEN 2 ELSE 1 END
       FROM biz_people p LEFT JOIN biz_entities e ON e.state = p.state AND e.entity_id = p.entity_id WHERE NOT coalesce(p.is_entity,false)"""),
+ ("aklic", """SELECT o.name, CASE WHEN l.name_core = ANY(l.owner_cores) THEN NULL ELSE l.name END org, 'AK:'||l.entity_id org_key,
+      'Alaska ' || CASE WHEN l.kind = 'business' THEN 'business license owner' ELSE coalesce(l.type, l.program) || ' license (' || coalesce(l.status, '') || ')' END role,
+      l.state, l.city, NULL, NULL::int, extract(year from l.issued)::int, NULL::int, NULL::numeric, l.kind||':'||l.num, CASE WHEN l.status = 'Active' THEN 2 ELSE 1 END
+      FROM alaska.licenses l, unnest(l.owners) AS o(name) WHERE o.name !~* '""" + ORG_WORDS + """' AND o.name ~ '^[A-Za-z][A-Za-z.''-]*( [A-Za-z.''-]+){1,4}$'"""),
  ("tm", """SELECT t.name, NULL, t.owner_key org_key, 'trademark owner' role, t.state, t.city, NULL, NULL::int, extract(year from t.src_date)::int, NULL::int,
       NULL::numeric, t.serial_no, 1
       FROM tm_owners t WHERE t.owner_type IN ('10','11') AND t.name ~ '^[A-Za-z][A-Za-z.'', -]+$'"""),

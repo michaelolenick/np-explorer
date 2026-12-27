@@ -732,8 +732,11 @@ def run(status=print) -> int:
             step(s[0], lambda: refresh(s[0], status))
         step("fl", lambda: florida(status))
         step("va", lambda: virginia_registry.update(status))
+        from loader import alaska
+        step("alaska files", lambda: alaska.place(status) and 0)          # files the owner downloaded, before "ak" reads them
         for st in state_files.SOURCES:
             step(st, lambda: state_files.update(st, status))
+        step("alaska licenses", lambda: alaska.update(status))
         last = run_row(lock, "links")
         if wrote and (not last.get("loaded") or dt.datetime.now(dt.timezone.utc) - last["loaded"] >= dt.timedelta(days=6)):
             step("links", lambda: links(status) and 0)

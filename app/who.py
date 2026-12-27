@@ -111,7 +111,7 @@ SRC = {
     "iapd": ("funds", "Investment adviser / broker (IAPD)"), "secins": ("funds", "SEC insider (Section 16)"), "secsell": ("funds", "Selling stockholder (SEC resale filing)"),
     "secfn": ("funds", "Named in an SEC resale-filing footnote"),
     "fund": ("funds", "Form D / ADV person"),
-    "sos": ("companies", "State business registration"), "agent": ("companies", "State registered agent"),
+    "aklic": ("companies", "Alaska license holder"), "sos": ("companies", "State business registration"), "agent": ("companies", "State registered agent"),
     "ukoff": ("companies", "UK Companies House officer"), "ukpsc": ("companies", "UK person with significant control"),
     "uktrustee": ("companies", "UK charity trustee"), "epost": ("companies", "990-N small-nonprofit officer"),
     "fecdon": ("donations", "Political donor (FEC)"), "donor990": ("donations", "Donor on a 990 Schedule B"),
@@ -329,6 +329,9 @@ def src_url(r: dict) -> str | None:
             return f"/corporate/insider/{quote(ref, safe='')}"
         if s in ("epost", "donor990") and r.get("org_key"):
             return f"/org/{r['org_key']}"
+        if s == "aklic" and ":" in ref:
+            from app import alaska
+            return alaska.key_url(ref)
         if s == "optpay" and ref:
             return f"/openpayments/recipient/{quote(ref, safe='')}"
         if s == "payroll":

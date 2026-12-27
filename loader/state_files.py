@@ -4,7 +4,7 @@
       entities only, with registered agent and home office; monthly. A zip holding one CSV.
   DC  DC Department of Licensing and Consumer Protection, corporate registrations (opendata.dc.gov item
       5238c4fd99c843a1bd7679a243747a8c): every status, with registered agent; daily.
-  AK  Alaska Division of Corporations, CorporationsDownload.CSV (commerce.alaska.gov/cbp/DBDownloads): entities in
+  AK  Alaska Division of Corporations, CorporationsDownload.csv, downloaded by hand (loader/alaska.py): entities in
       good standing or non-compliant, with registered agent; name reservations are skipped.
 
 None of these files lists officers. Files go to /bulk/registry/<state>/ with the server's publish date kept (file time = Last-Modified),

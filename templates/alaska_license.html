@@ -1,0 +1,23 @@
+{% set page_path = ak.url(x.kind, x.num) %}
+{% set page_title = x.name ~ ": Alaska " ~ (ak.KINDS[x.kind] | lower) ~ " " ~ x.num %}
+{% set page_description = x.name ~ ", Alaska " ~ (ak.KINDS[x.kind] | lower) ~ " " ~ x.num ~ ": owner, status, issue and expiry dates." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<p class="muted"><a href="/alaska-licenses">Alaska licenses</a></p>
+<h1>{{ x.name }}</h1>
+<dl class="facts">
+<dt>License</dt><dd>{{ ak.KINDS[x.kind] }} {{ x.num }}</dd>
+{% if x.kind == "professional" %}<dt>Program</dt><dd><a href="/alaska-licenses?program={{ x.program | urlencode }}">{{ x.program }}</a>{% if x.type %} &middot; {{ x.type }}{% endif %}</dd>{% endif %}
+{% if x.owners %}<dt>Owner</dt><dd>{{ x.owners | join("; ") }}</dd>{% endif %}
+{% if entity %}<dt>Registered business</dt><dd><a href="/business/AK/{{ entity.entity_id | urlencode }}">{{ entity.name }}</a> <span class="muted">({{ entity.entity_type }}, {{ entity.status }}; same name)</span></dd>{% endif %}
+{% if x.status %}<dt>Status</dt><dd>{{ x.status }}</dd>{% endif %}
+{% if x.issued %}<dt>Issued</dt><dd>{{ x.issued }}</dd>{% endif %}
+{% if x.effective %}<dt>{{ "Renewed" if x.kind == "business" else "Effective" }}</dt><dd>{{ x.effective }}</dd>{% endif %}
+{% if x.expires %}<dt>Expires</dt><dd>{{ x.expires }}</dd>{% endif %}
+{% if x.city or x.street %}<dt>Address</dt><dd>{% if x.is_org and x.street %}{{ x.street }}, {% endif %}{{ x.city or "" }}{% if x.state %}, {{ x.state }}{% endif %} {{ x.zip or "" }}</dd>{% endif %}
+</dl>
+{% if same %}<h2>Other licenses under the same owner name</h2>{% set rows = same %}{% include "_alaska_rows.html" %}{% endif %}
+<p class="muted">Source: <a href="{{ ak.PAGE }}" rel="noopener">{{ ak.SOURCE }}&nbsp;&#8599;</a>, file of {{ day }}.</p>
+{% set xl_kind, xl_key = "ak_license", x.kind ~ ":" ~ x.num %}{% include "_xlinks_section.html" %}
+{% endblock %}

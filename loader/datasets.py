@@ -35,6 +35,8 @@ class Dataset(NamedTuple):
 
 
 D = Dataset
+# Alaska turns programs away: this is what the 8:11 report tells the owner to do when a file is over five weeks old.
+BY_HAND = " (download {} in a browser from https://www.commerce.alaska.gov/cbp/main/dbDownload/ and tell Claude)"
 DATASETS = [
     D("IRS 990 filings and organizations", "IRS e-file downloads and Business Master File", "monthly, irregular", "new zip files only", "irs nightly"),
     D("IRS exempt status, 990-N, revocations", "IRS Tax Exempt Organization Search files", "monthly", "files the IRS republished", "irs status"),
@@ -84,8 +86,12 @@ DATASETS = [
     D("Public payroll", "state and city portals", "yearly", "when a file changes", "gov payroll", WEEKLY),
     D("Public pension commitments", "CalPERS, CalSTRS", "quarterly, yearly", "new reports", "pensions", MONTHLY),
     D("State business registries", "state open data portals", "daily to quarterly", "changed records", "business registry"),
-    D("Alaska business registry (the state blocks automatic downloads: open commerce.alaska.gov/cbp/DBDownloads/CorporationsDownload.CSV in a browser)",
-      "Alaska Division of Corporations", "daily", "a file downloaded by hand", None, MONTHLY, sql="SELECT loaded FROM biz_runs WHERE source = 'ak'"),
+    D("Alaska business registry" + BY_HAND.format("CorporationsDownload"), "Alaska Division of Corporations", "daily", "a file downloaded by hand each month", None, MONTHLY,
+      sql="SELECT loaded FROM biz_runs WHERE source = 'ak'"),
+    D("Alaska business licenses" + BY_HAND.format("BusinessLicenseDownload"), "Alaska Division of Corporations", "daily", "a file downloaded by hand each month", None, MONTHLY,
+      sql="SELECT loaded FROM biz_runs WHERE source = 'ak_business_licenses'"),
+    D("Alaska professional licenses" + BY_HAND.format("ProfessionalLicenseDownload"), "Alaska Division of Corporations", "daily", "a file downloaded by hand each month", None, MONTHLY,
+      sql="SELECT loaded FROM biz_runs WHERE source = 'ak_professional_licenses'"),
     D("Minnesota registry", "Minnesota Secretary of State", "irregular", "new file", "minnesota registry"),
     D("Property records", "Maricopa, Prince William, state portals", "weekly", "changed records", "property", WEEKLY),
     D("Legal entity identifiers", "GLEIF change files", "daily", "change files", "gleif"),

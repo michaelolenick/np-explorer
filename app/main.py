@@ -1803,6 +1803,9 @@ from app import nhtsa as nhtsa_mod  # noqa: E402  (NHTSA vehicle safety: app/nht
 app.include_router(nhtsa_mod.router)                      # /nhtsa, /nhtsa/recall/<n>, /nhtsa/investigation/<n>, /nhtsa/manufacturer/<key>, /nhtsa/model/<make>/<model>
 from app import ucmr as ucmr_mod  # noqa: E402  (EPA UCMR drinking water testing: app/ucmr.py)
 app.include_router(ucmr_mod.router)                       # /water, /water/system/<pwsid>
+from app import alaska as alaska_mod  # noqa: E402  (Alaska business and professional licenses: app/alaska.py)
+app.include_router(alaska_mod.router)                     # /alaska-licenses, /alaska-licenses/<kind>/<number>
+templates.env.globals["ak"] = alaska_mod
 from app import spectrum as spectrum_mod  # noqa: E402  (FCC radio licenses: app/spectrum.py)
 app.include_router(spectrum_mod.router)                   # /spectrum, /spectrum/license/<usi>, /spectrum/licensee/<key>
 from app import sbir as sbir_mod  # noqa: E402  (SBIR and STTR awards: app/sbir.py)

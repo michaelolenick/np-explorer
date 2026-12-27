@@ -1,0 +1,20 @@
+{% set page_title = "Alaska business and professional licenses" %}
+{% set page_path = "/alaska-licenses" %}
+{% set page_description = "Every active Alaska business license and the state's professional licenses: owner, status, issue and expiry dates, linked to the state business registry." %}
+{% set robots = "noindex, follow" if q or program else none %}
+{% set nav_section = "/more" %}
+{% set scripts = ["/static/site.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Alaska business and professional licenses</h1>
+<p>{{ n_business | num }} active business licenses and {{ n_professional | num }} professional licenses, linked to <a href="/business">Alaska's business registry</a>.</p>
+<form method="get" action="/alaska-licenses"><input type="search" name="q" value="{{ q }}" placeholder="Business, owner or license number" maxlength="120"> <select name="kind" aria-label="License kind"><option value="">All licenses</option>{% for k, v in ak.KINDS.items() %}<option value="{{ k }}"{% if k == kind %} selected{% endif %}>{{ v }}s</option>{% endfor %}</select>{% if program %}<input type="hidden" name="program" value="{{ program }}">{% endif %} <button>Search</button></form>
+{% if found is not none %}
+{% if program %}<h2>{{ program }}</h2>{% endif %}
+{% if found %}{% set rows = found %}{% include "_alaska_rows.html" %}{% if found | length >= 200 %}<p class="muted">The first 200. Search a name to narrow it down.</p>{% endif %}{% else %}<p class="muted">Nothing found.</p>{% endif %}
+{% else %}
+<h2>Professional licenses by program</h2>
+<div class="scroll"><table class="sortable"><thead><tr><th>Program</th><th class="n">Licenses</th><th class="n">Active</th></tr></thead><tbody>{% for p in programs %}<tr><td><a href="/alaska-licenses?program={{ p.program | urlencode }}">{{ p.program }}</a></td><td class="n">{{ p.n | num }}</td><td class="n">{{ p.active | num }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="muted">Source: <a href="{{ ak.PAGE }}" rel="noopener">{{ ak.SOURCE }}&nbsp;&#8599;</a> (business licenses {{ files.business }}, professional licenses {{ files.professional }}). Links to registered businesses are by name.</p>
+{% endblock %}

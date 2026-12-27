@@ -30,6 +30,11 @@
 <tbody>{% for p in people %}<tr><td>{% if p.cluster_id %}<a href="/person/{{ p.cluster_id }}">{{ p.name }}</a> <span class="tag">Fuzzy</span>{% else %}{{ p.name }}{% endif %}{% if p.is_entity %} <span class="tag">Organization</span>{% endif %}</td><td>{{ p.role or "" }}</td><td>{{ p.address or "" }}</td></tr>{% endfor %}</tbody>
 </table></div>
 {% endif %}
+{% set licenses = ak.for_entity(e.state, e.entity_id) if ak is defined else [] %}
+{% if licenses %}
+<h2>Alaska licenses</h2>
+{% set rows = licenses %}{% include "_alaska_rows.html" %}
+{% endif %}
 {% if filings %}
 <h2>Filing history</h2>
 <div class="scroll"><table>

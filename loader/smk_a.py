@@ -290,6 +290,10 @@ UCMR_SQL = """
 SELECT pwsid, pwsid AS xkey, last_sample AS moddate, pwsid AS sk FROM ucmr.systems
 """
 
+AK_LICENSE_SQL = """
+SELECT kind, num, kind || ':' || num AS xkey, loaded::date AS moddate, kind || '/' || num AS sk FROM alaska.licenses WHERE kind = 'business' OR is_org
+"""
+
 FCC_SQL = """
 SELECT ekey, ekey AS xkey, last_grant AS moddate, ekey AS sk FROM fcc.licensees WHERE active > 0 OR licenses >= 3
 """
@@ -430,6 +434,8 @@ KINDS = [
          fallback="SELECT max(loaded)::date FROM nhtsa.loads"),
     Kind("water-systems", UCMR_SQL, lambda r: f"/water/system/{r[0]}", requires=("ucmr.systems",), xkind="ucmr_system",
          fallback="SELECT max(loaded)::date FROM ucmr.loads"),
+    Kind("alaska-licenses", AK_LICENSE_SQL, lambda r: f"/alaska-licenses/{r[0]}/" + quote(r[1], safe=""), requires=("alaska.licenses",), xkind="ak_license",
+         fallback="SELECT max(loaded)::date FROM alaska.licenses"),
     Kind("spectrum-licensees", FCC_SQL, lambda r: "/spectrum/licensee/" + quote(r[0], safe=""), requires=("fcc.licensees",), xkind="fcc_licensee",
          fallback="SELECT max(loaded)::date FROM fcc.loads"),
     Kind("spectrum-licenses", FCC_LICENSE_SQL, lambda r: f"/spectrum/license/{r[0]}", requires=("fcc.licenses",),

@@ -26,6 +26,7 @@ SOURCES = {
     "fcc_licensee": ("Radio licenses (FCC)", "Organization holding FCC radio licenses", lambda k: "/spectrum/licensee/" + quote(k, safe="")),
     "sbir_firm": ("SBIR and STTR awards", "Company with SBIR and STTR awards", lambda k: "/sbir/firm/" + quote(k, safe="")),
     "sam_entity": ("Federal contractor registry (SAM.gov)", "Organization registered in SAM.gov", lambda k: "/federal-contractors/" + quote(k, safe="")),
+    "ak_license": ("Alaska licenses", "Alaska business or professional license", lambda k: "/alaska-licenses/" + quote(k.partition(":")[0], safe="") + "/" + quote(k.partition(":")[2], safe="")),
     "ucmr_system": ("Drinking water testing (EPA UCMR)", "Public water system tested for PFAS and other contaminants", lambda k: "/water/system/" + quote(k, safe="")),
     "ct_sponsor": ("Clinical trials (ClinicalTrials.gov)", "Sponsor of clinical trials", lambda k: "/trials/sponsor/" + quote(k, safe="")),
     "tariff_company": ("Tariff exclusions (Section 232)", "Exclusion requester or objector", lambda k: "/tariffs/company/" + quote(k, safe="")),
@@ -86,6 +87,7 @@ SOURCES = {
 TARGETS = {
     "person": ("Person page", lambda k, n: f"/person/{k}"),
     "org": ("Nonprofit", lambda k, n: f"/org/{k}"),
+    "ak_license": ("Alaska license", lambda k, n: SOURCES["ak_license"][2](k)),
     "biz": ("Business registration", lambda k, n: "/business/" + k.split(":", 1)[0] + "/" + quote(k.split(":", 1)[1], safe="")),
     "fec_donor": ("FEC donor", lambda k, n: _donor_url(k)),
     "lda_client": ("Lobbying client", lambda k, n: f"/lobbying/client/{k}"),

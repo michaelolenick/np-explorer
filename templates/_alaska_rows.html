@@ -1,0 +1,2 @@
+<div class="scroll"><table class="sortable"><thead><tr><th>Name</th><th>Owner</th><th>License</th><th>Status</th><th>Expires</th><th>City</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td><a href="{{ ak.url(r.kind, r.num) }}">{{ r.name }}</a></td><td>{{ r.owners | join("; ") }}</td><td>{{ r.type or r.program }} {{ r.num }}</td><td>{{ r.status or "" }}</td><td>{{ r.expires or "" }}</td><td>{{ r.city or "" }}{% if r.state %}, {{ r.state }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
