@@ -63,7 +63,9 @@ DATASETS = [
     D("Federal contractors (SAM)", "SAM.gov extracts", "monthly", "new extract", "sam", newest="SELECT max(updated) FROM sam.entities", newest_days=45),
     D("Small business research (SBIR)", "sbir.gov award file", "monthly", "when the file changes", "sbir"),
     D("Foreign agents (FARA)", "Justice Department bulk files", "daily", "only the rows that differ", "fara", newest="SELECT max(registration_date) FROM fara_registrants", newest_days=35),
-    D("Regulations dockets", "Regulations.gov API", "daily", "new documents", "regulations"),
+    # Never loaded: the job exits 0 without its key, so its exit code says nothing. The key goes in .env on prod as REGULATIONS_API_KEY.
+    D("Regulations dockets (needs a free key from https://api.data.gov/signup/)", "Regulations.gov API", "daily", "new documents", None,
+      sql="SELECT max(updated) FROM regs.comment_state"),
     D("Tariff actions and rates", "Federal Register, USITC", "daily", "new notices, new rate revision", "tariff actions"),
     D("Import statistics", "Census trade API", "monthly", "new month", "tariff imports"),
     D("FERC filings", "FERC eLibrary", "daily", "new filing days", "ferc", newest="SELECT max(filed) FROM ferc.documents", newest_days=7),

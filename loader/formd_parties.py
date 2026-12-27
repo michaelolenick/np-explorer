@@ -90,21 +90,22 @@ def build(status=print) -> dict:
         conn.execute("""INSERT INTO sec_formd_parties (kind, key, name, state, name_norm, filings, last_date)
                         SELECT kind, key, name, state, name_norm, filings, last_date FROM np
                         ON CONFLICT (key) DO UPDATE SET name = excluded.name, filings = excluded.filings,
-                            last_date = excluded.last_date""")
+                            last_date = excluded.last_date
+                        WHERE (sec_formd_parties.name, sec_formd_parties.filings, sec_formd_parties.last_date)
+                              IS DISTINCT FROM (excluded.name, excluded.filings, excluded.last_date)""")
+        conn.commit()
         conn.execute("CREATE TEMP TABLE nm (accession text, seq int, key text)")
         with conn.cursor() as cur, cur.copy("COPY nm FROM STDIN") as cp:
             for r in mapping:
                 cp.write_row(r)
-        conn.execute("DROP TABLE IF EXISTS sec_formd_people_party_new")
-        conn.execute("""CREATE TABLE sec_formd_people_party_new AS
-                        SELECT nm.accession, nm.seq, p.id AS party_id FROM nm JOIN sec_formd_parties p USING (key)""")
-        conn.execute("ALTER TABLE sec_formd_people_party_new ADD PRIMARY KEY (accession, seq)")
-        conn.execute("CREATE INDEX ON sec_formd_people_party_new (party_id)")
-        db.swap_table(conn, "sec_formd_people_party")
+        # Only the rows that differ, and no table swap: swapping it and altering the parties table in one transaction deadlocked with the
+        # site's own reads (2026-12-27).
+        links = conn.execute("SELECT nm.accession, nm.seq, p.id FROM nm JOIN sec_formd_parties p USING (key)").fetchall()
+        db.write_differences(conn, "sec_formd_people_party", ["accession", "seq", "party_id"], links)
+        conn.commit()
         # A person's page on the site: the same full name (with a middle name, initial or particle, three parts or
         # more) held by exactly one person on the site, in any state. Two-part names link only filing by filing,
         # by name and state (sec_person_links).
-        conn.execute("ALTER TABLE sec_formd_parties ADD COLUMN IF NOT EXISTS cluster_id bigint")
         conn.execute("""UPDATE sec_formd_parties p SET cluster_id = u.id
                         FROM (SELECT name_norm, min(id) AS id FROM person_clusters WHERE NOT is_institution
                               AND name_norm ~ '^\\S+ \\S+ \\S+' GROUP BY 1 HAVING count(*) = 1) u
