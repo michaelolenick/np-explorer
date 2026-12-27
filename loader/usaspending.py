@@ -683,21 +683,24 @@ def summaries(status=print) -> int:
         conn.execute("ANALYZE d")
         n = conn.execute("SELECT count(*) FROM d").fetchone()[0]
         conn.commit()
-        for lo in range(1, n + 1, 5000):
+        # zip5 is matched with = or IS NULL, two passes, so both columns of the (recipient_name, zip5) indexes are used
+        same = "a.recipient_name = d.recipient_name AND d.id BETWEEN %s AND %s AND "
+        zips = (same + "d.zip5 IS NOT NULL AND a.zip5 = d.zip5", same + "d.zip5 IS NULL AND a.zip5 IS NULL")
+        for lo in range(1, n + 1, 2000):
             _gate(status)
-            p = (lo, lo + 4999)
-            pick = "FROM d WHERE d.id BETWEEN %s AND %s AND a.recipient_name = d.recipient_name AND a.zip5 IS NOT DISTINCT FROM d.zip5"
-            conn.execute("UPDATE usa_awards a SET recipient_ein = d.ein " + pick + " AND a.recipient_ein IS DISTINCT FROM d.ein", p)
-            conn.execute("""DELETE FROM usa_recipient_totals a USING d WHERE d.id BETWEEN %s AND %s
-                            AND a.recipient_name = d.recipient_name AND a.zip5 IS NOT DISTINCT FROM d.zip5""", p)
-            conn.execute("""INSERT INTO usa_recipient_totals (fiscal_year, kind, recipient_name, zip5, recipient_ein, nonprofit, state, city,
-                                                             total, n_awards, top_agency, top_award_url)
-                            SELECT fiscal_year, kind, a.recipient_name, a.zip5, min(recipient_ein), bool_or(nonprofit), min(state), min(city),
-                                   sum(obligation), count(*), mode() WITHIN GROUP (ORDER BY agency),
-                                   (array_agg(permalink ORDER BY obligation DESC NULLS LAST))[1]
-                            FROM d JOIN usa_awards a ON a.recipient_name = d.recipient_name AND a.zip5 IS NOT DISTINCT FROM d.zip5
-                            WHERE d.id BETWEEN %s AND %s GROUP BY 1, 2, 3, 4""", p)
+            p = (lo, lo + 1999)
+            for match in zips:
+                conn.execute(f"UPDATE usa_awards a SET recipient_ein = d.ein FROM d WHERE {match} AND a.recipient_ein IS DISTINCT FROM d.ein", p)
+                conn.execute(f"DELETE FROM usa_recipient_totals a USING d WHERE {match}", p)
+                conn.execute(f"""INSERT INTO usa_recipient_totals (fiscal_year, kind, recipient_name, zip5, recipient_ein, nonprofit, state, city,
+                                                                  total, n_awards, top_agency, top_award_url)
+                                SELECT fiscal_year, kind, a.recipient_name, a.zip5, min(recipient_ein), bool_or(nonprofit), min(state), min(city),
+                                       sum(obligation), count(*), mode() WITHIN GROUP (ORDER BY agency),
+                                       (array_agg(permalink ORDER BY obligation DESC NULLS LAST))[1]
+                                FROM d JOIN usa_awards a ON {match} GROUP BY 1, 2, 3, 4""", p)
             conn.commit()
+            if lo % 20000 == 1:
+                status(f"usaspending: summaries {min(lo + 1999, n):,} of {n:,} recipients ({time.time() - t0:.0f}s)")
         # the small per-year table, replaced in one transaction
         conn.execute("CREATE TEMP TABLE yt AS " + YEAR_TOTALS)
         conn.execute("DELETE FROM usa_year_totals")
