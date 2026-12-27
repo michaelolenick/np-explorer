@@ -30,3 +30,19 @@ when it has changed and write only the rows that differ.
 
 Why: owner, 2026-12-27: "this was always the rule, and it wasn't followed." The patents and trademarks updater was written in October,
 never deployed, and both sat frozen for two months while the weekly job reported "no new release".
+
+## Backups the servers cannot delete
+
+FURP keeps ransomware-proof backups in the Azure account furpvault (docs/backups.md). The servers can add a backup there and nothing else: they
+can never change or delete one, and every copy is kept at least 35 days.
+
+- Every day only what changed; every Saturday everything. Never re-dump the whole database daily.
+- Never give a server, a script or a key the right to delete, overwrite or shorten the retention of backups, and never sign a server in to Azure
+  as a person. Changes to the store are made by the owner, from their own computer.
+- A new server, database, upload folder or settings file is not finished until it is in the backup.
+- A full restore into a scratch database is tested every month and its time reported.
+- The 8:11 report names a failed or missing backup, mass file changes or deletions, unusual outbound traffic, and new SSH keys or users.
+- SSH is by key only, root cannot sign in, and security patches install themselves on both servers.
+
+Why: owner, 2026-12-27. Until then the only database backups were Azure's own 7 days, and production was signed in to Azure as the account owner, so
+whoever took over that server could have deleted the database and its backups together.

@@ -1,0 +1,6 @@
+# /etc/cron.d/np-backup on production: the code, settings and new uploads into the store this server can't delete from, and the daily look for signs
+# of a break-in, before the morning report (scripts/backup.py, scripts/security_watch.py; owner, 2026-12-27).
+SHELL=/bin/sh
+PATH=/usr/bin:/bin
+20 5 * * * michael cd /home/michael/np-explorer && set -a && . ./.env && set +a && nice -n 10 .venv/bin/python scripts/backup.py files >> /var/log/np-explorer/backup.log 2>&1
+40 6 * * * michael cd /home/michael/np-explorer && set -a && . ./.env && set +a && nice -n 10 .venv/bin/python scripts/security_watch.py >> /var/log/np-explorer/backup.log 2>&1

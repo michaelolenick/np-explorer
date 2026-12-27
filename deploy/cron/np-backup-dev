@@ -1,0 +1,9 @@
+# /etc/cron.d/np-backup on dev: the database (every table on Saturday, only what changed on other days), this server's code and settings, the daily
+# look for signs of a break-in, and a restore test on the first Sunday of the month (owner, 2026-12-27).
+SHELL=/bin/sh
+PATH=/usr/bin:/bin
+0 18 * * 6 michael cd /home/michael/np-explorer && set -a && . ./.env && set +a && flock -n /home/michael/.backup.lock nice -n 10 .venv/bin/python scripts/backup.py database --full >> /home/michael/backup.log 2>&1
+0 20 * * 0-5 michael cd /home/michael/np-explorer && set -a && . ./.env && set +a && flock -n /home/michael/.backup.lock nice -n 10 .venv/bin/python scripts/backup.py database >> /home/michael/backup.log 2>&1
+25 5 * * * michael cd /home/michael/np-explorer && set -a && . ./.env && set +a && nice -n 10 .venv/bin/python scripts/backup.py files >> /home/michael/backup.log 2>&1
+45 6 * * * michael cd /home/michael/np-explorer && set -a && . ./.env && set +a && nice -n 10 .venv/bin/python scripts/security_watch.py >> /home/michael/backup.log 2>&1
+0 8 1-7 * * michael [ "$(date +\%u)" = 7 ] && cd /home/michael/np-explorer && set -a && . ./.env && set +a && flock -n /home/michael/.restore.lock nice -n 10 .venv/bin/python scripts/restore_test.py >> /home/michael/backup.log 2>&1

@@ -364,6 +364,21 @@ def nl_usage(conn, day: date) -> dict:
             "input_tokens": r["input_tokens"], "output_tokens": r["output_tokens"], "est_cost_usd": round(cost, 2)}
 
 
+def safety_checks(conn) -> list[str]:
+    """Backups that failed or are missing, and signs of a break-in (owner, 2026-12-27). A check that can't run is a problem too."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    out = []
+    for name, check in (("backups", lambda: __import__("backup").problems()), ("security check", lambda: __import__("security_watch").report(conn)),
+                        ("restore test", lambda: __import__("restore_test").problems())):
+        try:
+            out += check()
+        except Exception as e:  # noqa: BLE001
+            conn.rollback()
+            out.append(f"the {name} could not be read: {type(e).__name__}: {str(e)[:150]}")
+    return out
+
+
 def data_loads(conn, start: datetime, until: datetime) -> dict:
     """Last night's loaders: loader_progress rows finished in [start, until), plus database totals."""
     rows = conn.execute("""SELECT kind, status, count(*) AS files, coalesce(sum(rows), 0) AS rows
@@ -394,6 +409,7 @@ def data_loads(conn, start: datetime, until: datetime) -> dict:
     except Exception:  # noqa: BLE001 - the table is created by migration 0080
         conn.rollback()
         suppressed = []
+    safety = safety_checks(conn)
     try:
         from loader import datasets
         overdue = datasets.overdue(conn)
@@ -406,7 +422,7 @@ def data_loads(conn, start: datetime, until: datetime) -> dict:
     except Exception as e:  # noqa: BLE001
         conn.rollback()
         waited, repeats = [], [f"the load queue could not be read ({type(e).__name__})"]
-    return {"overdue": overdue, "waited": waited, "repeats": repeats, "loads": [dict(r) for r in rows], "errors": [dict(r) for r in errors], "totals_estimated": totals,
+    return {"safety": safety, "overdue": overdue, "waited": waited, "repeats": repeats, "loads": [dict(r) for r in rows], "errors": [dict(r) for r in errors], "totals_estimated": totals,
             "suppressed": suppressed,
             "nightly_succeeded": ok, "nightly_last_line": last_line}
 
@@ -964,6 +980,11 @@ def render(m: dict, comp: dict, text: str | None, status: str, notes: list[str])
     again = (m.get("data") or {}).get("repeats") or []
     if again:
         head[1:1] = [f"REPEAT FAILURES ({len(again)}):", *(f"  {x}" for x in again), ""]
+    safety = (m.get("data") or {}).get("safety")
+    if safety:
+        head[1:1] = [f"BACKUPS AND SECURITY ({len(safety)}):", *(f"  {x}" for x in safety), ""]
+    elif safety is not None:
+        head.append("Backups and security: all checks passed.")
     waited = (m.get("data") or {}).get("waited") or []
     if waited:
         head += ["", f"LOADS THAT WAITED THEIR TURN ({len(waited)}):", *(f"  {x}" for x in waited)]
