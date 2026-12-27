@@ -88,7 +88,7 @@ DATASETS = [
     D("Property records", "Maricopa, Prince William, state portals", "weekly", "changed records", "property", WEEKLY),
     D("Legal entity identifiers", "GLEIF change files", "daily", "change files", "gleif"),
     D("UK charities", "Charity Commission extract", "daily", "when the extract changes", "uk charities"),
-    D("UK companies and owners", "Companies House snapshots", "monthly", "new monthly snapshot", "uk companies"),
+    D("UK companies and owners", "Companies House snapshots", "daily", "companies nightly, owners weekly, only the rows that differ", "uk companies"),
     D("UK company officers", "Companies House API", "daily", "one paced fetcher, always running", "uk officers ensure"),
     D("UK marine accidents", "MAIB on GOV.UK", "weekly", "new publications", "maib"),
     D("South African Parliament", "PMG API", "daily", "new items", "south africa", WEEKLY),
