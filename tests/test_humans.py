@@ -49,7 +49,9 @@ def test_counts_a_real_beacon(monkeypatch):
 
 def test_rejects_too_soon_no_interaction_bots_and_repeats(monkeypatch):
     fresh(monkeypatch)
-    assert not humans.accept("8.8.8.8", UA, HDR, beacon(t=1200))                       # not 5 seconds
+    assert not humans.accept("8.8.8.8", UA, HDR, beacon(t=1200))                       # left before 3 seconds
+    assert not humans.accept("8.8.8.8", UA, HDR, beacon(a="v", t=2000))
+    assert not humans.accept("8.8.8.8", "curl/8.0", HDR, beacon(a="v"))
     assert not humans.accept("8.8.8.8", UA, HDR, beacon(a="x"))                        # no recognised interaction
     assert not humans.accept("8.8.8.8", UA, HDR, beacon(a=None))
     assert not humans.accept("8.8.8.8", "curl/8.0", HDR, beacon())                     # a script
@@ -185,3 +187,12 @@ def test_cookies_give_a_stable_client_id_and_a_sliding_session(monkeypatch):
     p0 = sent[0]["events"][0]["params"]
     assert p0["page_title"] == "A page" and p0["page_referrer"] == "https://news.example.com/x" and p0["page_location"].endswith("/a")
     assert set(p0) == {"page_location", "page_title", "page_referrer", "engagement_time_msec", "session_id"} and len(sent[0]["events"]) == 1
+
+
+def test_a_page_seen_for_three_seconds_counts_without_a_click(monkeypatch):
+    """Owner, 2026-12-27: an org page read without a scroll or click never reached Google Analytics."""
+    from pathlib import Path
+    fresh(monkeypatch)
+    assert humans.accept("8.8.8.8", UA, HDR, beacon(a="v", t=3001))
+    js = (Path(__file__).resolve().parent.parent / "static" / "m.js").read_text()
+    assert "wait = 3000" in js and "visibilityState" in js and "scroll" not in js and "click" not in js

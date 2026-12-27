@@ -1,7 +1,6 @@
 (function () {
   try {
-    var t0 = Date.now(), n = 0, go = 0, busy = 0, last = 0, armed = 0;
-    var a = new Uint8Array(8);
+    var a = new Uint8Array(8), shown = 0, since = 0, n = 0, go = 0, busy = 0, timer = 0, wait = 3000;
     crypto.getRandomValues(a);
     var id = Array.prototype.map.call(a, function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
     var ref = "";
@@ -10,22 +9,27 @@
       sessionStorage.setItem("m", "1");
       ref = first ? (document.referrer ? new URL(document.referrer).hostname : "") : "-";
     } catch (x) { ref = ""; }
-    function post(k) {
-      if (go || busy || n >= 6) return;
-      n++; busy = 1; last = Date.now();
+    function total() { return shown + (since ? Date.now() - since : 0); }
+    function next() {
+      clearTimeout(timer);
+      if (go || !since || n >= 4) return;
+      timer = setTimeout(post, Math.max(0, wait - total()));
+    }
+    function post() {
+      if (go || busy || !since) return;
+      n++; busy = 1;
       fetch("/_m", { method: "POST", keepalive: true, credentials: "same-origin",
-        body: JSON.stringify({ i: id, p: location.pathname, r: ref, R: (document.referrer || "").slice(0, 300), a: k,
-                               t: Date.now() - t0, T: (document.title || "").slice(0, 120) }) })
-        .then(function (r) { busy = 0; if (r.status === 200) { go = 1; off(); } })
-        .catch(function () { busy = 0; });
+        body: JSON.stringify({ i: id, p: location.pathname, r: ref, R: (document.referrer || "").slice(0, 300), a: "v",
+                               t: total(), T: (document.title || "").slice(0, 120) }) })
+        .then(function (r) { busy = 0; if (r.status === 200) go = 1; else { wait = total() + 4000; next(); } })
+        .catch(function () { busy = 0; wait = total() + 4000; next(); });
     }
-    var ev = ["scroll", "click", "keydown", "touchstart"], code = { scroll: "s", click: "c", keydown: "k", touchstart: "t" };
-    function h(e) {
-      var k = code[e.type];
-      if (!armed) { armed = 1; [3000, 6000, 10000].forEach(function (d) { setTimeout(function () { post(k); }, d); }); }
-      if (Date.now() - last > 2000) post(k);
+    function change() {
+      if (document.visibilityState === "visible") { if (!since) since = Date.now(); }
+      else if (since) { shown += Date.now() - since; since = 0; }
+      next();
     }
-    function off() { ev.forEach(function (e) { removeEventListener(e, h, true); }); }
-    ev.forEach(function (e) { addEventListener(e, h, { capture: true, passive: true }); });
+    document.addEventListener("visibilitychange", change);
+    change();
   } catch (x) { }
 })();

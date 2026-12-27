@@ -37,11 +37,11 @@ router = APIRouter()
 _SITE = (urlsplit(SITE_URL).hostname or "").lower()
 ENABLED = analytics.ENABLED and _SITE in ("furp.org", "www.furp.org")
 FLUSH_EVERY = 10            # seconds
-MIN_MS = 4500               # the page was open at least ~5 s (the script waits 5 s; a little slack for timer jitter)
+MIN_MS = 2900               # the page was visible at least 3 s (owner, 2026-12-27; no click or scroll needed), a little slack for timer jitter
 MAX_MS = 24 * 3600 * 1000
 PER_VISITOR_PER_MIN = 120   # signals per hash per minute
 MAX_KEYS = 30000            # buffered distinct (day, kind, key) counters per process: a hostile spray of paths cannot grow it
-ACTS = {"s", "c", "k", "t"}
+ACTS = {"v", "s", "c", "k", "t"}     # v = visible; the others come from pages cached before 2026-12-27, which waited for a scroll, click, key or touch
 CID_COOKIE, SID_COOKIE, SESSION_SECONDS = "_fc", "_fs", 1800
 _CID = re.compile(r"^[0-9a-f]{24}$")
 _HEX = re.compile(r"^[0-9a-f]{8,32}$")
@@ -420,7 +420,7 @@ def email_text(conn, link: str = "https://furp.org/admin#visitors") -> tuple[str
     body = f"""{summary}.
 
 SUMMARY for {day:%A %Y-%m-%d} (UTC day)
-  Verified humans (page open 5+ s and a scroll/click/key): {_fmt(r['humans'])}{ratio}
+  Verified humans (JavaScript ran, page visible 3+ s): {_fmt(r['humans'])}{ratio}
   Human page views: {_fmt(r['pageviews'])}
   Cloudflare likely-human visits (proxy, Free plan has no bot score): {_fmt(r['cf_likely_human'])}
   Cloudflare unique IPs, all traffic: {_fmt(r['cf_uniques'])}   requests: {_fmt(r['cf_requests'])}
