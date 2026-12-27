@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import db, report, sms, traffic_report  # noqa: E402
+from app import db, load_why, report, sms, traffic_report  # noqa: E402
 
 def _script(name: str):
     spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
@@ -27,6 +27,7 @@ def _script(name: str):
 
 
 watch = _script("search_watch")
+watch_loads = _script("health")
 
 
 NAMES = {"sam": "federal contractor registry (SAM)", "uk companies": "UK companies", "sbir": "SBIR awards"}
@@ -59,18 +60,23 @@ def plain_stuck(body: str, notes: dict, day_of_check: dt.date) -> list[str]:
             if note.startswith("false alarm"):
                 false.append(f"{label}: {note}")
             else:
-                out.append(f"{label} {word} {nights} night{'' if nights == '1' else 's'}, {note}")
+                own = re.search(rf"(?:^|[;:] ){re.escape(key)} failed \(exit.*?(?=; [a-z][\w /+.&-]* failed \(exit|$)", rest) if loads else None
+                reason = load_why.known(own[0] if own else rest)
+                out.append(f"{label} {word} {nights} night{'' if nights == '1' else 's'}, {reason + ', ' if reason else ''}{note}")
     return list(dict.fromkeys(out)) + false          # what is really broken comes first
 
 
 def failed_tonight(checks: list, said: list[str]) -> list[str]:
     """Loads that failed in the run that began at 01:30 today, from its own log: the site check only reads it tonight at 23:00."""
-    out = []
+    items = []
     for c in checks:
-        name = c.what.removeprefix("Nightly load: ")
-        if not c.ok and c.key.startswith("load ") and not any(NAMES.get(name, name) in s for s in said):
-            out.append(f"{NAMES.get(name, name)} load failed last night, tell Claude")
-    return out
+        if c.ok or not c.key.startswith("load "):
+            continue
+        name, reason = watch_loads.reason_of(c)
+        label = NAMES.get(name, name)
+        if not any(label in s for s in said):
+            items.append((label, reason))
+    return load_why.grouped(items)
 
 
 def search_counts(conn, start, end) -> tuple[int, int]:
@@ -122,7 +128,7 @@ def build() -> str:
                               WHERE topic = 'Site check' AND created > now() - interval '26 hours' AND body LIKE '%Checked: %'
                               ORDER BY created DESC LIMIT 1""").fetchone()
         stuck = plain_stuck(row["body"], json.loads(NOTES.read_text()) if NOTES.exists() else {}, row["d"]) if row else []
-        stuck += failed_tonight(_script("health").check_loads(), stuck)
+        stuck += failed_tonight(watch_loads.check_loads(), stuck)
         stuck += names_email(conn)
     left = watch.key_remaining()
     p, m = cur["people"], cur["mcp"]

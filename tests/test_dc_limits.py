@@ -36,6 +36,6 @@ def test_nginx_wiring():
     lim = (ROOT / "deploy/nginx/np-limits.conf").read_text()
     assert site.count("zone=np_dc_ip") == 5 and site.count("zone=np_dc_asn") == 5     # person/org, dataset pages, search, the front page snapshot, everything else
     assert "limit_req_zone $np_crawl_key zone=np_crawl:1m rate=60r/m;" in lim
-    assert "rate=10r/m" in lim and "(?!own$)" in lim and "$np_crawler|$np_dc_asn" in lim      # verified crawlers and our servers skip it
+    assert "rate=10r/m" in lim and "(?!own$)" in lim and "$np_known_bot|$np_dc_asn" in lim      # verified crawlers and our servers skip it
     assert "location = /static/ga.js" in site and "np-dc-limited.log" in site
     assert "np-dc-ignore-429" in (ROOT / "deploy/fail2ban/jail.d/np-explorer.conf").read_text()

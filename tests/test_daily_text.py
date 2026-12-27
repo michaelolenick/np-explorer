@@ -38,6 +38,7 @@ def test_a_stalled_loader_is_named_with_its_nights():
     say = lambda n, rest: d.plain_stuck("1 STUCK\n\n" + line.format(n, rest), {}, dt.date(2026, 12, 24))      # noqa: E731
     assert say(3, "Nightly load: State utility commission dockets: puc failed (exit 1): TX error: HTTP 500")[0].startswith(
         "State utility commission dockets stalled 3 nights, ")
+    assert "the source site was down (HTTP 500)" in say(3, "Nightly load: State utility commission dockets: puc failed (exit 1): TX error: HTTP 500")[0]
     assert say(1, "State utility commission dockets: stalled 4 nights: TX")[0].startswith("State utility commission dockets stalled 4 nights, ")
     out = say(3, "Raw file archive uploads: 31 uploads failed (puc_tx), the last: puc_tx/2026-12-23/exportdockets-2026.xlsx: refused")
     assert out[0].startswith("Raw file archive uploads failing 3 nights, ") and "puc_ " not in out[0]

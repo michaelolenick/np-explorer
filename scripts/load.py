@@ -109,6 +109,38 @@ def cmd_parse(status, year: int, loader) -> int:
     return new
 
 
+# How long a command waits for another loader to finish before giving up with exit 3 (seconds). Every Sunday at 03:00 the funders job holds
+# the lock for about an hour; the nightly's board rebuilds of that hour used to fail on the spot (10 on December 20, 7 on December 27).
+# The others keep giving up at once: their callers retry (scripts/nightly.sh, scripts/deferred_boards.py).
+LOCK_WAIT = {"boards": 3 * 3600, "funders": 3 * 3600, "colleges": 3 * 3600}
+
+
+def take_lock(path: Path, who: str, wait: float, sleep=time.sleep, clock=time.monotonic):
+    """The loader lock (keep the returned file open), or None when another loader still holds it after `wait` seconds."""
+    lock = open(path, "a+")                       # never truncated here: the holder's name is in it
+    end, said = clock() + wait, False
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            lock.seek(0)
+            holder = lock.read(200).strip() or "unknown"
+            if clock() >= end:
+                print(f"another loader is already running: {holder} (lock held on {path})", file=sys.stderr)
+                lock.close()
+                return None
+            if not said:
+                print(f"waiting up to {wait / 60:.0f} min for another loader to finish: {holder}", flush=True)
+                said = True
+            sleep(15)
+    lock.seek(0)
+    lock.truncate()
+    lock.write(who)
+    lock.flush()
+    return lock
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["bmf", "index", "fetch", "parse", "cluster", "sitemap", "all",
@@ -126,11 +158,8 @@ def main() -> int:
         ap.error(f"{args.command} needs a YEAR")
 
     RAW_DIR.mkdir(parents=True, exist_ok=True)
-    lock = open(RAW_DIR / ".loader.lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        print("another loader is already running (lock held on /data/raw/.loader.lock)", file=sys.stderr)
+    lock = take_lock(RAW_DIR / ".loader.lock", " ".join(sys.argv[1:])[:80], LOCK_WAIT.get(args.command, 0))
+    if lock is None:
         return 3
 
     status = Status()

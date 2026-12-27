@@ -11,6 +11,9 @@ nginx's np-limits.conf includes the file in a geo block ($np_crawler): those add
 to be a search bot (user agent) from any other address is treated as a scraper (np_fakebot zone). Run as root daily by /etc/cron.d/np-crawlers;
 reloads nginx only when the list changed and the config tests clean. Standard library only.
 
+It also writes /etc/nginx/np-openai.conf ($np_openai): the addresses OpenAI publishes for ChatGPT-User, a person's ChatGPT opening a page (owner,
+2026-12-27). Those skip only the data-center limits. The two lists are independent: a source that is down leaves its own list as it was.
+
 Usage: sudo python3 scripts/update_crawler_ips.py
 """
 
@@ -32,12 +35,14 @@ SOURCES = {   # name: (url, required)
 RDNS = {"DuckDuckBot": (re.compile(r"duckduckbot", re.I), (".duckduckgo.com",)),
         "Applebot": (re.compile(r"applebot", re.I), (".applebot.apple.com",))}
 DEST = Path("/etc/nginx/np-crawlers.conf")
+OPENAI = "https://openai.com/chatgpt-user.json"
+OPENAI_DEST = Path("/etc/nginx/np-openai.conf")
 BOTLOG = Path("/var/log/nginx/np-bots-other.log")
 UA = "np-explorer/1.0 (+https://furp.org; crawler IP list refresh)"
 
 
-def ranges(url: str) -> list[str]:
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+def ranges(url: str, ua: str = UA) -> list[str]:
+    req = urllib.request.Request(url, headers={"User-Agent": ua})
     with urllib.request.urlopen(req, timeout=60) as r:
         data = json.load(r)
     out = []
@@ -93,7 +98,29 @@ def old_section(old: str | None, name: str) -> list[str]:
     return out
 
 
+def openai_list() -> str | None:
+    """The file for OpenAI's published ChatGPT-User ranges, or None (keep the current one) when the source is down, empty or absurdly wide."""
+    try:
+        nets = sorted(set(ranges(OPENAI, "ip-list-refresh/1.0")))
+        if not nets:
+            raise ValueError("no prefixes")
+        wide = [n for n in nets if ipaddress.ip_network(n).prefixlen < (16 if ":" not in n else 32)]
+        if wide:
+            raise ValueError(f"ranges too wide: {wide[:3]}")
+    except Exception as e:  # noqa: BLE001 - keep the current list
+        print(f"ChatGPT-User: could not use {OPENAI}: {e}; keeping {OPENAI_DEST}", file=sys.stderr)
+        return None
+    return (f"# Written by scripts/update_crawler_ips.py; do not edit by hand.\n# ChatGPT-User: {OPENAI} ({len(nets)} ranges)\n"
+            + "".join(f"{n} 1;\n" for n in nets))
+
+
 def main() -> int:
+    rc = search_engines()
+    new = openai_list()
+    return max(rc, 1 if new is None else install(OPENAI_DEST, new))
+
+
+def search_engines() -> int:
     old = DEST.read_text() if DEST.exists() else None
     lines = ["# Written by scripts/update_crawler_ips.py; do not edit by hand.\n"]
     for name, (url, required) in SOURCES.items():
@@ -115,21 +142,26 @@ def main() -> int:
             extra = rdns_verified(name, [ipaddress.ip_network(n) for n in nets])
         lines.append(f"# {name}: {url} ({len(nets)} ranges{', +%d by reverse DNS' % len(extra) if extra else ''})\n")
         lines += [f"{n} 1;\n" for n in sorted(set(nets) | set(extra))]
-    new = "".join(lines)
+    return install(DEST, "".join(lines))
+
+
+def install(dest: Path, new: str) -> int:
+    """Write the list if it changed and reload nginx; the old list goes back if nginx refuses the new one."""
+    old = dest.read_text() if dest.exists() else None
     if new == old:
-        print(f"unchanged: {DEST}")
+        print(f"unchanged: {dest}")
         return 0
-    backup = DEST.with_suffix(".conf.bak")
+    backup = dest.with_suffix(".conf.bak")
     if old is not None:
         backup.write_text(old)
-    DEST.write_text(new)
+    dest.write_text(new)
     if subprocess.run(["nginx", "-t"], capture_output=True).returncode != 0:
         if old is not None:
-            DEST.write_text(old)
+            dest.write_text(old)
         print("nginx -t failed with the new list; restored the old one", file=sys.stderr)
         return 1
     subprocess.run(["systemctl", "reload", "nginx"], check=True)
-    print(f"wrote {DEST}: {new.count(' 1;')} ranges; nginx reloaded")
+    print(f"wrote {dest}: {new.count(' 1;')} ranges; nginx reloaded")
     return 0
 
 

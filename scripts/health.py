@@ -797,9 +797,18 @@ def plan(checks: list[Check]) -> list[Check]:
 def text_failed(bad: list[Check]) -> bool:
     """One short text naming every failed load; the same set is not texted twice in 20 hours."""
     from app import emergency
-    names = [c.what.removeprefix("Nightly load: ") for c in bad]
-    return emergency.text("loads " + "|".join(sorted(c.key for c in bad)), f"nightly load failed tonight: {', '.join(names)[:150]}. "
-                          f"{bad[0].detail[-90:]} Tell Claude.", hours=20)
+    from app.load_why import grouped
+    said = "; ".join(grouped([reason_of(c) for c in bad])).replace("failed last night", "failed tonight")
+    return emergency.text("loads " + "|".join(sorted(c.key for c in bad)), f"{said[:270]}. Tell Claude.", hours=20)
+
+
+def reason_of(c: Check) -> tuple[str, str]:
+    """(whose load, why it failed in a few words)."""
+    from app.load_why import name_of, why
+    name = c.what.removeprefix("Nightly load: ")
+    if c.key.startswith("load other"):
+        name = name_of(c.detail) or name
+    return name, why(c.detail)
 
 
 def loads_only(log_path: Path | None = None) -> int:

@@ -55,8 +55,49 @@ def test_texted_the_first_night_by_name(tmp_path, monkeypatch):
 
 def test_the_morning_text_has_last_nights_failures(tmp_path):
     _, bad = _bad(tmp_path, RUN)
-    assert daily.failed_tonight(bad, []) == ["cms care compare load failed last night, tell Claude"]
+    assert daily.failed_tonight(bad, []) == [
+        "cms care compare failed last night: a leaderboard still uses the table being replaced"]
     assert daily.failed_tonight(bad, ["cms care compare stalled 1 night, x"]) == []
+
+
+def test_the_reason_is_said_in_a_few_words(tmp_path):
+    """2026-12-27: seven leaderboards and Alaska's refusal read as eight mysteries, each "tell Claude"."""
+    lock = "another loader is already running: funders (lock held on /data/raw/.loader.lock)\n"
+    run = "=== nightly run x ===\n" + "".join(f"{lock}{n} boards failed (exit 3): {lock}" for n in ("device", "trials", "sam")) + (
+        "business registry ak: ak download failed: https://x.gov/a.CSV: curl exit 0, HTTP 401  (https://x.gov/a.CSV); loading the file already on disk\n")
+    _, bad = _bad(tmp_path, run)
+    assert daily.failed_tonight(bad, []) == [
+        "3 loads (device boards, trials boards, sam boards) failed last night: another load was running and it did not get its turn",
+        "business registry ak failed last night: the source site refused us (HTTP 401)"]
+
+
+def test_reasons():
+    from app.load_why import why
+    for detail, words in {
+            "x failed (exit 1): urllib.error.HTTPError: HTTP Error 503: Service Unavailable": "the source site was down (HTTP 503)",
+            "x failed (exit 1): requests.HTTPError: 404 Client Error: Not Found for url": "the source file moved (HTTP 404)",
+            "x failed (exit 137): ": "the server ran out of memory",
+            "x failed (exit 1): psycopg.OperationalError: FATAL: sorry, too many clients already": "no free database connection",
+            "x failed (exit 1): OSError: [Errno 28] No space left on device": "the disk was full",
+            "x failed (exit 1): ValueError: odd thing": "error: ValueError: odd thing",
+            "x failed (exit 4): ": "stopped with code 4 and no message"}.items():
+        assert why(detail) == words, detail
+
+
+def test_boards_wait_for_the_other_loader(tmp_path):
+    """The Sunday funders job held the lock and every board rebuild of that hour gave up at once (December 20 and 27)."""
+    load, path, now = _load("load"), tmp_path / "lock", [0.0]
+    held = load.take_lock(path, "funders", 0)
+    assert held and path.read_text() == "funders"
+
+    def sleep(s):
+        now[0] += s
+        if now[0] > 100:
+            held.close()
+    got = load.take_lock(path, "boards", 3600, sleep=sleep, clock=lambda: now[0])
+    assert got and 100 < now[0] < 200 and path.read_text() == "boards"
+    assert load.take_lock(path, "other", 0) is None and path.read_text() == "boards"
+    assert all(load.LOCK_WAIT[c] >= 3600 for c in ("boards", "funders", "colleges")) and "nightly" not in load.LOCK_WAIT
 
 
 def test_the_check_runs_before_anything_that_waits_for_the_evening():
