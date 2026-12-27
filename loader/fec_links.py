@@ -33,7 +33,11 @@ GENERIC = ["retired", "self employed", "self", "none", "n a", "na", "not employe
 
 
 def ensure_function(conn) -> None:
-    conn.execute(NAME_CORE_SQL)
+    """np_name_core, written only when it isn't already the one above: two jobs replacing it at once made one of them fail (2026-12-27)."""
+    held = conn.execute("SELECT prosrc FROM pg_proc WHERE proname = 'np_name_core'").fetchall()
+    body = NAME_CORE_SQL.split("$$")[1]
+    if [next(iter(r.values())) if isinstance(r, dict) else r[0] for r in held] != [body]:
+        conn.execute(NAME_CORE_SQL)
 
 
 def build_keys(status=print) -> int:
