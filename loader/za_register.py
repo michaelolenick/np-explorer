@@ -9,6 +9,7 @@ plus initials only when that is unique; the rest wait in za.register_unmatched.
 
     python -m loader.za_register run [--editions 2026,2025,2024]
     python -m loader.za_register status
+update() (run monthly by `python -m loader.za_pmg update`) loads an edition only when the register page links a new PDF.
 """
 from __future__ import annotations
 
@@ -202,6 +203,40 @@ def run(editions: list[str]) -> None:
                          (year, label, member, v["key"], party, v["pid"], sec, SECTIONS[sec], rn, text, json.dumps(cols), ent, ent_norm(ent), url))
         conn.commit()
         print(f"{year}: {len(members)} members, {len(rows)} entries, {sum(1 for v in members.values() if v['pid'])} tied to PMG members", flush=True)
+
+
+PAGE = "https://pmg.org.za/page/Register%20of%20Members"
+PDF_RX = re.compile(r"""https?://static\.pmg\.org\.za/[^"'<> ]*[Rr]egister[^"'<> ]*?[Mm]embers[^"'<> ]*?\.pdf""")
+
+
+def new_editions(html: str, known: set[str]) -> dict[str, tuple[str, str]]:
+    """{year: (label, url)} for register PDFs on the page that are newer than every edition held. known: years held or listed."""
+    out = {}
+    for url in PDF_RX.findall(html):
+        y = re.findall(r"(20\d\d)", url.rsplit("/", 1)[-1])
+        if not y or not known or y[-1] <= max(known):
+            continue
+        name = url.rsplit("/", 1)[-1][:-4]
+        month = re.search(r"(january|february|march|april|may|june|july|august|september|october|november|december)", name, re.I)
+        out[y[-1]] = (f"{month.group(1).title()} {y[-1]}" if month else y[-1], url)
+    return out
+
+
+def update(conn) -> int:
+    """Look for a newer edition on PMG's register page and load it. Returns the number of entries loaded."""
+    r = polite.get(PAGE, timeout=60)
+    r.raise_for_status()
+    held = {e for (e,) in conn.execute("SELECT DISTINCT edition FROM za.register_members").fetchall()}
+    conn.commit()
+    if not PDF_RX.search(r.text):
+        raise RuntimeError("za_register: no register PDF links found on the PMG page (page changed?)")
+    found = new_editions(r.text, held | set(EDITIONS))
+    if not found:
+        print("za_register: no new edition", flush=True)
+        return 0
+    EDITIONS.update(found)
+    run(sorted(found))
+    return conn.execute("SELECT count(*) FROM za.register_entries WHERE edition = ANY(%s)", (list(found),)).fetchone()[0]
 
 
 def status() -> None:

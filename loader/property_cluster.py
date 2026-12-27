@@ -26,7 +26,6 @@ CREATE TABLE IF NOT EXISTS property.llc_clusters (cluster_id text NOT NULL, memb
 CREATE INDEX IF NOT EXISTS property_cl_member ON property.llc_clusters (member_norm);
 CREATE TABLE IF NOT EXISTS property.cluster_summary (cluster_id text PRIMARY KEY, label text, n_llcs integer, deals integer, parcels integer, price numeric, acres numeric,
     first_sale date, last_sale date, counties text[], parent text, parent_url text, computed timestamptz DEFAULT now());
-DROP VIEW IF EXISTS property.deals;
 CREATE MATERIALIZED VIEW IF NOT EXISTS property.deals AS
   SELECT source, county, state, deed_no, sale_date, grantee_norm, max(grantee) AS grantee, max(grantee_kind) AS grantee_kind, max(grantor) AS grantor, max(grantor_norm) AS grantor_norm,
          max(price) AS price, count(*) AS parcels, min(ptype) AS ptype, min(site_city) AS city, sum(acres) AS acres, min(source_url) AS source_url
@@ -51,12 +50,24 @@ class DSU:
             self.p[max(ra, rb)] = min(ra, rb)
 
 
+DEALS_KEY = "source, county, state, deed_no, sale_date, grantee_norm"
+
+
+def refresh_deals(conn):
+    """Refresh in place without blocking readers (needs one unique index, made once)."""
+    conn.execute("SET lock_timeout = '10s'")
+    conn.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS property_deals_uq ON property.deals ({DEALS_KEY})")
+    conn.execute("REFRESH MATERIALIZED VIEW CONCURRENTLY property.deals")
+    conn.execute("SET lock_timeout = 0")
+
+
 def run():
     conn = db.connect()
+    conn.execute("SET lock_timeout = '10s'")
     for s in (DDL, ENTITY_DDL, EXTRA):
         conn.execute(s)
     conn.commit()
-    conn.execute("REFRESH MATERIALIZED VIEW property.deals")
+    refresh_deals(conn)
     conn.commit()
     keys = defaultdict(set)          # (via, addrkey) -> {llc_norm}
     for name, addr in conn.execute("SELECT DISTINCT grantee_norm, grantee_addr FROM property.transfers WHERE grantee_kind='llc' AND grantee_addr <> ''"):
@@ -67,6 +78,7 @@ def run():
         if pa and len(pa) > 8: keys[("principal_addr", pa)].add(name)
         if aa and len(aa) > 8: keys[("agent_addr", aa)].add(name)
         if ag and len(ag) > 5: keys[("agent_name", ag)].add(name)
+    conn.commit()           # nothing held open while the clusters are worked out
     dsu = DSU()
     link = {}
     for (via, k), names in keys.items():
@@ -85,20 +97,26 @@ def run():
             continue
         cid = hashlib.sha1(min(ms).encode()).hexdigest()[:12]
         rows += [(cid, m, link[m][0], link[m][1]) for m in ms]
-    with conn.cursor() as cur:
-        cur.execute("TRUNCATE property.llc_clusters")
-        db.copy_rows(cur, "property.llc_clusters", ["cluster_id", "member_norm", "via", "key"], rows)
-        cur.execute("TRUNCATE property.cluster_summary")
-        cur.execute("""
-        INSERT INTO property.cluster_summary (cluster_id, label, n_llcs, deals, parcels, price, acres, first_sale, last_sale, counties, parent, parent_url)
+    # in place: only rows that differ are written, readers never see an empty table
+    db.write_differences(conn, "property.llc_clusters", ["cluster_id", "member_norm", "via", "key"], rows, least=0.5)
+    cols = "cluster_id, label, n_llcs, deals, parcels, price, acres, first_sale, last_sale, counties, parent, parent_url"
+    conn.execute(f"CREATE TEMP TABLE _cs AS SELECT {cols} FROM property.cluster_summary WITH NO DATA")
+    conn.execute(f"""
+        INSERT INTO _cs ({cols})
         SELECT c.cluster_id,
-               (array_agg(c.key ORDER BY length(c.key)))[1],
+               (array_agg(c.key ORDER BY length(c.key), c.key))[1],
                count(DISTINCT c.member_norm), count(d.deed_no), coalesce(sum(d.parcels),0), sum(d.price), sum(d.acres),
-               min(d.sale_date), max(d.sale_date), array_agg(DISTINCT d.county) FILTER (WHERE d.county IS NOT NULL),
+               min(d.sale_date), max(d.sale_date), array_agg(DISTINCT d.county ORDER BY d.county) FILTER (WHERE d.county IS NOT NULL),
                (SELECT p.parent FROM property.parent_links p WHERE p.cluster_id = c.cluster_id OR p.llc_norm IN (SELECT member_norm FROM property.llc_clusters x WHERE x.cluster_id = c.cluster_id) LIMIT 1),
                (SELECT p.evidence_url FROM property.parent_links p WHERE p.cluster_id = c.cluster_id OR p.llc_norm IN (SELECT member_norm FROM property.llc_clusters x WHERE x.cluster_id = c.cluster_id) LIMIT 1)
         FROM property.llc_clusters c LEFT JOIN property.deals d ON d.grantee_norm = c.member_norm
         GROUP BY c.cluster_id""")
+    rest = [c.strip() for c in cols.split(",")][1:]
+    conn.execute("DELETE FROM property.cluster_summary t WHERE NOT EXISTS (SELECT 1 FROM _cs n WHERE n.cluster_id = t.cluster_id)")
+    conn.execute(f"""INSERT INTO property.cluster_summary ({cols}) SELECT {cols} FROM _cs
+        ON CONFLICT (cluster_id) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in rest)}, computed = now()
+        WHERE ({', '.join('property.cluster_summary.' + c for c in rest)}) IS DISTINCT FROM ({', '.join('excluded.' + c for c in rest)})""")
+    conn.execute("DROP TABLE _cs")
     conn.commit()
     print(f"{len(rows):,} LLC memberships in {len({r[0] for r in rows}):,} clusters; {sum(1 for k, v in keys.items() if len(v) > MAX_PER_KEY):,} keys skipped as commercial agents")
 

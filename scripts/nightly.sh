@@ -125,17 +125,9 @@ src "minnesota registry" .venv/bin/python -m loader.minnesota_registry --if-new
 src "suppression sweep" .venv/bin/python -m loader.suppression sweep
 # FARA registrations (loader/fara.py): the Justice Department's three bulk files (a few MB, updated daily), then links.
 src "fara" .venv/bin/python -m loader.fara
-# Form 5500 (loader/form5500.py): DOL republishes the yearly files around the 1st of each month; on the 3rd, download
-# any changed file, reload, rebuild the sponsor table and the registry supplement.
-[ "$(date -u +%d)" = 03 ] && { src "form5500" .venv/bin/python -m loader.form5500 download load summarize supplement; }
-# Form 5500 detail (loader/form5500_detail.py, owner 2026-12-16): plan financials, Schedule C service providers and fees, plan
-# size, from the same DOL files; the same day, after the names load.
-[ "$(date -u +%d)" = 03 ] && { src "form5500 detail" .venv/bin/python -m loader.form5500_detail download load summarize; }
 # FDIC BankFind (loader/fdic.py, owner 2026-12-16): the public API; one nightly update of what changed (banks, branches, failures, the quarterly
 # financials and the Summary of Deposits; the Call Report data appears about six weeks after quarter end).
 src "fdic" .venv/bin/python -m loader.fdic update
-# State and city payroll (loader/gov_payroll.py): on the 6th, refetch every source and rebuild the payroll tables.
-[ "$(date -u +%d)" = 06 ] && { src "gov payroll all" .venv/bin/python -m loader.gov_payroll all && src "gov payroll finish" .venv/bin/python -m loader.gov_payroll finish; }
 # UK companies (loader/uk_companies.py, owner 2026-11-14): Companies House's monthly Free Company Data snapshot and PSC snapshot. One
 # page listing check a night; when a new snapshot is published: reload, summaries, cross-references; then the UK company boards
 # (exit 10 = changed, 0 = unchanged). NP_NOW=1: the night already is the quiet window.
@@ -193,6 +185,22 @@ src "tariff links" .venv/bin/python -m loader.tariff link
 # (county unemployment arrives monthly), then fred.area_latest, fred.county_trend and the FRED boards. Needs FRED_API_KEY in .env.
 src "fred refresh" .venv/bin/python -m loader.fred refresh
 src "suppression sweep" .venv/bin/python -m loader.suppression sweep
+# Form 5500 retirement and health plans with their financials and fees (loader/form5500.py): the Labor Department's files, only the filings that changed.
+src "form5500" .venv/bin/python -m loader.form5500 update && src "plan boards" .venv/bin/python scripts/load.py boards --only f5500-most-plans,f5500-biggest-plans,f5500-admin-costs,f5500-top-providers,f5500-widest-providers,f5500-nonprofit-plans,f5500-gone-quiet,f5500-federal-awards,f5500-lobbying,ipo-benefit-plans
+# State and city payroll (loader/gov_payroll.py): only the sources that published, only the rows that differ.
+src "gov payroll" .venv/bin/python -m loader.gov_payroll update && src "pay boards" .venv/bin/python scripts/load.py boards --only uni-top-paid,uni-athletics,coaches,uni-admin-faculty,uni-pay-jump,schools
+# The datasets that had no schedule until 2026-12-27 (owner: keep every dataset up to date). Each asks its source what is new first; the ones whose
+# source moves slowly look weekly by themselves and answer "nothing new" (exit 9) in between.
+src "sellers" .venv/bin/python -m loader.sellers update
+src "maib" .venv/bin/python -m loader.maib update
+src "south africa" .venv/bin/python -m loader.za_pmg update
+src "property" .venv/bin/python -m loader.property_registry update
+src "open payments" .venv/bin/python -m loader.openpayments update
+src "school districts" .venv/bin/python -m loader.k12 update
+src "college data" .venv/bin/python -m loader.cohort_default update && src "school boards" .venv/bin/python scripts/load.py boards --only schools
+src "tuition" .venv/bin/python -m loader.tuition update
+src "geography" .venv/bin/python -m loader.geo update
+src "wikipedia" .venv/bin/python -m loader.wikipedia update && src "wikipedia boards" .venv/bin/python scripts/load.py boards --only wikipedia-nonprofit-leaders,wikipedia-notable-boards,wikipedia-big-nonprofits
 # Yesterday's bot traffic that passed as human (scripts/reclass_bots.py), before the 07:00 report reads the day.
 src "reclass bots" .venv/bin/python scripts/reclass_bots.py --days 1
 # End-to-end email signup with real delivery (scripts/signup_e2e.py): a failure, or no run, is an urgent STUCK line in the daily report (owner, 2026-11-28).

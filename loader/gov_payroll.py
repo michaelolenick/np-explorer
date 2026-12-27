@@ -18,22 +18,31 @@ Virginia, Oregon, San Diego) or no file at all.
 Usage: .venv/bin/python -m loader.gov_payroll [KEY ...] | all | finish
   KEY ...   fetch and stage those sources (replacing their rows)
   all       every source
-  finish    rebuild payroll_rows, person-years, labels and links (scripts/load.py colleges --only labels,payroll,summary,links)
+  finish [KEY ...]  copy staged rows into payroll_rows, person-years, source totals and links (only rows that differ)
+  update [KEY ...]   NIGHTLY: only sources (or years) whose file changed, writing only the rows that differ (exit 9: nothing new)
+
+update asks each publisher what version it has (Socrata rowsUpdatedAt, ETag or Last-Modified; a hash where there is neither, weekly),
+compares it with unipay.gov_payroll_checks (never with files on this disk), and runs finish for the sources whose rows changed.
+One source failing does not stop the others (exit 1 at the end).
 """
 
 from __future__ import annotations
 
 import csv
+import dataclasses
 import datetime as dt
+import hashlib
 import io
 import json
 import re
 import sys
 import tarfile
+import time
 import urllib.parse
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass, field
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Callable
 
@@ -100,13 +109,20 @@ class Source:
 
 # --- fetching ---------------------------------------------------------------------------------------------------
 
+FRESH = False
+
+
 class _Deferred(Exception):
     """A big download was put off to the quiet hours: nothing new this run for this source (its staged rows are left as they are)."""
 
 
 def _file(url: str, dest: Path, status=print) -> bytes:
     """A named public file through loader.fetch (conditional, archived, paced, off-peak); the dest name is the archive key."""
-    r = fetch.download(url, dest, source="gov_payroll", timeout=900, status=status)
+    if FRESH:          # nightly update: the publisher's current file, never a copy left on this disk
+        dest = dest.parent / "new" / dest.name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.unlink(missing_ok=True)
+    r = fetch.download(url, dest, source="gov_payroll", timeout=900, status=status, force=FRESH)
     if r.deferred or r.path is None:
         raise _Deferred(url)
     return Path(r.path).read_bytes()
@@ -510,7 +526,8 @@ SOURCES = [
            ("get", "https://dms-media.ccplatform.net/api/search_salaries?format=csv"), p_fl),
     Source("gov_nv", "NV", "Nevada state payroll (Open Payroll)", "Nevada State Controller (Open Payroll)",
            "Pay transactions summed per person, department and title in the fiscal year", "https://nevada.payroll.socrata.com/",
-           ("years", [(y, f"https://nevada-prod.payroll.socrata.com/api/dataset_download?year={y}") for y in (2024, 2025, 2026)]), p_nv, agg="sum"),
+           # the publisher ignores ?year= and every answer holds all the years: ONE file (three copies tripled pay until 2026-12-27)
+           ("get", "https://nevada-prod.payroll.socrata.com/api/dataset_download?year=2026"), p_nv, agg="sum"),
     Source("gov_phila", "PA", "City of Philadelphia employee earnings", "City of Philadelphia Office of Human Resources (OpenDataPhilly)",
            "Quarterly gross pay summed by calendar year", "https://opendataphilly.org/datasets/employee-earnings/",
            ("get", "https://phl.carto.com/api/v2/sql?q=SELECT+*+FROM+employee_earnings&filename=employee_earnings&format=csv&skipfields=cartodb_id,the_geom,the_geom_webmercator"),
@@ -615,32 +632,145 @@ def stage(keys: list[str], status=print) -> dict:
     return out
 
 
-def finish(status=print) -> None:
-    """Copy the staging rows into the site's payroll tables and rebuild labels, summaries and links."""
-    import subprocess
-    from app.config import ROOT
-    subprocess.run([str(ROOT / ".venv/bin/python"), str(ROOT / "scripts/load.py"), "colleges", "--only", "labels,payroll,summary,links"],
-                   check=True)
+def finish(keys: list[str] | None = None, status=print) -> None:
+    """Copy the changed sources' staged rows into the site's payroll tables, writing only the rows that differ
+    (never a TRUNCATE or swap): payroll_rows (same id as the staged row), person-years, source totals and links."""
+    from loader import colleges
+    from loader.openpayments import same_rows  # noqa: F401  (kept for source_years)
+    keys = keys or [s.key for s in SOURCES]
     with db.connect() as conn:
-        conn.execute("SET statement_timeout = 0")
-        conn.execute("CREATE INDEX IF NOT EXISTS payroll_person_years_norm ON payroll_person_years (name_norm text_pattern_ops)")
-        conn.execute("CREATE INDEX IF NOT EXISTS payroll_person_years_src ON payroll_person_years (source_key, fiscal_year, total_pay DESC)")
+        conn.execute("SET statement_timeout = '30min'")
+        conn.execute("SET work_mem = '256MB'")
         conn.commit()
-        source_years(conn)
+        for key in keys:
+            a, b = copy_rows_of(conn, key)
+            c, d = copy_person_years(conn, key)
+            source_row(conn, key)
+            source_years(conn, key)
+            status(f"gov payroll: {key}: rows +{a:,} -{b:,}, person-years +{c:,} -{d:,}")
+        link_gov(conn, colleges.COMMON_CLUSTERS, status)
     status("gov payroll: finished")
 
 
-def source_years(conn) -> None:
-    """payroll_source_years: rows, total and top pay per source and year (what /pay/{source} shows; one scan)."""
-    conn.execute("DROP TABLE IF EXISTS payroll_source_years_new")
-    conn.execute("""CREATE TABLE payroll_source_years_new AS
-                    SELECT source_key, fiscal_year, count(*) AS n, sum(total_pay) AS total, max(total_pay) AS top
-                    FROM payroll_person_years GROUP BY 1, 2""")
-    conn.execute("CREATE INDEX ON payroll_source_years_new (source_key)")
-    db.swap_table(conn, "payroll_source_years")
+def _batched(conn, temp: str, sql: str) -> int:
+    """Run sql (with %s = batch number) over every batch of the temp table's column b, committing each."""
+    n = 0
+    for (b,) in conn.execute(f"SELECT DISTINCT b FROM {temp} ORDER BY 1").fetchall():
+        n += conn.execute(sql, (b,)).rowcount
+        conn.commit()
+    conn.execute(f"DROP TABLE {temp}")
+    conn.commit()
+    return n
+
+
+def copy_rows_of(conn, key: str) -> tuple[int, int]:
+    from loader import colleges as c
+    mine = """FROM unipay.public_payroll_records r JOIN unipay.public_payroll_sources s ON s.id = r.source_id AND s.source_key = %s"""
+    conn.execute(f"""CREATE TEMP TABLE pr_del AS SELECT p.id, (row_number() OVER ()) / {BATCH} AS b FROM payroll_rows p
+                     WHERE p.source_key = %s AND NOT EXISTS (SELECT 1 {mine} WHERE r.id = p.id)""", (key, key))
+    conn.execute(f"""CREATE TEMP TABLE pr_add AS SELECT r.id, (row_number() OVER ()) / {BATCH} AS b {mine}
+                     WHERE NOT EXISTS (SELECT 1 FROM payroll_rows p WHERE p.id = r.id)""", (key,))
+    conn.commit()
+    removed = _batched(conn, "pr_del", "DELETE FROM payroll_rows t USING pr_del d WHERE d.b = %s AND t.id = d.id")
+    withheld = c.WITHHELD.replace("'", "''").replace("%", "%%")
+    added = _batched(conn, "pr_add", f"""
+        INSERT INTO payroll_rows ({', '.join(c.PAYROLL_COLS)})
+        SELECT r.id, s.source_key, r.state, r.institution, l.unitid, r.person_name, nullif(r.name_norm, ''),
+               r.person_name IS NULL OR r.person_name ~* '{withheld}', nullif(trim(r.title), ''), nullif(trim(r.department), ''),
+               CASE WHEN {c.ZERO.replace('%', '%%')} THEN NULL ELSE r.base_pay END, CASE WHEN {c.ZERO} THEN NULL ELSE r.other_pay END,
+               CASE WHEN {c.ZERO} THEN NULL ELSE r.total_pay END,
+               CASE WHEN coalesce((r.pay_components->>'year_not_published')::boolean, false) THEN NULL ELSE r.fiscal_year END,
+               r.source_url, {c.PAY_NOTE}, {c.YEAR_NOTE.replace('%', '%%')}
+        FROM pr_add a JOIN unipay.public_payroll_records r ON r.id = a.id
+        JOIN unipay.public_payroll_sources s ON s.id = r.source_id
+        LEFT JOIN payroll_labels l ON l.state = r.state AND l.label = r.institution
+        WHERE a.b = %s""")
+    return added, removed
+
+
+def copy_person_years(conn, key: str) -> tuple[int, int]:
+    """One row per person, employer and year for this source; only rows that differ are replaced."""
+    from loader import colleges as c
+    cols = ", ".join(c.PPY_COLS)
+    flat = f"""SELECT id, source_key, state, label, unitid, person_name, name_norm, withheld, title, department,
+               base_pay, other_pay, total_pay, 1 AS n_lines, fiscal_year, source_url, pay_note, year_note FROM payroll_rows"""
+    conn.execute("DROP TABLE IF EXISTS py_new")
+    conn.execute("CREATE TEMP TABLE py_new AS SELECT * FROM payroll_person_years WITH NO DATA")
+    if key in c.SUM_LINES:
+        conn.execute(f"""INSERT INTO py_new ({cols})
+            SELECT min(id), source_key, state, label, min(unitid), min(person_name), name_norm, false,
+                   (array_agg(title ORDER BY total_pay DESC NULLS LAST))[1], (array_agg(department ORDER BY total_pay DESC NULLS LAST))[1],
+                   sum(base_pay), sum(other_pay), sum(total_pay), count(*), fiscal_year, min(source_url), max(pay_note), max(year_note)
+            FROM payroll_rows WHERE source_key = %s AND NOT withheld AND name_norm IS NOT NULL
+            GROUP BY source_key, state, label, name_norm, fiscal_year""", (key,))
+        conn.execute(f"INSERT INTO py_new ({cols}) {flat} WHERE source_key = %s AND (withheld OR name_norm IS NULL)", (key,))
+    else:
+        conn.execute(f"INSERT INTO py_new ({cols}) {flat} WHERE source_key = %s", (key,))
+    conn.execute("CREATE INDEX ON py_new (id)")
+    conn.execute("ANALYZE py_new")
+    same = f"ROW({', '.join('n.' + x for x in c.PPY_COLS)}) IS NOT DISTINCT FROM ROW({', '.join('p.' + x for x in c.PPY_COLS)})"
+    conn.execute(f"""CREATE TEMP TABLE py_del AS SELECT p.id, (row_number() OVER ()) / {BATCH} AS b FROM payroll_person_years p
+                     WHERE p.source_key = %s AND NOT EXISTS (SELECT 1 FROM py_new n WHERE n.id = p.id AND {same})""", (key,))
+    conn.commit()
+    removed = _batched(conn, "py_del", "DELETE FROM payroll_person_years t USING py_del d WHERE d.b = %s AND t.id = d.id")
+    conn.execute(f"""CREATE TEMP TABLE py_add AS SELECT n.id, (row_number() OVER ()) / {BATCH} AS b FROM py_new n
+                     WHERE NOT EXISTS (SELECT 1 FROM payroll_person_years p WHERE p.id = n.id)""")
+    conn.commit()
+    added = _batched(conn, "py_add", f"""INSERT INTO payroll_person_years ({cols}) SELECT {', '.join('n.' + x for x in c.PPY_COLS)}
+                                         FROM py_new n JOIN py_add a ON a.id = n.id AND a.b = %s""")
+    conn.execute("DROP TABLE py_new")
+    conn.commit()
+    return added, removed
+
+
+def source_row(conn, key: str) -> None:
+    """This source's line in payroll_sources."""
+    title, publisher, basis = SOURCE_INFO[key]
+    r = conn.execute("""SELECT min(s.state), min(s.url), min(r.fiscal_year), max(r.fiscal_year), count(*), count(DISTINCT r.institution)
+                        FROM unipay.public_payroll_sources s JOIN unipay.public_payroll_records r ON r.source_id = s.id
+                        WHERE s.source_key = %s""", (key,)).fetchone()
+    if r[4]:
+        conn.execute("""INSERT INTO payroll_sources AS t (source_key, state, title, publisher, pay_basis, url, first_year, last_year,
+                            n_rows, n_institutions, names_truncated) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false)
+                        ON CONFLICT (source_key) DO UPDATE SET first_year = EXCLUDED.first_year, last_year = EXCLUDED.last_year,
+                            n_rows = EXCLUDED.n_rows, n_institutions = EXCLUDED.n_institutions, url = EXCLUDED.url""",
+                     (key, r[0], title, publisher, basis, r[1], r[2], r[3], r[4], r[5]))
     conn.commit()
 
 
+def source_years(conn, key: str) -> None:
+    """payroll_source_years: rows, total and top pay per source and year (what /pay/{source} shows), for one source."""
+    conn.execute("DELETE FROM payroll_source_years WHERE source_key = %s", (key,))
+    conn.execute("""INSERT INTO payroll_source_years (source_key, fiscal_year, n, total, top)
+                    SELECT source_key, fiscal_year, count(*), sum(total_pay), max(total_pay)
+                    FROM payroll_person_years WHERE source_key = %s GROUP BY 1, 2""", (key,))
+    conn.commit()
+
+
+def link_gov(conn, common_at: int, status=print) -> None:
+    """State and city staff links (the rows with no institution): insert new, update changed, delete gone."""
+    commons = {r[0] for r in conn.execute("SELECT name_norm FROM person_clusters WHERE NOT coalesce(is_institution, false) "
+                                          "GROUP BY name_norm HAVING count(*) >= %s", (common_at,))}
+    rows = link_rows(conn, commons)
+    if not rows:
+        conn.commit()
+        return
+    conn.execute("DROP TABLE IF EXISTS ln_new")
+    conn.execute("CREATE TEMP TABLE ln_new AS SELECT * FROM payroll_person_links WITH NO DATA")
+    with conn.cursor() as cur:
+        db.copy_rows(cur, "ln_new", ["state", "label", "name_norm", "unitid", "cluster_id", "match", "evidence"], rows)
+    held = conn.execute("SELECT count(*) FROM payroll_person_links WHERE unitid IS NULL").fetchone()[0]
+    if len(rows) < 0.8 * held:
+        raise RuntimeError(f"links: {len(rows):,} found, {held:,} held; nothing changed")
+    key = "n.state = p.state AND n.label = p.label AND n.name_norm = p.name_norm"
+    d = conn.execute(f"DELETE FROM payroll_person_links p WHERE unitid IS NULL AND NOT EXISTS (SELECT 1 FROM ln_new n WHERE {key})").rowcount
+    a = conn.execute("""INSERT INTO payroll_person_links (state, label, name_norm, unitid, cluster_id, match, evidence)
+                        SELECT state, label, name_norm, unitid, cluster_id, match, evidence FROM ln_new ON CONFLICT DO NOTHING""").rowcount
+    u = conn.execute(f"""UPDATE payroll_person_links p SET cluster_id = n.cluster_id, match = n.match, evidence = n.evidence FROM ln_new n
+                         WHERE p.unitid IS NULL AND {key} AND (p.cluster_id, p.evidence::text) IS DISTINCT FROM (n.cluster_id, n.evidence::text)""").rowcount
+    conn.execute("DROP TABLE ln_new")
+    conn.commit()
+    status(f"gov payroll links: +{a:,} -{d:,}, {u:,} updated")
 
 
 def link_rows(conn, commons: set) -> list[tuple]:
@@ -672,13 +802,208 @@ def link_rows(conn, commons: set) -> list[tuple]:
     return out
 
 
+# ---------- nightly update ----------
+CHECKS = """CREATE TABLE IF NOT EXISTS unipay.gov_payroll_checks (id bigserial PRIMARY KEY, source_key text NOT NULL, part text NOT NULL DEFAULT '',
+    checked_at timestamptz NOT NULL DEFAULT now(), ok boolean NOT NULL, version text, changed bigint NOT NULL DEFAULT 0, note text)"""
+EVERY_DAYS = 7
+BATCH = 50_000
+# pay_components carries the day a current-list source was read: that stamp alone is not a change
+ROW_HASH = ("md5(ROW(state, institution, person_name, name_norm, title, department, base_pay, other_pay, total_pay, "
+            "pay_components - 'snapshot', fiscal_year, source_url)::text)")
+
+
+def parts_of(src: Source) -> list[tuple[str, Source]]:
+    """A multi-year source is checked and rewritten year by year (part = the year file's URL); others whole."""
+    if src.fetch[0] != "years":
+        return [("", src)]
+    return [(url, dataclasses.replace(src, fetch=("years", [(y, url)]))) for y, url in src.fetch[1]]
+
+
+def version_at_source(src: Source, part: str) -> tuple[str | None, float | None]:
+    """(version, epoch it changed) without downloading, or (None, None) when the publisher gives no validator."""
+    url = part or (src.fetch[1] if src.fetch[0] in ("get", "zip_csv") else "")
+    m = re.match(r"https://(data\.mo\.gov)/resource/([\w-]+)\.csv", url)
+    if src.fetch[0] == "socrata" or m:
+        domain, ds = (m[1], m[2]) if m else src.fetch[1:3]
+        r = fetch.get(f"https://{domain}/api/views/{ds}.json", crawl=False, timeout=120)
+        r.raise_for_status()
+        at = int(r.json()["rowsUpdatedAt"])
+        return f"rows:{at}", at
+    if not url or "payroll.socrata.com" in url:        # Nevada builds the file per request
+        return None, None
+    h = fetch.head(url)
+    lm = h.get("last-modified")
+    at = parsedate_to_datetime(lm).timestamp() if lm else None
+    if at and time.time() - at < 3600:                  # stamped "now": not a real date
+        return None, None
+    v = h.get("etag") or lm
+    return (f"http:{v}", at) if v else (None, None)
+
+
+def diff_rows(conn, sid: int, part: str) -> tuple[int, int]:
+    """Make the source's (or year's) staged rows equal the temp table gp_new, writing only differences. Returns (added, removed)."""
+    where, args = "source_id = %s", (sid,)
+    if part:
+        where, args = "source_id = %s AND source_url = %s", (sid, part[:500])
+    conn.execute("DROP TABLE IF EXISTS gp_old, gp_nk, gp_del, gp_add")
+    conn.execute(f"""CREATE TEMP TABLE gp_old AS SELECT id, {ROW_HASH} AS h, row_number() OVER (PARTITION BY {ROW_HASH}) AS k
+                     FROM unipay.public_payroll_records WHERE {where}""", args)
+    conn.execute(f"CREATE TEMP TABLE gp_nk AS SELECT ctid AS row_id, {ROW_HASH} AS h, row_number() OVER (PARTITION BY {ROW_HASH}) AS k FROM gp_new")
+    conn.execute("ANALYZE gp_old")
+    conn.execute("ANALYZE gp_nk")
+    conn.execute(f"""CREATE TEMP TABLE gp_del AS SELECT id, (row_number() OVER ()) / {BATCH} AS b FROM gp_old o
+                     WHERE NOT EXISTS (SELECT 1 FROM gp_nk n WHERE n.h = o.h AND n.k = o.k)""")
+    conn.execute(f"""CREATE TEMP TABLE gp_add AS SELECT row_id, (row_number() OVER ()) / {BATCH} AS b FROM gp_nk n
+                     WHERE NOT EXISTS (SELECT 1 FROM gp_old o WHERE o.h = n.h AND o.k = n.k)""")
+    conn.commit()
+    cols = ", ".join(COLS)
+    removed = added = 0
+    for (b,) in conn.execute("SELECT DISTINCT b FROM gp_del ORDER BY 1").fetchall():
+        removed += conn.execute("DELETE FROM unipay.public_payroll_records t USING gp_del d WHERE d.b = %s AND t.id = d.id", (b,)).rowcount
+        conn.commit()
+    for (b,) in conn.execute("SELECT DISTINCT b FROM gp_add ORDER BY 1").fetchall():
+        added += conn.execute(f"""INSERT INTO unipay.public_payroll_records ({cols}) SELECT {', '.join('s.' + c for c in COLS)} FROM gp_new s
+                                  JOIN gp_add a ON a.row_id = s.ctid AND a.b = %s""", (b,)).rowcount
+        conn.commit()
+    conn.execute("DROP TABLE gp_old, gp_nk, gp_del, gp_add")
+    conn.commit()
+    return added, removed
+
+
+def stage_new(conn, src: Source, sid: int, status=print) -> int:
+    """The source's current rows into the temp table gp_new."""
+    now = dt.datetime.now(dt.UTC)
+    rows = []
+    conn.execute("DROP TABLE IF EXISTS gp_new")
+    conn.execute(f"CREATE TEMP TABLE gp_new AS SELECT {', '.join(COLS)} FROM unipay.public_payroll_records WITH NO DATA")
+    conn.commit()
+    for rec in records(src, status):       # fetched outside any transaction
+        name = _s(rec["name"], 200)
+        comp = {k: v for k, v in (rec.get("components") or {}).items() if v not in (None, "")}
+        rows.append((sid, src.state, _s(rec["employer"], 200), name, normalize_name(name) or None, _s(rec.get("title")),
+                     _s(rec.get("department")), rec.get("base"), rec.get("other"), rec.get("total"),
+                     json.dumps(comp) if comp else None, rec.get("year"), rec["url"][:500], now, None))
+        if len(rows) >= BATCH:
+            with conn.cursor() as cur:
+                db.copy_rows(cur, "gp_new", list(COLS), rows)
+            conn.commit()
+            rows = []
+    with conn.cursor() as cur:
+        db.copy_rows(cur, "gp_new", list(COLS), rows)
+    n = conn.execute("SELECT count(*) FROM gp_new").fetchone()[0]
+    conn.commit()
+    return n
+
+
+def content_hash(conn) -> str:
+    h = conn.execute(f"SELECT md5(coalesce(string_agg(h, '' ORDER BY h), '')) FROM (SELECT {ROW_HASH} AS h FROM gp_new) x").fetchone()[0]
+    conn.commit()
+    return f"rows-md5:{h}"
+
+
+def update_part(conn, src: Source, part: str, one: Source, status=print) -> int:
+    row = conn.execute("SELECT id, retrieved_at FROM unipay.public_payroll_sources WHERE source_key = %s", (src.key,)).fetchone()
+    last = conn.execute("""SELECT version FROM unipay.gov_payroll_checks WHERE source_key = %s AND part = %s AND ok AND version IS NOT NULL
+                           ORDER BY id DESC LIMIT 1""", (src.key, part)).fetchone()
+    recent = conn.execute("""SELECT 1 FROM unipay.gov_payroll_checks WHERE source_key = %s AND part = %s AND ok
+                             AND checked_at > now() - make_interval(days => %s)""", (src.key, part, EVERY_DAYS)).fetchone()
+    conn.commit()
+    last = last[0] if last else None
+    version, at = version_at_source(src, part)
+
+    def mark(changed, v, note=None):
+        conn.execute("INSERT INTO unipay.gov_payroll_checks (source_key, part, ok, version, changed, note) VALUES (%s,%s,true,%s,%s,%s)",
+                     (src.key, part, v, changed, note))
+        conn.commit()
+    if version:
+        if version == last:
+            mark(0, version)
+            return 0
+        if last and last.startswith("rows:") and int(version[5:]) < int(last[5:]):
+            raise RuntimeError("the publisher's data is older than what is loaded")
+        if not last and row and at and at < row[1].timestamp():
+            mark(0, version, "loaded after the publisher's last change")
+            return 0
+    elif recent:                      # only a download can tell: weekly
+        return 0
+    if not row:
+        row = conn.execute("""INSERT INTO unipay.public_payroll_sources (source_key, state, institution_or_system, url, retrieved_at, notes)
+                              VALUES (%s, %s, %s, %s, now(), %s) RETURNING id, retrieved_at""", (src.key, src.state, src.title, src.home, src.note or src.basis)).fetchone()
+        conn.commit()
+    sid = row[0]
+    n = stage_new(conn, one, sid, status)
+    held = conn.execute("SELECT count(*) FROM unipay.public_payroll_records WHERE source_id = %s AND (%s = '' OR source_url = %s)",
+                        (sid, part, part[:500])).fetchone()[0]
+    conn.commit()
+    if not n or n < 0.8 * held:
+        raise RuntimeError(f"the new file has {n:,} rows, {held:,} are loaded; nothing changed")
+    if not version:
+        version = content_hash(conn)
+        if version == last:
+            mark(0, version)
+            return 0
+    added, removed = diff_rows(conn, sid, part)
+    if added or removed:
+        conn.execute("UPDATE unipay.public_payroll_sources SET retrieved_at = now() WHERE id = %s", (sid,))
+    mark(added + removed, version, f"{n} rows read, {added} added, {removed} removed")
+    status(f"{src.key}: {n:,} rows read, {added:,} added, {removed:,} removed")
+    return added + removed
+
+
+def update(keys: list[str] | None = None, status=print) -> int:
+    """Exit code: 0 rows changed, 9 nothing new, 1 a source failed (the others still ran)."""
+    global FRESH
+    FRESH = True
+    lock = db.only_one("gov_payroll")
+    if lock is None:
+        status("gov_payroll: an update is already running")
+        return 3
+    conn = db.connect()
+    conn.execute("SET lock_timeout = '10s'")
+    conn.execute(CHECKS)
+    conn.commit()
+    conn.execute("SET lock_timeout = 0")
+    conn.execute("SET statement_timeout = '30min'")
+    conn.commit()
+    changed, failed = 0, []
+    for src in SOURCES:
+        if keys and src.key not in keys:
+            continue
+        for part, one in parts_of(src):
+            try:
+                changed += update_part(conn, src, part, one, status)
+            except _Deferred:
+                conn.rollback()
+                status(f"{src.key}: download deferred to the quiet hours")
+            except Exception as e:  # noqa: BLE001 - one publisher down (503) must not stop the rest
+                conn.rollback()
+                failed.append(src.key)
+                status(f"{src.key}: FAILED {type(e).__name__}: {str(e)[:200]}")
+    # copy the changed sources into the site's tables (also any left over from a run that stopped)
+    done = conn.execute("SELECT coalesce(max(id), 0) FROM unipay.gov_payroll_checks WHERE source_key = '_finish' AND ok").fetchone()[0]
+    pending = [r[0] for r in conn.execute("""SELECT DISTINCT source_key FROM unipay.gov_payroll_checks
+                   WHERE source_key <> '_finish' AND changed > 0 AND id > %s ORDER BY 1""", (done,)).fetchall()]
+    conn.commit()
+    if pending:
+        finish(pending, status)
+        conn.execute("INSERT INTO unipay.gov_payroll_checks (source_key, ok, changed, note) VALUES ('_finish', true, %s, %s)",
+                     (len(pending), " ".join(pending)))
+        conn.commit()
+    conn.close()
+    lock.close()
+    status(f"gov_payroll: {changed:,} rows changed, {len(set(failed))} sources failed {sorted(set(failed))}")
+    return 1 if failed else (0 if changed else 9)
+
+
 def main(argv=None) -> int:
     argv = list(argv if argv is not None else sys.argv[1:])
     if not argv:
         print(__doc__)
         return 2
-    if argv == ["finish"]:
-        finish()
+    if argv[0] == "update":
+        return update(argv[1:] or None)
+    if argv[0] == "finish":
+        finish(argv[1:] or None)
         return 0
     keys = [s.key for s in SOURCES] if argv == ["all"] else argv
     bad = [k for k in keys if k not in BY_KEY]

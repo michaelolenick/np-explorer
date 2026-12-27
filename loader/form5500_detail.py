@@ -31,6 +31,7 @@ from pathlib import Path
 
 from app.names import normalize_name
 from loader import db, fetch
+from loader.openpayments import same_rows
 from loader.form5500 import BASE, FIRST_YEAR, RAW, _ein, _s, _state, _year
 
 DETAIL = RAW / "detail"
@@ -248,7 +249,7 @@ def summarize(status=print) -> None:
         conn.execute("ALTER TABLE form5500_provider_totals_new ADD PRIMARY KEY (ein)")
         conn.execute("CREATE INDEX ON form5500_provider_totals_new (name_core text_pattern_ops)")
         conn.execute("CREATE INDEX ON form5500_provider_totals_new (direct_latest DESC)")
-        db.swap_table(conn, "form5500_provider_totals")
+        db.merge_table(conn, "form5500_provider_totals", "ein")
         conn.commit()
         n = conn.execute("SELECT count(*) FROM form5500_provider_totals").fetchone()[0]
     status(f"form5500_detail: {n:,} providers")
@@ -273,13 +274,13 @@ def summarize_provider_detail(status=print) -> None:
                 FROM form5500_providers x JOIN form5500_filings f USING (ack_id)
                 WHERE x.ein IS NOT NULL AND f.sponsor_ein IS NOT NULL GROUP BY x.ein, f.sponsor_ein) a WHERE rk <= 200""")
         conn.execute("CREATE INDEX ON form5500_provider_sponsors_new (ein, rk)")
-        db.swap_table(conn, "form5500_provider_sponsors")
+        same_rows(conn, "form5500_provider_sponsors")
         conn.execute("DROP TABLE IF EXISTS form5500_provider_years_new")
         conn.execute("""CREATE TABLE form5500_provider_years_new AS
                         SELECT ein, year, sum(direct_comp) FILTER (WHERE kind = 'paid') AS comp, count(DISTINCT ack_id)::int AS filings
                         FROM form5500_providers WHERE ein IS NOT NULL GROUP BY ein, year""")
         conn.execute("CREATE INDEX ON form5500_provider_years_new (ein)")
-        db.swap_table(conn, "form5500_provider_years")
+        same_rows(conn, "form5500_provider_years")
         conn.execute("DROP TABLE IF EXISTS form5500_provider_extra_new")
         conn.execute("""CREATE TABLE form5500_provider_extra_new AS
                         WITH n AS (SELECT ein, name, count(*) AS n, row_number() OVER (PARTITION BY ein ORDER BY count(*) DESC) AS rk
@@ -287,7 +288,7 @@ def summarize_provider_detail(status=print) -> None:
                         SELECT c.ein, c.codes, (SELECT jsonb_agg(jsonb_build_object('name', n.name, 'n', n.n) ORDER BY n.rk) FROM n WHERE n.ein = c.ein AND n.rk <= 10) AS names
                         FROM (SELECT ein, string_agg(DISTINCT service_codes, ' ') AS codes FROM form5500_providers WHERE ein IS NOT NULL GROUP BY ein) c""")
         conn.execute("CREATE UNIQUE INDEX ON form5500_provider_extra_new (ein)")
-        db.swap_table(conn, "form5500_provider_extra")
+        db.merge_table(conn, "form5500_provider_extra", "ein")
         conn.commit()
     status("form5500: provider detail tables built")
 
@@ -314,7 +315,7 @@ def summarize_sponsors(status=print) -> None:
             FROM j JOIN mx ON mx.ein = j.ein AND mx.y = j.plan_year GROUP BY j.ein, mx.y""")
         conn.execute("ALTER TABLE form5500_sponsor_fin_new ADD PRIMARY KEY (ein)")
         conn.execute("CREATE INDEX ON form5500_sponsor_fin_new (assets DESC)")
-        db.swap_table(conn, "form5500_sponsor_fin")
+        db.merge_table(conn, "form5500_sponsor_fin", "ein")
         conn.commit()
         n = conn.execute("SELECT count(*) FROM form5500_sponsor_fin").fetchone()[0]
     status(f"form5500_detail: {n:,} sponsors with financials")

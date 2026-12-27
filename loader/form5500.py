@@ -26,6 +26,11 @@ Then `supplement` adds the sponsors to the business registry tables (biz_entitie
 by full name and state), so Form 5500 sponsors and their signers join the people and name clusters.
 
 Usage: .venv/bin/python -m loader.form5500 [download] [load [YEAR ...]] [summarize] [supplement]
+       .venv/bin/python -m loader.form5500 update       NIGHTLY, names and detail files (exit 9: nothing new)
+
+update asks DOL (a HEAD per file, once a day) which files changed, downloads only those, and writes only the rows that differ
+(both this module's tables and form5500_detail's), then brings the summaries and the registry supplement up to date in place.
+"update F_5500_2025_Latest.zip" re-reads one file. State: form5500_files / form5500_detail_files .modified and form5500_checks.
 """
 
 from __future__ import annotations
@@ -37,10 +42,12 @@ import json
 import re
 import sys
 import zipfile
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from app.names import normalize_name
 from loader import db, fetch
+from loader.openpayments import apply_rows
 
 RAW = Path("/bulk/form5500")
 BASE = "https://www.askebsa.dol.gov/FOIA%20Files/{year}/Latest/{name}"
@@ -196,11 +203,8 @@ def download(years=None, status=print) -> None:
             status(f"form5500: {name} {path.stat().st_size:,} bytes")
 
 
-def load_file(conn, form: str, year: int, status=print) -> int:
-    name = FORMS[form].format(year=year)
-    path = RAW / name
-    if not path.exists():
-        return 0
+def stage(conn, form: str, year: int, path: Path) -> int:
+    """One file into the temp tables f5_f and f5_n. Returns the number of filings."""
     now = dt.datetime.now(dt.UTC)
     conn.execute("CREATE TEMP TABLE IF NOT EXISTS f5_f (LIKE form5500_filings)")
     conn.execute("CREATE TEMP TABLE IF NOT EXISTS f5_n (LIKE form5500_names)")
@@ -223,6 +227,16 @@ def load_file(conn, form: str, year: int, status=print) -> int:
             with cur.copy(f"COPY f5_n ({', '.join(NAME_COLS)}) FROM STDIN") as cn:
                 for row in names:
                     cn.write_row(row)
+    return n
+
+
+def load_file(conn, form: str, year: int, status=print) -> int:
+    """First load of one file: replaces its rows (the nightly path is update())."""
+    name = FORMS[form].format(year=year)
+    path = RAW / name
+    if not path.exists():
+        return 0
+    n = stage(conn, form, year, path)
     # Replace this file's rows (and any earlier copy of the same record from another file).
     conn.execute("DELETE FROM form5500_names WHERE ack_id IN (SELECT ack_id FROM form5500_filings WHERE form = %s AND year = %s)",
                  (form, year))
@@ -283,7 +297,7 @@ def summarize(status=print) -> int:
         conn.execute("ALTER TABLE form5500_sponsors_new ADD PRIMARY KEY (ein)")
         conn.execute("CREATE INDEX ON form5500_sponsors_new (name_core text_pattern_ops)")
         conn.execute("CREATE INDEX ON form5500_sponsors_new (state, filings DESC)")
-        db.swap_table(conn, "form5500_sponsors")
+        db.merge_table(conn, "form5500_sponsors", "ein")
         conn.commit()
         n = conn.execute("SELECT count(*) FROM form5500_sponsors").fetchone()[0]
     status(f"form5500: {n:,} sponsors")
@@ -297,10 +311,6 @@ def supplement(status=print) -> dict:
     with db.connect() as conn:
         conn.execute("SET statement_timeout = 0")
         conn.execute("SET work_mem = '512MB'")
-        conn.execute("DELETE FROM biz_people WHERE source = 'form5500'")
-        conn.execute("DELETE FROM biz_names WHERE source = 'form5500'")
-        conn.execute("DELETE FROM biz_entities WHERE source = 'form5500'")
-        conn.commit()
         # One entity per sponsor EIN: the latest filing's name, state and city; the span of plan years and plans.
         conn.execute("""
             CREATE TEMP TABLE f5_sp AS
@@ -327,12 +337,14 @@ def supplement(status=print) -> dict:
                               "Form 5500 and 5500-SF filings (Department of Labor EFAST2 bulk data), plan sponsor",
                               json.dumps({"filings": nf, "plans": np_, "first_year": y0, "last_year": y1,
                                           "plan_names": [p for p in (pnames or []) if p]})))
-        n_ent = conn.execute(f"INSERT INTO biz_entities ({', '.join(cols)}) SELECT {', '.join(cols)} FROM f5_be "
-                             "ON CONFLICT (state, entity_id) DO NOTHING").rowcount
+        conn.execute("CREATE TEMP TABLE f5_be1 AS SELECT DISTINCT ON (state, entity_id) * FROM f5_be ORDER BY state, entity_id")
+        n_ent = apply_rows(conn, "biz_entities", "f5_be1", cols, "source = 'form5500'", ignore=("loaded",))[0]
+        conn.commit()
         # People and other entities named on the sponsor's filings: signers and preparers (people), the administrator,
         # the preparer's firm, the trust and the trustee (organizations). One row per sponsor, name and role.
-        n_people = conn.execute("""
-            INSERT INTO biz_people (state, entity_id, name, name_norm, role, is_entity, address, source)
+        conn.execute("CREATE TEMP TABLE f5_bp (LIKE biz_people)")
+        conn.execute("""
+            INSERT INTO f5_bp (state, entity_id, name, name_norm, role, is_entity, address, source)
             SELECT x.state, 'f5500-' || x.ein, x.name, x.name_norm, x.role || CASE WHEN min(x.plan_year) = max(x.plan_year)
                        THEN ', plan year ' || max(x.plan_year) ELSE ', plan years ' || min(x.plan_year) || ' to ' || max(x.plan_year) END,
                    x.is_entity, max(x.where_), 'form5500'
@@ -358,19 +370,25 @@ def supplement(status=print) -> dict:
                 WHERE f.admin_name IS NOT NULL AND f.admin_name <> f.sponsor_name
                       AND (f.admin_ein IS NULL OR f.admin_ein <> f.sponsor_ein)
             ) x WHERE x.role IS NOT NULL
-            GROUP BY x.state, x.ein, x.name, x.name_norm, x.role, x.is_entity""").rowcount
-        n_names = conn.execute("""
-            INSERT INTO biz_names (state, entity_id, name, name_core, kind, source)
+            GROUP BY x.state, x.ein, x.name, x.name_norm, x.role, x.is_entity""")
+        n_people = apply_rows(conn, "biz_people", "f5_bp", ["state", "entity_id", "name", "name_norm", "role", "is_entity", "address", "source"],
+                              "source = 'form5500'")[0]
+        conn.commit()
+        conn.execute("CREATE TEMP TABLE f5_bn (LIKE biz_names)")
+        conn.execute("""
+            INSERT INTO f5_bn (state, entity_id, name, name_core, kind, source)
             SELECT DISTINCT ON (sp.state, sp.ein, n.name) sp.state, 'f5500-' || sp.ein, n.name, '', 'DBA (Form 5500)', 'form5500'
             FROM form5500_filings f JOIN f5_sp sp ON sp.ein = f.sponsor_ein
             JOIN form5500_names n ON n.ack_id = f.ack_id AND n.kind = 'sponsor_dba'
-            WHERE n.name <> sp.name ON CONFLICT DO NOTHING""").rowcount
+            WHERE n.name <> sp.name""")
         # name_core for the DBAs (the registry computes it in Python).
-        dbas = conn.execute("SELECT state, entity_id, name FROM biz_names WHERE source = 'form5500' AND name_core = ''").fetchall()
-        with conn.cursor() as cur:
-            for st, eid, name in dbas:
-                cur.execute("UPDATE biz_names SET name_core = %s WHERE state = %s AND entity_id = %s AND name = %s AND source = 'form5500'",
-                            (core(name)[:300], st, eid, name))
+        dbas = conn.execute("SELECT DISTINCT name FROM f5_bn").fetchall()
+        conn.execute("CREATE TEMP TABLE f5_dc (name text, core text)")
+        with conn.cursor() as cur, cur.copy("COPY f5_dc FROM STDIN") as cp:
+            for (name,) in dbas:
+                cp.write_row((name, core(name)[:300]))
+        conn.execute("UPDATE f5_bn b SET name_core = d.core FROM f5_dc d WHERE d.name = b.name")
+        n_names = apply_rows(conn, "biz_names", "f5_bn", ["state", "entity_id", "name", "name_core", "kind", "source"], "source = 'form5500'")[0]
         conn.execute("""INSERT INTO biz_runs (source, rows) VALUES ('form5500', %s)""", (n_ent,))
         conn.commit()
         status(f"form5500 supplement: {n_ent:,} sponsors, {n_people:,} people and named entities, {n_names:,} DBAs into the registry")
@@ -379,8 +397,235 @@ def supplement(status=print) -> dict:
     return out
 
 
+# ---------- nightly update ----------
+CHECKS = """CREATE TABLE IF NOT EXISTS form5500_checks (id bigserial PRIMARY KEY, checked_at timestamptz NOT NULL DEFAULT now(), ok boolean NOT NULL,
+    changed bigint NOT NULL DEFAULT 0, files int NOT NULL DEFAULT 0, note text);
+ALTER TABLE form5500_files ADD COLUMN IF NOT EXISTS modified timestamptz;
+ALTER TABLE form5500_detail_files ADD COLUMN IF NOT EXISTS modified timestamptz"""
+
+
+def all_files(today: dt.date | None = None) -> list[tuple[str, str, int]]:
+    """(file name, kind, year) of every file DOL may publish. kind: 5500, 5500-SF, H, I, C2, C1."""
+    from loader import form5500_detail as fd
+    out = []
+    for year in range(FIRST_YEAR, (today or dt.date.today()).year + 1):
+        out += [(pat.format(year=year), form, year) for form, pat in FORMS.items()]
+        out += [(pat.format(year=year), k, year) for k, pat in fd.FILES.items()]
+    return out
+
+
+def published(name: str, year: int) -> dt.datetime | None:
+    """Last-Modified at DOL; None when the file is not there."""
+    h = fetch.head(BASE.format(year=year, name=name))
+    lm = h.get("last-modified")
+    return parsedate_to_datetime(lm) if lm else None
+
+
+def changed_files(files, held: dict, ask=published) -> list[tuple[str, str, int, dt.datetime]]:
+    """held: name -> (modified, loaded). A file loaded after DOL last changed it needs nothing."""
+    todo = []
+    for name, kind, year in files:
+        lm = ask(name, year)
+        if lm is None:
+            if name in held:
+                raise RuntimeError(f"form5500: {name} is loaded but DOL did not answer for it")
+            continue
+        modified, loaded = held.get(name, (None, None))
+        if modified and lm < modified:
+            raise RuntimeError(f"form5500: {name} at DOL is older than what is loaded")
+        if (modified and lm > modified) or (not modified and (not loaded or lm > loaded)):
+            todo.append((name, kind, year, lm))
+    return todo
+
+
+def fetch_new(name: str, year: int, status=print) -> Path:
+    path = RAW / "new" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.unlink(missing_ok=True)       # always DOL's current file, never a copy left on this disk
+    r = fetch.download(BASE.format(year=year, name=name), path, source="form5500", force=True, status=status)
+    if r.deferred or not path.exists():
+        raise RuntimeError(f"form5500: {name} not downloaded ({r.status})")
+    return path
+
+
+def apply_main(conn, form: str, year: int, path: Path, status=print) -> int:
+    """A changed F_5500 / F_5500_SF file: filings, names and plan_info, only what differs."""
+    from loader import form5500_detail as fd
+    n = stage(conn, form, year, path)
+    held = conn.execute("SELECT count(*) FROM form5500_filings WHERE form = %s AND year = %s", (form, year)).fetchone()[0]
+    if n < 0.8 * held:
+        raise RuntimeError(f"{path.name}: {n:,} rows, {held:,} loaded; nothing changed")
+    conn.execute("DROP TABLE IF EXISTS f5_k, f5_on, f5_d, f5_pi")
+    conn.execute("CREATE TEMP TABLE f5_k AS SELECT DISTINCT ON (ack_id) * FROM f5_f ORDER BY ack_id")
+    conn.execute("CREATE INDEX ON f5_k (ack_id)")
+    conn.execute("CREATE INDEX ON f5_n (ack_id)")
+    conn.execute("ANALYZE f5_k")
+    conn.execute("ANALYZE f5_n")
+    same = [c for c in FILING_COLS if c != "loaded"]
+    conn.execute(f"""CREATE TEMP TABLE f5_d AS SELECT k.ack_id, (row_number() OVER ()) / 50000 AS b FROM f5_k k WHERE NOT EXISTS
+        (SELECT 1 FROM form5500_filings t WHERE t.ack_id = k.ack_id AND ({', '.join('t.' + c for c in same)}) IS NOT DISTINCT FROM ({', '.join('k.' + c for c in same)}))""")
+    # names: the records whose set of names differs
+    nc = ", ".join(NAME_COLS)
+    conn.execute(f"""CREATE TEMP TABLE f5_on AS SELECT {', '.join('x.' + c for c in NAME_COLS)} FROM form5500_names x
+        JOIN form5500_filings t ON t.ack_id = x.ack_id AND t.form = %s AND t.year = %s""", (form, year))
+    gone = [r[0] for r in conn.execute("""SELECT ack_id FROM form5500_filings t WHERE form = %s AND year = %s
+        AND NOT EXISTS (SELECT 1 FROM f5_k k WHERE k.ack_id = t.ack_id)""", (form, year)).fetchall()]
+    differ = [r[0] for r in conn.execute(f"""SELECT ack_id FROM (SELECT {nc} FROM f5_n EXCEPT SELECT {nc} FROM f5_on) a
+        UNION SELECT ack_id FROM (SELECT {nc} FROM f5_on EXCEPT SELECT {nc} FROM f5_n) b""").fetchall()]
+    conn.commit()
+    for i in range(0, len(gone), 20000):
+        conn.execute("DELETE FROM form5500_names WHERE ack_id = ANY(%s)", (gone[i:i + 20000],))
+        conn.execute("DELETE FROM form5500_filings WHERE ack_id = ANY(%s)", (gone[i:i + 20000],))
+        conn.execute("DELETE FROM form5500_plan_info WHERE ack_id = ANY(%s)", (gone[i:i + 20000],))
+        conn.commit()
+    wrote = len(gone)
+    cols = ", ".join(FILING_COLS)
+    for (b,) in conn.execute("SELECT DISTINCT b FROM f5_d ORDER BY 1").fetchall():
+        wrote += conn.execute(f"""INSERT INTO form5500_filings ({cols}) SELECT {', '.join('k.' + c for c in FILING_COLS)} FROM f5_d d
+            JOIN f5_k k USING (ack_id) WHERE d.b = %s ON CONFLICT (ack_id) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in FILING_COLS[1:])}""", (b,)).rowcount
+        conn.commit()
+    for i in range(0, len(differ), 20000):
+        part = differ[i:i + 20000]
+        conn.execute("DELETE FROM form5500_names WHERE ack_id = ANY(%s)", (part,))
+        conn.execute(f"INSERT INTO form5500_names ({nc}) SELECT {nc} FROM f5_n WHERE ack_id = ANY(%s)", (part,))
+        conn.commit()
+    wrote += len(differ)
+    # participants, business code, plan codes (form5500_detail's table, from the same file)
+    conn.execute("CREATE TEMP TABLE f5_pi (LIKE form5500_plan_info)")
+    seen = set()
+    with conn.cursor() as cur, cur.copy(f"COPY f5_pi ({', '.join(fd.INFO_COLS)}) FROM STDIN") as cp:
+        for r in fd._rows(path):
+            row = fd._info_row(form, year, r)
+            if row[0] not in seen:
+                seen.add(row[0])
+                cp.write_row(row)
+    info = fd.INFO_COLS
+    wrote += conn.execute(f"""INSERT INTO form5500_plan_info ({', '.join(info)}) SELECT {', '.join(info)} FROM f5_pi
+        ON CONFLICT (ack_id) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in info[1:])}
+        WHERE ({', '.join('form5500_plan_info.' + c for c in info)}) IS DISTINCT FROM ({', '.join('excluded.' + c for c in info)})""").rowcount
+    conn.execute("""INSERT INTO form5500_files (file, form, year, bytes, rows, loaded) VALUES (%s, %s, %s, %s, %s, now())
+                    ON CONFLICT (file) DO UPDATE SET bytes = excluded.bytes, rows = excluded.rows, loaded = now()""",
+                 (path.name, form, year, path.stat().st_size, n))
+    conn.execute("DROP TABLE f5_k, f5_on, f5_d, f5_pi")
+    conn.commit()
+    status(f"form5500: {path.name}: {n:,} filings read, {wrote:,} rows differ")
+    return wrote
+
+
+def apply_detail(conn, kind: str, year: int, path: Path, other: Path | None, status=print) -> int:
+    """A changed schedule file. H and I share form5500_fin (both are needed); C2 and C1 are the 'paid' and 'indirect' providers."""
+    from loader import form5500_detail as fd
+    conn.execute("DROP TABLE IF EXISTS f5_s")
+    if kind in ("H", "I"):
+        conn.execute("CREATE TEMP TABLE f5_s (LIKE form5500_fin)")
+        with conn.cursor() as cur, cur.copy(f"COPY f5_s ({', '.join(fd.FIN_COLS)}) FROM STDIN") as cp:
+            seen = set()
+            for k, p in sorted([(kind, path), ("I" if kind == "H" else "H", other)]):
+                for r in (fd._rows(p) if p else ()):
+                    row = fd._fin_row(k, year, r)
+                    if row[0] not in seen:
+                        seen.add(row[0])
+                        cp.write_row(row)
+        table, cols, where, args = "form5500_fin", fd.FIN_COLS, "year = %s", (year,)
+    else:
+        conn.execute("CREATE TEMP TABLE f5_s (LIKE form5500_providers)")
+        with conn.cursor() as cur, cur.copy(f"COPY f5_s ({', '.join(fd.PROV_COLS)}) FROM STDIN") as cp:
+            for r in fd._rows(path):
+                row = fd._prov_row(kind, year, r)
+                if row:
+                    cp.write_row(row)
+        table, cols, where, args = "form5500_providers", fd.PROV_COLS, "year = %s AND kind = %s", (year, "paid" if kind == "C2" else "indirect")
+    n = conn.execute("SELECT count(*) FROM f5_s").fetchone()[0]
+    held = conn.execute(f"SELECT count(*) FROM {table} WHERE {where}", args).fetchone()[0]
+    if n < 0.8 * held:
+        raise RuntimeError(f"{path.name}: {n:,} rows, {held:,} loaded; nothing changed")
+    added, removed = apply_rows(conn, table, "f5_s", cols, where, args)
+    conn.execute("""INSERT INTO form5500_detail_files (file, kind, year, bytes, rows, loaded) VALUES (%s, %s, %s, %s, %s, now())
+                    ON CONFLICT (file) DO UPDATE SET bytes = excluded.bytes, loaded = now()""", (path.name, kind, year, path.stat().st_size, n))
+    conn.execute("DROP TABLE f5_s")
+    conn.commit()
+    status(f"form5500: {path.name}: {n:,} rows read, {added:,} added, {removed:,} removed")
+    return added + removed
+
+
+def update(only: list[str] | None = None, status=print) -> int:
+    """Exit code: 0 rows changed, 9 nothing new (failures raise)."""
+    from loader import form5500_detail as fd
+    lock = db.only_one("form5500")
+    if lock is None:
+        status("form5500: an update is already running")
+        return 3
+    conn = db.connect()
+    conn.execute("SET lock_timeout = '10s'")
+    for q in (DDL + ";" + fd.DDL + ";" + CHECKS).split(";"):
+        if q.strip():
+            conn.execute(q)
+    conn.commit()
+    conn.execute("SET lock_timeout = 0")
+    conn.execute("SET statement_timeout = '60min'")
+    held = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT file, modified, loaded FROM form5500_files UNION ALL "
+                                                     "SELECT file, modified, loaded FROM form5500_detail_files").fetchall()}
+    done_today = conn.execute("SELECT 1 FROM form5500_checks WHERE ok AND checked_at > now() - interval '20 hours'").fetchone()
+    conn.commit()
+    if done_today and not only:
+        status("form5500: already checked today")
+        return 9
+    files = all_files()
+    if only:
+        todo = [(n, k, y, published(n, y)) for n, k, y in files if n in only]
+    else:
+        todo = changed_files(files, held)
+    # remember the date of files that need nothing
+    if not only:
+        names = {t[0] for t in todo}
+        for name, _kind, year in files:
+            if name in held and name not in names and not held[name][0]:
+                for t in ("form5500_files", "form5500_detail_files"):
+                    conn.execute(f"UPDATE {t} SET modified = loaded WHERE file = %s AND modified IS NULL", (name,))
+        conn.commit()
+    status(f"form5500: {len(todo)} files to read")
+    changed, done_fin = 0, set()
+    for name, kind, year, lm in todo:
+        path = fetch_new(name, year, status)
+        if kind in FORMS:
+            changed += apply_main(conn, kind, year, path, status)
+            table = "form5500_files"
+        else:
+            table, other = "form5500_detail_files", None
+            if kind in ("H", "I"):
+                if year in done_fin:
+                    other = None
+                else:
+                    pair = fd.FILES["I" if kind == "H" else "H"].format(year=year)
+                    other = fetch_new(pair, year, status) if published(pair, year) else None
+            if kind not in ("H", "I") or year not in done_fin:
+                changed += apply_detail(conn, kind, year, path, other, status)
+                if kind in ("H", "I"):
+                    done_fin.add(year)
+            if other:
+                other.unlink()
+        conn.execute(f"UPDATE {table} SET modified = %s, loaded = now() WHERE file = %s", (lm, name))
+        conn.commit()
+        path.unlink()                  # kept in the raw archive
+    conn.commit()
+    if changed:
+        summarize(status)
+        fd.summarize(status)
+        fd.summarize_sponsors(status)
+        fd.summarize_provider_detail(status)
+        supplement(status)
+    conn.execute("INSERT INTO form5500_checks (ok, changed, files) VALUES (true, %s, %s)", (changed, len(todo)))
+    conn.commit()
+    conn.close()
+    lock.close()
+    status(f"form5500: {len(todo)} files read, {changed:,} rows changed")
+    return 0 if changed else 9
+
+
 def main(argv=None) -> int:
     argv = list(argv if argv is not None else sys.argv[1:])
+    if argv[:1] == ["update"]:
+        return update(argv[1:] or None)
     if not argv:
         argv = ["download", "load", "summarize"]
     i = 0

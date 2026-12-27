@@ -14,6 +14,8 @@ Records join these by ZIP (zip5), else city and state (app/geo.py). Nothing here
 placed at their city, organizations at their ZIP.
 
 Usage: .venv/bin/python -m loader.geo [--rates]
+       .venv/bin/python -m loader.geo update   WEEKLY: asks Census for the Last-Modified of the Gazetteer and ZCTA files (and whether a
+       newer year exists); downloads and rebuilds only when that changed, writing only the rows that differ (exit 9: nothing new)
 """
 
 from __future__ import annotations
@@ -54,6 +56,21 @@ def place_norm(name: str | None) -> str:
     s = re.sub(r"^ft\b", "fort", s)
     s = re.sub(r"^mt\b", "mount", s)
     return s
+
+
+YEAR = 2026                # the Gazetteer / TIGER year loaded; update moves it (kept in geo_checks)
+
+
+def set_year(y: int) -> None:
+    """Point the paths at year y (the 119th Congress shapes stay TIGER 2025)."""
+    global GAZ, YEAR, ZCTA
+    YEAR, GAZ = y, TIGER / "gazetteer" / str(y)
+    ZCTA = TIGER / f"{y}/ZCTA520/tl_{y}_us_zcta520.zip"
+    for kind, sub, code in (("cd120", "CD", "cd120"), ("sldu", "SLDU", "sldu"), ("sldl", "SLDL", "sldl")):
+        LAYERS[kind] = (f"{y}/{sub}", f"tl_{y}_*_{code}.zip", LAYERS[kind][2])
+
+
+ZCTA = TIGER / "2026/ZCTA520/tl_2026_us_zcta520.zip"
 
 
 def _gaz(name: str) -> list[dict]:
@@ -104,9 +121,9 @@ def build(status=print) -> dict:
     from shapely.geometry import Point, shape
     t0 = time.time()
     states = _states()
-    zips = {r["GEOID"]: (float(r["INTPTLAT"]), float(r["INTPTLONG"])) for r in _gaz("2026_Gaz_zcta_national.zip")}
+    zips = {r["GEOID"]: (float(r["INTPTLAT"]), float(r["INTPTLONG"])) for r in _gaz(f"{YEAR}_Gaz_zcta_national.zip")}
     places: dict[tuple, dict] = {}
-    for r in _gaz("2026_Gaz_place_national.zip"):
+    for r in _gaz(f"{YEAR}_Gaz_place_national.zip"):
         key = (r["USPS"], place_norm(r["NAME"]))
         rank = (r["FUNCSTAT"] == "A", int(r["ALAND"] or 0))
         if key[1] and (key not in places or rank > places[key]["rank"]):
@@ -131,7 +148,7 @@ def build(status=print) -> dict:
                 if ds[i][1] == key[0]:
                     place_d[key][kind] = ds[i][0]
                     break
-        zr = shapefile.Reader(str(TIGER / "2026/ZCTA520/tl_2026_us_zcta520.zip"))
+        zr = shapefile.Reader(str(ZCTA))
         n = 0
         for sr in zr.iterShapeRecords():                            # a ZIP's districts: its land in each
             z = sr.record.as_dict()["ZCTA5CE20"]
@@ -152,31 +169,101 @@ def build(status=print) -> dict:
         status(f"geo: {kind}: {n:,} ZIPs placed ({time.time() - t0:.0f}s)")
         del ds, tree
     with db.connect() as conn:
-        conn.execute("TRUNCATE geo_districts, geo_zips, geo_places, geo_zip_districts")
-        with conn.cursor() as cur:
-            with cur.copy("COPY geo_districts (kind, code, state, name, lat, lon) FROM STDIN") as cp:
-                for r in dist_rows:
-                    cp.write_row(r)
-            with cur.copy("COPY geo_zips (zip5, lat, lon, cd119, cd120, sldu, sldl) FROM STDIN") as cp:
-                for z, (lat, lon) in zips.items():
-                    d = zip_primary.get(z, {})
-                    cp.write_row((z, lat, lon, d.get("cd119"), d.get("cd120"), d.get("sldu"), d.get("sldl")))
-            with cur.copy("COPY geo_places (state, place_norm, name, geoid, lat, lon, cd119, cd120, sldu, sldl) "
-                          "FROM STDIN") as cp:
-                for (st, pn), p in places.items():
-                    d = place_d[(st, pn)]
-                    cp.write_row((st, pn, p["name"], p["geoid"], p["lat"], p["lon"], d.get("cd119"), d.get("cd120"),
-                                  d.get("sldu"), d.get("sldl")))
-            with cur.copy("COPY geo_zip_districts (zip5, kind, code, share) FROM STDIN") as cp:
-                for r in shares:
-                    cp.write_row(r)
+        four = [("geo_districts", ["kind", "code", "state", "name", "lat", "lon"], dist_rows),
+                ("geo_zips", ["zip5", "lat", "lon", "cd119", "cd120", "sldu", "sldl"],
+                 [(z, lat, lon, *(zip_primary.get(z, {}).get(k) for k in LAYERS)) for z, (lat, lon) in zips.items()]),
+                ("geo_places", ["state", "place_norm", "name", "geoid", "lat", "lon", "cd119", "cd120", "sldu", "sldl"],
+                 [(st, pn, p["name"], p["geoid"], p["lat"], p["lon"], *(place_d[(st, pn)].get(k) for k in LAYERS))
+                  for (st, pn), p in places.items()]),
+                ("geo_zip_districts", ["zip5", "kind", "code", "share"], shares)]
+        changed = 0
+        for table, cols, rows in four:          # only the rows that differ; one transaction
+            added, removed = db.write_differences(conn, table, cols, rows)
+            status(f"geo: {table}: +{added:,} -{removed:,}")
+            changed += added + removed
         conn.commit()
         for t in ("geo_districts", "geo_zips", "geo_places", "geo_zip_districts"):
             conn.execute(f"ANALYZE {t}")
         conn.commit()
-    out = {"zips": len(zips), "places": len(places), "districts": len(dist_rows), "zip_district_rows": len(shares)}
+    out = {"zips": len(zips), "places": len(places), "districts": len(dist_rows), "zip_district_rows": len(shares), "changed": changed}
     status(f"geo: built {out} in {time.time() - t0:.0f}s")
     return out
+
+
+# ---------- weekly update ----------
+WWW = "https://www2.census.gov/geo"
+CHECKS = """CREATE TABLE IF NOT EXISTS geo_checks (id bigserial PRIMARY KEY, checked_at timestamptz NOT NULL DEFAULT now(),
+    ok boolean NOT NULL, version text, changed integer NOT NULL DEFAULT 0, note text)"""
+
+
+def urls(y: int) -> dict[str, str]:
+    g = f"{WWW}/docs/maps-data/data/gazetteer/{y}_Gazetteer/{y}_Gaz_"
+    return {f"gazetteer/{y}/{y}_Gaz_place_national.zip": f"{g}place_national.zip",
+            f"gazetteer/{y}/{y}_Gaz_zcta_national.zip": f"{g}zcta_national.zip",
+            f"{y}/ZCTA520/tl_{y}_us_zcta520.zip": f"{WWW}/tiger/TIGER{y}/ZCTA520/tl_{y}_us_zcta520.zip"}
+
+
+def version_of(y: int, head=None) -> str | None:
+    """Last-Modified of the year's files, or None when the year is not published."""
+    from loader import fetch
+    head = head or fetch.head
+    out = []
+    for url in urls(y).values():
+        try:
+            lm = head(url).get("last-modified")
+        except fetch.FetchError:
+            return None
+        if not lm:
+            return None
+        out.append(lm)
+    return f"{y}|" + "|".join(out)
+
+
+def download(y: int, status=print) -> None:
+    """Every file build() reads for year y (and the 2025 CD shapes), conditional."""
+    from loader import fetch
+    want = dict(urls(y))
+    for folder, sub, code in ((2025, "CD", "cd119"), (y, "CD", "cd120"), (y, "SLDU", "sldu"), (y, "SLDL", "sldl")):
+        base = f"{WWW}/tiger/TIGER{folder}/{sub}/"
+        r = fetch.get(base)
+        r.raise_for_status()
+        for name in sorted(set(re.findall(rf'href="(tl_{folder}_\d\d_{code}\.zip)"', r.text))):
+            want[f"{folder}/{sub}/{name}"] = base + name
+    for rel, url in want.items():
+        (TIGER / rel).parent.mkdir(parents=True, exist_ok=True)
+        got = fetch.download(url, TIGER / rel, source="geo", status=status)
+        if got.deferred:
+            raise RuntimeError("geo: download deferred to the quiet hours")
+
+
+def update(status=print) -> int:
+    """Exit code: 0 rows changed, 9 nothing new."""
+    from loader import fetch
+    lock = db.only_one("geo")
+    if lock is None:
+        return 3
+    with db.connect() as conn:
+        db.setup(conn, CHECKS)
+        if conn.execute("SELECT 1 FROM geo_checks WHERE ok AND checked_at > now() - interval '6 days 12 hours'").fetchone():
+            status("geo: checked this week")
+            return 9
+        last = conn.execute("SELECT version FROM geo_checks WHERE ok ORDER BY id DESC LIMIT 1").fetchone()
+    held = int(last[0].split("|")[0]) if last else YEAR
+    version = version_of(held + 1) or version_of(held)
+    if not version:
+        raise RuntimeError("geo: Census did not answer for the loaded year")
+    changed = 0
+    if last and version != last[0]:
+        y = int(version.split("|")[0])
+        download(y, status)
+        set_year(y)
+        changed = build(status)["changed"]
+    note = None if last else "first check: the loaded files are these"
+    with db.connect() as conn:
+        conn.execute("INSERT INTO geo_checks (ok, version, changed, note) VALUES (true, %s, %s, %s)", (version, changed, note))
+    lock.close()
+    status(f"geo: {version.split('|')[0]} files checked, {changed:,} rows changed")
+    return 0 if changed else 9
 
 
 # Where each kind of record's location comes from (ZIP first for organizations; city first for individuals).
@@ -217,6 +304,8 @@ def rates(status=print) -> dict:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["update"]:
+        sys.exit(update())
     if "--rates" in sys.argv:
         rates()
     else:

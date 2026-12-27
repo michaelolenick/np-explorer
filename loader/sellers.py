@@ -9,11 +9,13 @@ No AI. SEC fair access: filing documents come through loader.fetch (one request 
   python -m loader.sellers cik 1946573            one issuer (submissions API), all resale forms
   python -m loader.sellers index [--from 2026Q4] [--to 2001Q1] [--workers 2]   quarterly form indexes, newest first, resumable
   python -m loader.sellers url URL [--cik N]       parse one filing document (prints rows, writes nothing with --dry)
+  python -m loader.sellers update                  NIGHTLY: only filings in EDGAR's daily indexes since the last good check (exit 9: nothing new)
   python -m loader.sellers status
 """
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import gzip
 import json
 import os
@@ -53,6 +55,8 @@ CREATE TABLE IF NOT EXISTS sellers.footnote_people (
   UNIQUE (holder_id, person_norm));
 CREATE INDEX IF NOT EXISTS fp_name ON sellers.footnote_people (person_norm);
 CREATE TABLE IF NOT EXISTS sellers.progress (quarter text PRIMARY KEY, listed int, done boolean NOT NULL DEFAULT false, updated timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS sellers.checks (checked_at timestamptz PRIMARY KEY DEFAULT now(), ok boolean NOT NULL, through date, filings int NOT NULL DEFAULT 0,
+  holders int NOT NULL DEFAULT 0, links_added int NOT NULL DEFAULT 0, links_removed int NOT NULL DEFAULT 0, linked_to timestamptz);
 """
 
 # ---------- parsing ----------
@@ -542,6 +546,98 @@ def run_index(start, end, workers):
         print(f"{qtr} done: {done[0]} filings, {rows[0]} holder rows", flush=True)
 
 
+# ---------- nightly update (EDGAR daily index) ----------
+OVERLAP_DAYS = 4          # re-list a few days back: late postings; filings already read are skipped
+
+
+def parse_daily(text):
+    """Rows of a daily form index (form.YYYYMMDD.idx) in the forms we read."""
+    out = []
+    for ln in text.splitlines():
+        m = re.match(r"^(.*?)\s+(\d+)\s+(\d{8})\s+edgar/data/\d+/(\d{10}-\d\d-\d{6})\.txt\s*$", ln)
+        if not m:
+            continue
+        head = re.split(r"\s{2,}", m.group(1).strip(), maxsplit=1)
+        if head[0] not in FORMS:
+            continue
+        d = m.group(3)
+        out.append({"form": head[0], "issuer": head[1] if len(head) > 1 else "", "cik": int(m.group(2)),
+                    "filed": f"{d[:4]}-{d[4:6]}-{d[6:]}", "accession": m.group(4)})
+    return out
+
+
+def daily_items(since, today):
+    """Resale-form filings listed in the daily indexes dated since..today (one entry per accession)."""
+    seen, out = set(), []
+    for y, q in sorted({(d.year, (d.month - 1) // 3 + 1) for d in (since + dt.timedelta(n) for n in range((today - since).days + 1))}):
+        base = f"{sec.WWW}/Archives/edgar/daily-index/{y}/QTR{q}"
+        r = fetch.get(f"{base}/index.json", crawl=False)
+        if r.status_code in (403, 404) and (today - dt.date(y, 3 * q - 2, 1)).days < 5:
+            continue                                  # new quarter, no index folder yet
+        r.raise_for_status()
+        for it in r.json()["directory"]["item"]:
+            m = re.match(r"^form\.(\d{8})\.idx$", it["name"])
+            if not m or dt.datetime.strptime(m.group(1), "%Y%m%d").date() < since:
+                continue
+            f = fetch.get(f"{base}/{it['name']}", crawl=False)
+            f.raise_for_status()
+            fetch.archive_bytes("sellers", it["name"], f.content, url=f"{base}/{it['name']}")
+            for d in parse_daily(f.content.decode("latin-1")):
+                if d["accession"] not in seen:        # co-registrants: read once
+                    seen.add(d["accession"]); out.append(d)
+    return out
+
+
+def run_update(workers=2, today=None):
+    """Read only filings not yet in sellers.filings. Returns the exit code: 0 loaded, 9 nothing new, 1 something failed."""
+    from loader import sellers_link
+    today = today or dt.date.today()
+    lock_conn = db.only_one("sellers")
+    if lock_conn is None:
+        print("sellers: an update is already running", flush=True)
+        return 3
+    conn = db.connect()
+    conn.execute("SET lock_timeout = '10s'")
+    conn.execute(DDL); conn.commit()
+    conn.execute("SET lock_timeout = 0"); conn.commit()
+    last = conn.execute("SELECT max(through) FROM sellers.checks").fetchone()[0] or conn.execute("SELECT max(filed) FROM sellers.filings").fetchone()[0]
+    since = (last or today) - dt.timedelta(days=OVERLAP_DAYS)
+    conn.commit()
+    items = daily_items(since, today)
+    have = {r[0] for r in conn.execute("SELECT accession FROM sellers.filings WHERE accession = ANY(%s)", ([d["accession"] for d in items],))}
+    conn.commit()
+    todo = [d for d in items if d["accession"] not in have]
+    print(f"daily indexes since {since}: {len(items)} resale filings listed, {len(todo)} new", flush=True)
+    failed, fresh, done, n_rows = [], set(), [], [0]
+    lock = threading.Lock()
+
+    def one(d):
+        try:
+            n = do_filing(d)
+        except Exception as e:  # noqa: BLE001
+            print(f"  ! {d['accession']} {type(e).__name__}: {e}", flush=True)
+            failed.append(d); return
+        with lock:
+            done.append(d["accession"]); n_rows[0] += n
+            if n:
+                fresh.add(d["cik"])
+            if len(done) % 100 == 0:
+                print(f"  {len(done)}/{len(todo)} filings, {n_rows[0]} holder rows", flush=True)
+    with ThreadPoolExecutor(workers) as ex:
+        list(ex.map(one, todo))
+    # link only what changed: the new holders, and records other loaders touched since the last link
+    added, removed, linked_to = sellers_link.update(conn, done)
+    newest = max((dt.date.fromisoformat(d["filed"]) for d in items), default=last)
+    through = min(dt.date.fromisoformat(d["filed"]) for d in failed) - dt.timedelta(days=1) if failed else max(newest, last or newest)
+    conn.execute("INSERT INTO sellers.checks (ok, through, filings, holders, links_added, links_removed, linked_to) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                 (not failed, through, len(done), n_rows[0], added, removed, linked_to))
+    conn.commit(); conn.close(); lock_conn.close()
+    if fresh:
+        _indexnow(fresh)
+    print(f"update: {len(done)} filings, {n_rows[0]} holder rows, links +{added} -{removed}, {len(failed)} failed", flush=True)
+    return 1 if failed else (0 if done or added or removed else 9)
+
+
 class _Say:
     def emit(self, m):
         print("  " + m, flush=True)
@@ -573,6 +669,7 @@ def main():
     i = sub.add_parser("index"); i.add_argument("--from", dest="start", default=None); i.add_argument("--to", dest="end", default="2001Q1"); i.add_argument("--workers", type=int, default=2)
     u = sub.add_parser("url"); u.add_argument("url"); u.add_argument("--dry", action="store_true")
     sub.add_parser("status")
+    sub.add_parser("update").add_argument("--workers", type=int, default=2)
     a = ap.parse_args()
     conn = db.connect(); conn.execute(DDL); conn.commit(); conn.close()
     if a.cmd == "cik": run_cik(a.cik)
@@ -581,6 +678,7 @@ def main():
         if not start:
             t = time.gmtime(); start = f"{t.tm_year}Q{(t.tm_mon - 1) // 3 + 1}"
         run_index(start, a.end, a.workers)
+    elif a.cmd == "update": sys.exit(run_update(a.workers))
     elif a.cmd == "url":
         raw = _get(a.url)
         for g in parse_doc(raw):

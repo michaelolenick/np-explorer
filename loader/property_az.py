@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import zipfile
 from datetime import date
 from pathlib import Path
@@ -99,6 +100,69 @@ def run(path, no_download):
         grantee_addr = EXCLUDED.grantee_addr, grantee_kind = EXCLUDED.grantee_kind, retrieved_at = now()""")
     conn.commit()
     print(f"read {n:,} rows from {f}")
+    return n
+
+
+def write(conn, fh) -> int:
+    """Insert new sales and update changed ones; unchanged rows are not touched. Returns rows written (commits)."""
+    cols = ", ".join(COLS)
+    key = "t.county = n.county AND t.parcel_id = n.parcel_id AND t.source = n.source AND t.deed_no = n.deed_no AND t.sale_date IS NOT DISTINCT FROM n.sale_date"
+    conn.execute("CREATE TEMP TABLE _tr (LIKE property.transfers INCLUDING DEFAULTS)")
+    with conn.cursor() as cur:
+        n = db.copy_rows(cur, "_tr", COLS, rows(fh))
+    held = conn.execute("SELECT count(*) FROM property.transfers WHERE source = %s", (SOURCE,)).fetchone()[0]
+    if not n:
+        raise RuntimeError("property_az: the file is empty")
+    conn.execute(f"CREATE TEMP TABLE _tn AS SELECT DISTINCT ON (source, parcel_id, deed_no, sale_date) {cols} FROM _tr")
+    conn.execute("CREATE INDEX ON _tn (county, parcel_id)")
+    conn.execute("ANALYZE _tn")
+    upd = ("price", "grantor", "grantor_norm", "grantee", "grantee_norm", "grantee_addr", "grantee_kind")
+    changed = conn.execute(f"""UPDATE property.transfers t SET {', '.join(f'{c} = n.{c}' for c in upd)}, retrieved_at = now() FROM _tn n
+        WHERE {key} AND ({', '.join('t.' + c for c in upd)}) IS DISTINCT FROM ({', '.join('n.' + c for c in upd)})""").rowcount
+    new = conn.execute(f"""INSERT INTO property.transfers ({cols}) SELECT {', '.join('n.' + c for c in COLS)} FROM _tn n
+        WHERE NOT EXISTS (SELECT 1 FROM property.transfers t WHERE {key})""").rowcount
+    conn.execute("DROP TABLE _tr, _tn")
+    conn.commit()
+    print(f"property_az: {n:,} rows in the file ({held:,} held before), {new:,} new, {changed:,} changed", flush=True)
+    return new + changed
+
+
+def modified() -> int:
+    """The item's last change, epoch milliseconds."""
+    r = fetch.get(f"https://www.arcgis.com/sharing/rest/content/items/{ITEM}", params={"f": "json"}, crawl=False)
+    r.raise_for_status()
+    return int(r.json()["modified"])
+
+
+def update(conn) -> int:
+    """Fetch the monthly file only when the item changed since the data held. Returns rows written."""
+    from loader.property_registry import mark, version_of
+    now = modified()
+    held = version_of(conn, SOURCE)
+    if held is None:      # first check: the loaded rows' own date says whether this file is already in
+        at = conn.execute("SELECT extract(epoch FROM max(retrieved_at)) * 1000 FROM property.transfers WHERE source = %s", (SOURCE,)).fetchone()[0]
+        held = str(now) if at and now <= at else None
+    if held and now < int(held):
+        raise RuntimeError("property_az: the source file is older than what is loaded")
+    if held and now == int(held):
+        mark(conn, SOURCE, 0, held)
+        return 0
+    new = DIR / "new"
+    new.mkdir(parents=True, exist_ok=True)
+    z = new / "sales.zip"
+    z.unlink(missing_ok=True)       # always the server's current file
+    r = fetch.download(URL, z, source=SOURCE, status=print, force=True)
+    if r.deferred:
+        return 0
+    with zipfile.ZipFile(z) as zf:
+        name = next(x for x in zf.namelist() if x.endswith("Sales_Affidavits.txt"))
+        with zf.open(name) as raw:
+            n = write(conn, io.TextIOWrapper(raw, encoding="latin-1", newline=""))
+    if n:
+        from loader.property_cluster import refresh_deals
+        refresh_deals(conn)
+    mark(conn, SOURCE, n, str(now))
+    z.unlink()
     return n
 
 

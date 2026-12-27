@@ -30,6 +30,11 @@ to fifth products; publication date; change type; and on research rows the secon
 the expenditure categories, preclinical indicator, ClinicalTrials.gov id, research link and context of research.
 
 Usage: .venv/bin/python -m loader.openpayments [load [YEAR ...]] [build] [links]
+       .venv/bin/python -m loader.openpayments update      NIGHTLY: has CMS republished? (exit 9: no)
+
+update reads CMS's dataset catalog (a few KB; CMS publishes each June and refreshes in January). Only when a detail file's publication
+changed is that file downloaded, compared with the rows held and only the differences written (record_id), then the totals and links are
+brought up to date in place. State is in op_files.publication and op_checks, never taken from files on disk.
 """
 
 from __future__ import annotations
@@ -42,7 +47,7 @@ import sys
 from pathlib import Path
 
 from app.names import normalize_name
-from loader import db
+from loader import db, fetch
 
 RAW = Path("/bulk/openpayments")
 FIRST_YEAR = 2019
@@ -166,15 +171,20 @@ def _payer(c, row):
                  _s(c.get(row, "Applicable_Manufacturer_or_Applicable_GPO_Making_Payment_Country"), 60))
 
 
-def load_file(conn, kind: str, year: int, status=print) -> int:
+def load_file(conn, kind: str, year: int, status=print, path: Path | None = None,
+              tables: tuple[str, str, str] = ("op_payments", "op_rcpt_raw", "op_payer_raw")) -> int:
+    """First load of one file (replaces it). With other `tables` (update's staging) nothing live is touched."""
     name = f"OP_DTL_{KINDS[kind]}_PGYR{year}.csv"
-    path = RAW / name
+    path = path or RAW / name
     if not path.exists() or (path.with_name(name + ".part")).exists():
         return 0
-    conn.execute("DELETE FROM op_payments WHERE kind = %s AND program_year = %s", (kind, year))
-    conn.execute("DELETE FROM op_rcpt_raw WHERE file = %s", (name,))
-    conn.execute("DELETE FROM op_payer_raw WHERE file = %s", (name,))
-    conn.commit()
+    pay_t, rcpt_t, payer_t = tables
+    live = pay_t == "op_payments"
+    if live:
+        conn.execute("DELETE FROM op_payments WHERE kind = %s AND program_year = %s", (kind, year))
+        conn.execute("DELETE FROM op_rcpt_raw WHERE file = %s", (name,))
+        conn.execute("DELETE FROM op_payer_raw WHERE file = %s", (name,))
+        conn.commit()
     seen_r, seen_p = set(), set()
     n = 0
     # One COPY at a time per connection: recipients and payers go to side files, copied in after the payments.
@@ -184,7 +194,7 @@ def load_file(conn, kind: str, year: int, status=print) -> int:
         reader = csv.reader(f)
         c = Cols(next(reader))
         cr, cpy = _SideWriter(fr), _SideWriter(fp)
-        with cur.copy(f"COPY op_payments ({', '.join(PAY_COLS)}) FROM STDIN") as cp:
+        with cur.copy(f"COPY {pay_t} ({', '.join(PAY_COLS)}) FROM STDIN") as cp:
             for row in reader:
                 rid = _int(c.get(row, "Record_ID"))
                 if not rid:
@@ -237,11 +247,14 @@ def load_file(conn, kind: str, year: int, status=print) -> int:
                 if n % 2_000_000 == 0:
                     status(f"openpayments: {name}: {n:,} rows")
     with conn.cursor() as cur:
-        for side, table, cols in ((side_r, "op_rcpt_raw", RCPT_COLS), (side_p, "op_payer_raw", PAYER_COLS)):
+        for side, table, cols in ((side_r, rcpt_t, RCPT_COLS), (side_p, payer_t, PAYER_COLS)):
             with open(side, "rb") as sf, cur.copy(f"COPY {table} ({', '.join(cols)}) FROM STDIN (FORMAT csv)") as cp:
                 while chunk := sf.read(1 << 20):
                     cp.write(chunk)
             side.unlink()
+    if not live:
+        conn.commit()
+        return n
     conn.execute("""INSERT INTO op_files (file, kind, year, bytes, rows, loaded) VALUES (%s, %s, %s, %s, %s, now())
                     ON CONFLICT (file) DO UPDATE SET bytes = excluded.bytes, rows = excluded.rows, loaded = now()""",
                  (name, kind, year, path.stat().st_size, n))
@@ -260,6 +273,43 @@ def load(years=None, status=print) -> int:
             for kind in KINDS:
                 total += load_file(conn, kind, year, status)
     return total
+
+
+def apply_rows(conn, table: str, source: str, cols: list[str], where: str = "true", args: tuple = (),
+               ignore: tuple[str, ...] = ()) -> tuple[int, int]:
+    """Make the rows of `table` matching `where` equal the rows of `source`, writing only differences, 50,000 at a time.
+    ignore: columns written with a new row but not compared (load stamps). Returns (added, removed). The caller commits."""
+    c = ", ".join(cols)
+    h = f"md5(ROW({', '.join(x for x in cols if x not in ignore)})::text)"
+    num = f"SELECT ctid AS row_id, {h} AS h, row_number() OVER (PARTITION BY {h}) AS k FROM "
+    conn.execute("DROP TABLE IF EXISTS ar_old, ar_new, ar_del, ar_add")
+    conn.execute(f"CREATE TEMP TABLE ar_old AS {num}{table} WHERE {where}", args or None)
+    conn.execute(f"CREATE TEMP TABLE ar_new AS {num}{source}")
+    conn.execute("ANALYZE ar_old")
+    conn.execute("ANALYZE ar_new")
+    conn.execute(f"""CREATE TEMP TABLE ar_del AS SELECT row_id, (row_number() OVER ()) / {BATCH} AS b FROM ar_old o
+                     WHERE NOT EXISTS (SELECT 1 FROM ar_new n WHERE n.h = o.h AND n.k = o.k)""")
+    conn.execute(f"""CREATE TEMP TABLE ar_add AS SELECT row_id, (row_number() OVER ()) / {BATCH} AS b FROM ar_new n
+                     WHERE NOT EXISTS (SELECT 1 FROM ar_old o WHERE o.h = n.h AND o.k = n.k)""")
+    added = removed = 0
+    for (i,) in conn.execute("SELECT DISTINCT b FROM ar_del ORDER BY 1").fetchall():
+        removed += conn.execute(f"DELETE FROM {table} t USING ar_del d WHERE d.b = %s AND t.ctid = d.row_id", (i,)).rowcount
+    for (i,) in conn.execute("SELECT DISTINCT b FROM ar_add ORDER BY 1").fetchall():
+        added += conn.execute(f"INSERT INTO {table} ({c}) SELECT {', '.join('s.' + x for x in cols)} FROM {source} s "
+                              "JOIN ar_add a ON a.row_id = s.ctid AND a.b = %s", (i,)).rowcount
+    conn.execute("DROP TABLE ar_old, ar_new, ar_del, ar_add")
+    return added, removed
+
+
+def same_rows(conn, name: str) -> None:
+    """name_new -> name in place (the first build renames it)."""
+    if conn.execute("SELECT to_regclass(%s) IS NULL", (name,)).fetchone()[0]:
+        db.swap_table(conn, name)
+        return
+    cols = [r[0] for r in conn.execute("""SELECT attname FROM pg_attribute WHERE attrelid = %s::regclass AND attnum > 0
+                                          AND NOT attisdropped ORDER BY attnum""", (f"{name}_new",)).fetchall()]
+    apply_rows(conn, name, f"{name}_new", cols)
+    conn.execute(f"DROP TABLE {name}_new")
 
 
 def build(status=print) -> None:
@@ -314,7 +364,7 @@ def build(status=print) -> None:
         conn.execute("CREATE INDEX ON op_recipients_new (npi)")
         if db.has_extension(conn, "pg_trgm"):
             conn.execute("CREATE INDEX ON op_recipients_new USING gin (name_norm gin_trgm_ops)")
-        db.swap_table(conn, "op_recipients")
+        db.merge_table(conn, "op_recipients", "key")
         conn.commit()
         status("openpayments: payers")
         conn.execute("DROP TABLE IF EXISTS op_payers_new")
@@ -334,7 +384,7 @@ def build(status=print) -> None:
         conn.execute("ALTER TABLE op_payers_new ADD PRIMARY KEY (id)")
         conn.execute("CREATE INDEX ON op_payers_new (total DESC)")
         conn.execute("CREATE INDEX ON op_payers_new (lower(name))")
-        db.swap_table(conn, "op_payers")
+        db.merge_table(conn, "op_payers", "id")
         conn.execute("ANALYZE op_payments")
         conn.commit()
         # Summaries the pages read instead of scanning op_payments: by year, by payer and year, by payer and nature,
@@ -345,12 +395,12 @@ def build(status=print) -> None:
                         SELECT payer_id, program_year, kind, count(*) AS n, sum(amount) AS total, count(DISTINCT recipient_key) AS recipients
                         FROM op_payments GROUP BY 1, 2, 3""")
         conn.execute("CREATE INDEX ON op_payer_years_new (payer_id)")
-        db.swap_table(conn, "op_payer_years")
+        same_rows(conn, "op_payer_years")
         conn.execute("DROP TABLE IF EXISTS op_payer_natures_new")
         conn.execute("""CREATE TABLE op_payer_natures_new AS
                         SELECT payer_id, nature, count(*) AS n, sum(amount) AS total FROM op_payments GROUP BY 1, 2""")
         conn.execute("CREATE INDEX ON op_payer_natures_new (payer_id)")
-        db.swap_table(conn, "op_payer_natures")
+        same_rows(conn, "op_payer_natures")
         conn.execute("DROP TABLE IF EXISTS op_payer_top_new")
         conn.execute("""CREATE TABLE op_payer_top_new AS
                         SELECT * FROM (SELECT payer_id, recipient_key, n, total,
@@ -358,7 +408,7 @@ def build(status=print) -> None:
                                        FROM (SELECT payer_id, recipient_key, count(*) AS n, sum(amount) AS total FROM op_payments
                                              GROUP BY 1, 2) x) y WHERE rk <= 100""")
         conn.execute("CREATE INDEX ON op_payer_top_new (payer_id, rk)")
-        db.swap_table(conn, "op_payer_top")
+        same_rows(conn, "op_payer_top")
         conn.execute("DROP TABLE IF EXISTS op_payer_products_new")
         conn.execute("""CREATE TABLE op_payer_products_new AS
                         SELECT * FROM (SELECT payer_id, product, product_type, category, n, total,
@@ -366,7 +416,7 @@ def build(status=print) -> None:
                                        FROM (SELECT payer_id, product, product_type, category, count(*) AS n, sum(amount) AS total
                                              FROM op_payments WHERE product IS NOT NULL GROUP BY 1, 2, 3, 4) x) y WHERE rk <= 40""")
         conn.execute("CREATE INDEX ON op_payer_products_new (payer_id, rk)")
-        db.swap_table(conn, "op_payer_products")
+        same_rows(conn, "op_payer_products")
         conn.commit()
         n = conn.execute("SELECT (SELECT count(*) FROM op_payments), (SELECT count(*) FROM op_recipients), (SELECT count(*) FROM op_payers)").fetchone()
     status(f"openpayments: {n[0]:,} payments, {n[1]:,} recipients, {n[2]:,} payers")
@@ -394,7 +444,8 @@ def links(status=print) -> dict:
         conn.execute("""CREATE TABLE IF NOT EXISTS op_org_links (key text NOT NULL, kind text NOT NULL, target_kind text NOT NULL,
                         target_key text NOT NULL, how text NOT NULL, PRIMARY KEY (key, kind, target_kind, target_key))""")
         conn.execute("CREATE INDEX IF NOT EXISTS op_org_links_target ON op_org_links (target_kind, target_key)")
-        conn.execute("TRUNCATE op_person_links, op_org_links")
+        conn.execute("CREATE TEMP TABLE op_pl_t (LIKE op_person_links INCLUDING ALL) ON COMMIT DROP")
+        conn.execute("CREATE TEMP TABLE op_ol_t (LIKE op_org_links INCLUDING ALL) ON COMMIT DROP")
         # Recipients' normalized names, by the site's normalizer (a middle name or initial is required).
         rows = conn.execute("""SELECT key, first, middle, last, suffix, state FROM op_recipients
                                WHERE profile_id IS NOT NULL AND middle IS NOT NULL AND state IS NOT NULL""").fetchall()
@@ -406,7 +457,7 @@ def links(status=print) -> dict:
                     cp.write_row((key, nn, st))
         conn.execute("CREATE INDEX ON op_rn (name_norm)")
         n_people = conn.execute("""
-            INSERT INTO op_person_links (recipient_key, cluster_id, how)
+            INSERT INTO op_pl_t (recipient_key, cluster_id, how)
             SELECT r.key, u.id, 'full name with a middle part, and the recipient''s state'
             FROM op_rn r JOIN (SELECT name_norm, min(id) AS id, min(states) AS states FROM person_clusters
                                WHERE NOT coalesce(is_institution, false) GROUP BY name_norm HAVING count(*) = 1) u
@@ -433,27 +484,163 @@ def links(status=print) -> dict:
                 if len(c) >= 4:
                     cp.write_row((kind, key, c, st))
         n_org = conn.execute("""
-            INSERT INTO op_org_links (key, kind, target_kind, target_key, how)
+            INSERT INTO op_ol_t (key, kind, target_kind, target_key, how)
             SELECT s.key, s.kind, 'org', o.ein, 'name and state'
             FROM (SELECT kind, core, state, min(key) AS key FROM op_sc GROUP BY 1, 2, 3 HAVING count(*) = 1) s
             JOIN op_oc1 o ON o.core = s.core AND o.state = s.state""").rowcount
         n_biz = 0
         if conn.execute("SELECT to_regclass('biz_entities') IS NOT NULL").fetchone()[0]:
             n_biz = conn.execute("""
-                INSERT INTO op_org_links (key, kind, target_kind, target_key, how)
+                INSERT INTO op_ol_t (key, kind, target_kind, target_key, how)
                 SELECT s.key, s.kind, 'biz', e.state || ':' || e.entity_id, 'name and state'
                 FROM (SELECT kind, core, state, min(key) AS key FROM op_sc GROUP BY 1, 2, 3 HAVING count(*) = 1) s
                 JOIN (SELECT name_core, addr_state, min(state) AS state, min(entity_id) AS entity_id FROM biz_entities
                       WHERE name_core <> '' AND addr_state IS NOT NULL GROUP BY 1, 2 HAVING count(*) = 1) e
                      ON e.name_core = s.core AND e.addr_state = s.state
                 ON CONFLICT DO NOTHING""").rowcount
+        apply_rows(conn, "op_person_links", "op_pl_t", ["recipient_key", "cluster_id", "how"])
+        apply_rows(conn, "op_org_links", "op_ol_t", ["key", "kind", "target_kind", "target_key", "how"])
         conn.commit()
     status(f"openpayments links: {n_people:,} people, {n_org:,} nonprofits, {n_biz:,} business registrations")
     return {"people": n_people, "orgs": n_org, "biz": n_biz}
 
 
+# ---------- nightly update ----------
+CATALOG = "https://openpaymentsdata.cms.gov/api/1/metastore/schemas/dataset/items"
+BATCH = 50_000
+CHECKS = """CREATE TABLE IF NOT EXISTS op_checks (id bigserial PRIMARY KEY, checked_at timestamptz NOT NULL DEFAULT now(), ok boolean NOT NULL,
+            changed bigint NOT NULL DEFAULT 0, publication text, note text);
+            ALTER TABLE op_files ADD COLUMN IF NOT EXISTS publication text"""
+TITLES = {"General": "g", "Research": "r", "Ownership": "o"}
+
+
+def pub_date(publication: str) -> dt.date:
+    """'P06302026_06032026' -> 2026-06-30 (the publication date)."""
+    return dt.datetime.strptime(publication[1:9], "%m%d%Y").date()
+
+
+def catalog_files(items: list[dict]) -> dict[tuple[str, int], tuple[str, str]]:
+    """{(kind, year): (publication, url)} for the detail files in CMS's catalog."""
+    out = {}
+    for d in items:
+        m = re.fullmatch(r"(\d{4}) (General|Research|Ownership) Payment Data", d.get("title") or "")
+        if not m:
+            continue
+        url = d["distribution"][0]["downloadURL"]
+        p = re.search(r"_(P\d{8}_\d{8})\.csv$", url)
+        if p:
+            out[(TITLES[m[2]], int(m[1]))] = (p[1], url)
+    return out
+
+
+def catalog() -> dict:
+    r = fetch.get(CATALOG, crawl=False, timeout=120)
+    r.raise_for_status()
+    found = catalog_files(r.json())
+    if not found:
+        raise RuntimeError("openpayments: no detail files found in CMS's catalog (titles changed?)")
+    return found
+
+
+def apply_file(conn, kind: str, year: int, path: Path, status=print) -> int:
+    """Stage one new file, then write only what differs from the rows held. Returns rows written."""
+    name = f"OP_DTL_{KINDS[kind]}_PGYR{year}.csv"
+    conn.execute("DROP TABLE IF EXISTS op_st, op_st_r, op_st_p, op_st_d")
+    conn.execute("CREATE TEMP TABLE op_st (LIKE op_payments)")
+    conn.execute("CREATE TEMP TABLE op_st_r (LIKE op_rcpt_raw)")
+    conn.execute("CREATE TEMP TABLE op_st_p (LIKE op_payer_raw)")
+    n = load_file(conn, kind, year, status, path=path, tables=("op_st", "op_st_r", "op_st_p"))
+    held = conn.execute("SELECT count(*) FROM op_payments WHERE kind = %s AND program_year = %s", (kind, year)).fetchone()[0]
+    if n < 0.8 * held or not n:
+        raise RuntimeError(f"{name}: the new file has {n:,} rows, {held:,} are loaded; nothing changed")
+    conn.execute("CREATE UNIQUE INDEX ON op_st (record_id)")
+    conn.execute("ANALYZE op_st")
+    # what differs: new or changed records
+    eq = " AND ".join(["t.record_id = s.record_id"] + [f"t.{c} IS NOT DISTINCT FROM s.{c}" for c in PAY_COLS[1:]])
+    conn.execute(f"CREATE TEMP TABLE op_st_d AS SELECT s.record_id, (row_number() OVER ()) / {BATCH} AS b FROM op_st s "
+                 f"WHERE NOT EXISTS (SELECT 1 FROM op_payments t WHERE {eq})")
+    conn.execute("CREATE INDEX ON op_st_d (b)")
+    conn.commit()
+    gone = conn.execute("""DELETE FROM op_payments t WHERE t.kind = %s AND t.program_year = %s
+                           AND NOT EXISTS (SELECT 1 FROM op_st s WHERE s.record_id = t.record_id)""", (kind, year)).rowcount
+    conn.commit()
+    put = 0
+    cols = ", ".join(PAY_COLS)
+    for (b,) in conn.execute("SELECT DISTINCT b FROM op_st_d ORDER BY 1").fetchall():
+        put += conn.execute(f"""INSERT INTO op_payments ({cols}) SELECT {', '.join('s.' + c for c in PAY_COLS)} FROM op_st_d d JOIN op_st s USING (record_id)
+            WHERE d.b = %s ON CONFLICT (record_id) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in PAY_COLS[1:])}""", (b,)).rowcount
+        conn.commit()
+    apply_rows(conn, "op_rcpt_raw", "op_st_r", RCPT_COLS, "file = %s", (name,))
+    apply_rows(conn, "op_payer_raw", "op_st_p", PAYER_COLS, "file = %s", (name,))
+    conn.execute("DROP TABLE op_st, op_st_r, op_st_p, op_st_d")
+    conn.commit()
+    status(f"openpayments: {name}: {n:,} rows in the file, {put:,} new or changed, {gone:,} removed")
+    return put + gone
+
+
+def update(only: list[tuple[str, int]] | None = None, status=print) -> int:
+    """Exit code: 0 rows changed, 9 nothing new. only: re-check these files even if the publication is the same."""
+    lock = db.only_one("openpayments")
+    if lock is None:
+        status("openpayments: an update is already running")
+        return 3
+    with db.connect() as conn:
+        conn.execute("SET lock_timeout = '10s'")
+        conn.execute(DDL)
+        for q in CHECKS.split(";"):
+            conn.execute(q)
+        ensure_norm_function(conn)
+        conn.commit()
+        conn.execute("SET lock_timeout = 0")
+        conn.execute("SET statement_timeout = 0")
+        conn.commit()
+        files = catalog()
+        held = {(k, y): (p, at) for k, y, p, at in conn.execute("SELECT kind, year, publication, loaded FROM op_files").fetchall()}
+        # files loaded before publications were recorded: loaded after CMS posted the one on offer means it is that one
+        for key, (pub, _url) in files.items():
+            if key in held and held[key][0] is None and held[key][1].date() > pub_date(pub):
+                conn.execute("UPDATE op_files SET publication = %s WHERE kind = %s AND year = %s", (pub, *key))
+                held[key] = (pub, held[key][1])
+        conn.commit()
+        todo = []
+        for key, (pub, url) in sorted(files.items()):
+            have = held.get(key, (None, None))[0]
+            if have and pub_date(pub) < pub_date(have):
+                raise RuntimeError(f"openpayments: CMS offers {pub}, older than the {have} loaded")
+            if (have != pub and only is None) or (only and key in only):
+                todo.append((key, pub, url))
+        changed = 0
+        for (kind, year), pub, url in todo:
+            name = f"OP_DTL_{KINDS[kind]}_PGYR{year}.csv"
+            path = RAW / "new" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.unlink(missing_ok=True)       # always the server's copy, never a file left on this disk
+            r = fetch.download(url, path, source="openpayments", force=True, timeout=1800, status=status)
+            if r.deferred:
+                continue
+            changed += apply_file(conn, kind, year, path, status)
+            conn.execute("""INSERT INTO op_files (file, kind, year, bytes, rows, loaded, publication) VALUES (%s, %s, %s, %s,
+                (SELECT count(*) FROM op_payments WHERE kind = %s AND program_year = %s), now(), %s) ON CONFLICT (file)
+                DO UPDATE SET bytes = excluded.bytes, rows = excluded.rows, loaded = now(), publication = excluded.publication""",
+                         (name, kind, year, path.stat().st_size, kind, year, pub))
+            conn.commit()
+            path.unlink()                      # kept in the raw archive
+        newest = max((p for p, _ in files.values()), key=pub_date)
+    if changed:
+        build(status)
+        links(status)
+    with db.connect() as conn:
+        conn.execute("INSERT INTO op_checks (ok, changed, publication) VALUES (true, %s, %s)", (changed, newest))
+        conn.commit()
+    lock.close()
+    status(f"openpayments: publication {newest}, {len(todo)} files checked, {changed:,} rows changed")
+    return 0 if changed else 9
+
+
 def main(argv=None) -> int:
     argv = list(argv if argv is not None else sys.argv[1:]) or ["load", "build", "links"]
+    if argv[0] == "update":            # `update o2025` re-checks one file
+        return update([(a[0], int(a[1:])) for a in argv[1:]] or None)
     with db.connect() as conn:
         ensure_norm_function(conn)
         conn.commit()

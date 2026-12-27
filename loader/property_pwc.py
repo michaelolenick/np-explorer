@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sys
 import tarfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from loader import db
@@ -92,6 +92,52 @@ def run():
         print(f"{total:,} parcels (objectid {after})", flush=True)
     polite.archive_dir(SOURCE, PAGES, name="pages.tar")
     print("done", total)
+
+
+def parcel_rows(feats):
+    for f in feats:
+        a = f["attributes"]
+        if not a.get("GPIN"):
+            continue
+        owner = (a.get("CAMA_OWNER_CUR") or "").strip()
+        addr = " ".join(str(x).strip() for x in (a.get("CAMA_ADDRESS2"), a.get("CAMA_ADDRESS3"), a.get("CAMA_CITY"), a.get("CAMA_STATE"), a.get("CAMA_ZIPCODE")) if x and str(x).strip())
+        site = " ".join(str(x).strip() for x in (a.get("ST_NO"), a.get("ST_NAME"), a.get("ST_TYPE")) if x and str(x).strip())
+        yield (SOURCE, "Prince William", "VA", a["GPIN"].strip(), owner, norm(owner), addr, site, a.get("CITY"), a.get("DEED_ACREAGE"), a.get("CAMA_USECODE"), BASE + "?f=html")
+
+
+EVERY_DAYS = 7
+UPD = ("owner", "owner_norm", "owner_addr", "site_address", "acres", "land_use")
+
+
+def update(conn) -> int:
+    """Once a week: read the layer (no reliable change date for owners) and write only the parcels that differ. Returns rows written."""
+    from loader.property_registry import last_check, mark
+    last = last_check(conn, SOURCE)
+    if last and datetime.now(timezone.utc) - last < timedelta(days=EVERY_DAYS, hours=-4):
+        return 0
+    PAGES.mkdir(parents=True, exist_ok=True)
+    after, got = 0, {}
+    while True:
+        feats = fetch(None, after)
+        if not feats:
+            break
+        after = max(f["attributes"]["objectid"] for f in feats)
+        for row in parcel_rows(feats):
+            got.setdefault(row[3], row)
+    held = conn.execute("SELECT count(*) FROM property.parcels WHERE source = %s", (SOURCE,)).fetchone()[0]
+    if len(got) < 0.8 * held:
+        raise RuntimeError(f"pwc: only {len(got):,} parcels read, {held:,} held; nothing changed")
+    cols = ", ".join(COLS)
+    conn.execute("CREATE TEMP TABLE _p (LIKE property.parcels INCLUDING DEFAULTS)")
+    with conn.cursor() as cur:
+        db.copy_rows(cur, "_p", COLS, got.values())
+    n = conn.execute(f"""INSERT INTO property.parcels ({cols}) SELECT {cols} FROM _p
+        ON CONFLICT (source, parcel_id) DO UPDATE SET {', '.join(f'{c} = EXCLUDED.{c}' for c in UPD)}, retrieved_at = now()
+        WHERE ({', '.join('property.parcels.' + c for c in UPD)}) IS DISTINCT FROM ({', '.join('EXCLUDED.' + c for c in UPD)})""").rowcount
+    conn.execute("DROP TABLE _p")
+    mark(conn, SOURCE, n, None, f"{len(got)} parcels at the source")
+    print(f"property_pwc: {len(got):,} parcels read, {n:,} written", flush=True)
+    return n
 
 
 def status():

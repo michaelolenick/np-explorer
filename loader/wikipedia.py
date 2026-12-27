@@ -22,6 +22,8 @@ Commands (python -m loader.wikipedia ...):
   judge METHOD N OK    record a judged sample in wiki.precision
   publish              xlinks rows (xlink kind 'wikipedia'), shown links only, and the boards' source table
   status
+  update [--plan]      WEEKLY: ask the MediaWiki API for the revision ids of the pages FURP shows (50 per request) and refetch only
+                       the pages that changed (exit 9: nothing changed). --plan prints the request count and asks nothing.
 """
 from __future__ import annotations
 
@@ -31,7 +33,7 @@ import os
 import re
 import sys
 import time
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 from app.names import normalize_name, normalize_org
 from loader import db
@@ -1035,9 +1037,121 @@ def publish(xlinks: bool = True) -> None:
         log(f"publish: board sources {c} ({time.time() - t0:.0f}s); build the boards: scripts/load.py boards --only wikipedia-nonprofit-leaders,wikipedia-notable-boards,wikipedia-big-nonprofits")
 
 
+# ---------- weekly update from the API (no dumps) ----------
+API = "https://en.wikipedia.org/w/api.php"
+TITLES_PER_ASK = 50        # revision ids: the API's limit for titles
+PAGES_PER_FETCH = 20       # page text is large: fewer per request
+UPDATE_DDL = ("ALTER TABLE wiki.entity ADD COLUMN IF NOT EXISTS revid bigint",
+              """CREATE TABLE IF NOT EXISTS wiki.checks (id bigserial PRIMARY KEY, checked_at timestamptz NOT NULL DEFAULT now(),
+                     ok boolean NOT NULL, asked integer, refetched integer, changed integer, note text)""")
+
+
+def _api_pages(titles: list[str], rvprop: str, get=None) -> dict:
+    """{requested title: (revid, timestamp, wikitext or None)} for one batch; follows the API's `continue`."""
+    from loader import fetch
+    get = get or (lambda u: fetch.get(u, crawl=False, timeout=120))
+    params = {"action": "query", "prop": "revisions", "rvprop": rvprop, "titles": "|".join(titles), "format": "json",
+              "formatversion": "2", "maxlag": "5"}
+    if "content" in rvprop:
+        params["rvslots"] = "main"
+    out, more = {}, {}
+    while True:
+        r = get(API + "?" + urlencode({**params, **more}))
+        r.raise_for_status()
+        d = r.json()
+        if "error" in d:
+            raise RuntimeError(f"MediaWiki API: {d['error'].get('code')}")
+        q = d.get("query", {})
+        asked = {n["to"]: n["from"] for n in q.get("normalized", [])}
+        for pg in q.get("pages", []):
+            rev = (pg.get("revisions") or [None])[0]
+            if rev:
+                out[asked.get(pg["title"], pg["title"])] = (rev["revid"], rev.get("timestamp"),
+                                                           ((rev.get("slots") or {}).get("main") or {}).get("content"))
+        more = d.get("continue")
+        if not more:
+            return out
+
+
+def changed_pages(held: dict, seen: dict) -> list[str]:
+    """Titles to refetch: a new revision id; or, with none held yet, a page edited after the dump it was read from."""
+    out = []
+    for title, (revid, stamp, _) in seen.items():
+        old, dump = held[title][1], held[title][2]
+        if (old is None and (stamp or "")[:10] >= (dump or DUMP_DATE)) or (old is not None and revid != old):
+            out.append(title)
+    return out
+
+
+def update(plan: bool = False, get=None) -> int:
+    """Exit code: 0 pages changed, 9 nothing new. Titles that are gone or now redirect keep the text they have."""
+    lock = db.only_one("wikipedia")
+    if lock is None:
+        log("update: already running")
+        return 3
+    conn = db.connect(autocommit=True)
+    conn.execute("SET lock_timeout = '10s'")
+    for sql in UPDATE_DDL:
+        conn.execute(sql)
+    conn.execute("SET lock_timeout = 0")
+    if not plan and conn.execute("SELECT 1 FROM wiki.checks WHERE ok AND checked_at > now() - interval '6 days 12 hours'").fetchone():
+        log("update: checked this week")
+        return 9
+    rows = conn.execute("""SELECT e.qid, e.title, e.revid, coalesce(e.dump_date, %s), e.short_desc, e.lead FROM wiki.entity e
+                           WHERE e.has_article AND e.title IS NOT NULL AND EXISTS (SELECT 1 FROM wiki.link l WHERE l.qid = e.qid AND l.show)
+                           ORDER BY e.title""", (DUMP_DATE,)).fetchall()
+    held = {r[1]: (r[0], r[2], r[3], r[4], r[5]) for r in rows}
+    titles = list(held)
+    asks = -(-len(titles) // TITLES_PER_ASK)
+    log(f"update: {len(titles):,} pages, {asks:,} revision-id requests, plus one per {PAGES_PER_FETCH} changed pages")
+    if plan:
+        return 9
+    seen = {}
+    for i in range(0, len(titles), TITLES_PER_ASK):
+        seen.update(_api_pages(titles[i:i + TITLES_PER_ASK], "ids|timestamp", get))
+    seen = {t: v for t, v in seen.items() if t in held}
+    if len(seen) < 0.8 * len(titles):
+        raise RuntimeError(f"update: the API answered for {len(seen):,} of {len(titles):,} pages; nothing changed")
+    todo = changed_pages(held, seen)
+    same = [t for t in seen if t not in set(todo) and held[t][1] != seen[t][0]]
+    with conn.cursor() as cur:
+        cur.executemany("UPDATE wiki.entity SET revid = %s WHERE qid = %s", [(seen[t][0], held[t][0]) for t in same])
+    log(f"update: {len(todo):,} pages changed, {-(-len(todo) // PAGES_PER_FETCH):,} requests to refetch them")
+    changed = []
+    for i in range(0, len(todo), PAGES_PER_FETCH):
+        for title, (revid, _, text) in _api_pages(todo[i:i + PAGES_PER_FETCH], "ids|timestamp|content", get).items():
+            if title not in held or text is None:
+                continue
+            qid, _, _, short, lead_ = held[title]
+            new_short, new_lead = short, lead_
+            if not text.lstrip().lower().startswith("#redirect"):
+                try:
+                    sh, plain = _strip_markup(text)
+                    new_short, new_lead = ((sh or None) and sh[:200]) or short, lead_sentences(plain) or lead_
+                except Exception as ex:  # noqa: BLE001 - one odd page
+                    log(f"update: {title}: {type(ex).__name__}")
+            differs = (new_short, new_lead) != (short, lead_)
+            conn.execute("UPDATE wiki.entity SET revid = %s, short_desc = %s, lead = %s" + (", lead_fetched = now()" if differs else "")
+                         + " WHERE qid = %s", (revid, new_short, new_lead, qid))
+            if differs:
+                changed.append(qid)
+    for table in ("board_people", "board_orgs_wp"):       # the boards' source text, in place
+        if changed and conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"wiki.{table}",)).fetchone()[0]:
+            key = "l.kind = 'person' AND l.key = b.cluster_id::text" if table == "board_people" else "l.kind = 'org' AND l.key = b.ein"
+            conn.execute(f"""UPDATE wiki.{table} b SET wiki_desc = coalesce(e.short_desc, e.wd_desc) FROM wiki.entity e, wiki.link l
+                             WHERE e.qid = ANY(%s) AND l.qid = e.qid AND l.show AND {key}
+                               AND b.wiki_url LIKE '%%/' || e.qid AND b.wiki_desc IS DISTINCT FROM coalesce(e.short_desc, e.wd_desc)""", (changed,))
+    conn.execute("INSERT INTO wiki.checks (ok, asked, refetched, changed) VALUES (true, %s, %s, %s)", (len(titles), len(todo), len(changed)))
+    log(f"update: {len(todo):,} refetched, {len(changed):,} bios changed")
+    conn.close()
+    lock.close()
+    return 0 if changed else 9
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="loader.wikipedia")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("update").add_argument("--plan", action="store_true")
     s = sub.add_parser("load"); s.add_argument("--dir", default=EXTRACT)
     s = sub.add_parser("match"); s.add_argument("--only", choices=["orgs", "people"])
     s = sub.add_parser("sample"); s.add_argument("method"); s.add_argument("--n", type=int, default=50)
@@ -1047,6 +1161,8 @@ def main(argv=None) -> int:
     sub.add_parser("refine")
     s = sub.add_parser("lead"); s.add_argument("--limit", type=int)
     a = ap.parse_args(argv)
+    if a.cmd == "update":
+        return update(a.plan)
     if a.cmd == "load":
         load(a.dir)
     elif a.cmd == "match":

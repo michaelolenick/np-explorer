@@ -93,13 +93,14 @@ DDL = """CREATE TABLE IF NOT EXISTS maib.document_reasons (
 CREATE INDEX IF NOT EXISTS maib_dr_reason ON maib.document_reasons (reason)"""
 
 
-def run() -> None:
+def run(links: list[str] | None = None) -> None:
     with db.connect() as conn:
         for stmt in DDL.split(";\n"):
             conn.execute(stmt)
         rows = conn.execute("""SELECT d.link, string_agg(t.text, E'\n' ORDER BY t.source) FROM maib.documents d
-                               JOIN maib.document_text t USING (link) WHERE d.slug IS NOT NULL GROUP BY d.link""").fetchall()
-        conn.execute("DELETE FROM maib.document_reasons")
+                               JOIN maib.document_text t USING (link) WHERE d.slug IS NOT NULL AND (%s::text[] IS NULL OR d.link = ANY(%s))
+                               GROUP BY d.link""", (links, links)).fetchall()
+        conn.execute("DELETE FROM maib.document_reasons WHERE %s::text[] IS NULL OR link = ANY(%s)", (links, links))
         n_docs = n = 0
         for link, text in rows:
             res = classify(text or "")

@@ -12,9 +12,11 @@ Files go to /bulk/maib/reports/<slug>/. Polite: every request goes through loade
   python -m loader.maib_reports extract [N]    Claude Haiku reads each document: vessels, companies, people -> maib.entities
   python -m loader.maib_reports match          companies -> xlinks (every FURP record kind by name); run after extract
   python -m loader.maib_reports status
+update() (run by `python -m loader.maib update`) does the above, without the paid step, for new or changed pages only.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import subprocess
@@ -83,24 +85,7 @@ def list_docs() -> None:
             link = r["link"]
             if not link.startswith("/"):
                 continue
-            c = get_json(API + "content" + link, "content-" + slug_of(link) + ".json")
-            det = c.get("details") or {}
-            meta = det.get("metadata") or {}
-            body = det.get("body")
-            if isinstance(body, list):
-                body = "".join(b.get("content", "") if isinstance(b, dict) else str(b) for b in body)
-            conn.execute("""INSERT INTO maib.documents (link, title, format, description, published, date_of_occurrence, report_type,
-                            vessel_types, body_html, fetched) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,now())
-                            ON CONFLICT (link) DO UPDATE SET title = EXCLUDED.title, format = EXCLUDED.format,
-                            description = EXCLUDED.description, published = EXCLUDED.published, body_html = EXCLUDED.body_html,
-                            date_of_occurrence = EXCLUDED.date_of_occurrence, report_type = EXCLUDED.report_type,
-                            vessel_types = EXCLUDED.vessel_types, fetched = now()""",
-                         (link, r.get("title"), r.get("format"), r.get("description"), r.get("public_timestamp"),
-                          (meta.get("date_of_occurrence") or None), meta.get("report_type"), meta.get("vessel_type"), body))
-            for a in det.get("attachments") or []:
-                if a.get("url"):
-                    conn.execute("INSERT INTO maib.document_files (link, url, title, content_type) VALUES (%s,%s,%s,%s) "
-                                 "ON CONFLICT (link, url) DO NOTHING", (link, a["url"], a.get("title"), a.get("content_type")))
+            store_doc(conn, r, get_json(API + "content" + link, "content-" + slug_of(link) + ".json"))
             conn.commit()
             if i % 100 == 0:
                 print(f"  {i}/{len(found)}", flush=True)
@@ -108,11 +93,104 @@ def list_docs() -> None:
     slugs()
 
 
-def download() -> None:
+def store_doc(conn, r: dict, c: dict) -> None:
+    """One search result plus its content API response -> maib.documents and its attachments."""
+    det = c.get("details") or {}
+    meta = det.get("metadata") or {}
+    body = det.get("body")
+    if isinstance(body, list):
+        body = "".join(b.get("content", "") if isinstance(b, dict) else str(b) for b in body)
+    conn.execute("""INSERT INTO maib.documents (link, title, format, description, published, date_of_occurrence, report_type,
+                    vessel_types, body_html, fetched) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,now())
+                    ON CONFLICT (link) DO UPDATE SET title = EXCLUDED.title, format = EXCLUDED.format,
+                    description = EXCLUDED.description, published = EXCLUDED.published, body_html = EXCLUDED.body_html,
+                    date_of_occurrence = EXCLUDED.date_of_occurrence, report_type = EXCLUDED.report_type,
+                    vessel_types = EXCLUDED.vessel_types, fetched = now()""",
+                 (r["link"], r.get("title"), r.get("format"), r.get("description"), r.get("public_timestamp"),
+                  (meta.get("date_of_occurrence") or None), meta.get("report_type"), meta.get("vessel_type"), body))
+    for a in det.get("attachments") or []:
+        if a.get("url"):
+            conn.execute("INSERT INTO maib.document_files (link, url, title, content_type) VALUES (%s,%s,%s,%s) "
+                         "ON CONFLICT (link, url) DO NOTHING", (r["link"], a["url"], a.get("title"), a.get("content_type")))
+
+
+OVERLAP_DAYS = 30
+
+
+def changed_docs(held: dict, get=None) -> list[dict]:
+    """Search results (newest first) that are new or carry a newer public_timestamp than we hold. held: link -> datetime.
+    Stops at the first page entirely older than our newest page minus OVERLAP_DAYS."""
+    get = get or get_json
+    newest = max((v for v in held.values() if v), default=None)
+    floor = newest - dt.timedelta(days=OVERLAP_DAYS) if newest else None
+    out, start = [], 0
+    while True:
+        d = get(f"{API}search.json?filter_organisations={ORG}&count=100&start={start}&order=-public_timestamp")
+        if "results" not in d:
+            raise RuntimeError("GOV.UK search did not answer")
+        rs = d["results"]
+        older = True
+        for r in rs:
+            ts = dt.datetime.fromisoformat(r["public_timestamp"].replace("Z", "+00:00")) if r.get("public_timestamp") else None
+            if not (floor and ts and ts < floor):
+                older = False
+            if r["link"].startswith("/") and (r["link"] not in held or (ts and ts != held[r["link"]])):
+                out.append(r)
+        start += 100
+        if not rs or older or start >= (d.get("total") or 0):
+            return out
+
+
+def update() -> int:
+    """New or changed MAIB pages only: page, PDFs, text, reasons, vessel/company rows and links. Returns the number of documents."""
+    from loader import maib_reasons, maib_rules
+    from loader.maib import CHECKS
+    with db.connect() as conn:
+        for q in DDL:
+            conn.execute(q)
+        conn.execute(CHECKS)
+        held = dict(conn.execute("SELECT link, published FROM maib.documents").fetchall())
+        # a PDF that failed lately is tried again
+        links = {r[0] for r in conn.execute("""SELECT DISTINCT f.link FROM maib.document_files f JOIN maib.documents d USING (link)
+                 WHERE f.content_type = 'application/pdf' AND f.path IS NULL AND d.fetched > now() - interval '14 days'""").fetchall()}
+        conn.commit()
+        todo = changed_docs(held)
+        print(f"maib_reports: {len(todo)} new or changed documents", flush=True)
+        failed, changed = 0, 0
+        for r in todo:
+            c = get_json(API + "content" + r["link"])
+            if not c:
+                failed += 1             # not stored, so it is asked for again next run
+                continue
+            fetch.archive_bytes("maib_reports_api", "content-" + slug_of(r["link"]) + ".json", json.dumps(c).encode(), url=API + "content" + r["link"])
+            store_doc(conn, r, c)
+            conn.commit()
+            links.add(r["link"])
+            changed += 1
+    if links:
+        links = sorted(links)
+        slugs()
+        download(links)
+        text(links)
+        maib_reasons.run(links)
+        maib_rules.run(links)
+        match(links)
+        maib_rules.ukmatch(links)
+    with db.connect() as conn:
+        conn.execute("INSERT INTO maib.checks (source, ok, changed, data_date) VALUES ('govuk', %s, %s, "
+                     "(SELECT max(published) FROM maib.documents)::date)", (not failed, changed))
+        conn.commit()
+    if failed:
+        raise RuntimeError(f"maib_reports: {failed} pages did not load")
+    return changed
+
+
+def download(links: list[str] | None = None) -> None:
     DIR.mkdir(parents=True, exist_ok=True)
     with db.connect() as conn:
         rows = conn.execute("SELECT link, url FROM maib.document_files WHERE content_type = 'application/pdf' AND path IS NULL "
-                            "ORDER BY link").fetchall()
+                            "AND (%s::text[] IS NULL OR link = ANY(%s)) ORDER BY link", (links, links)).fetchall()
+        conn.commit()
         print(f"maib_reports: {len(rows)} PDFs to download", flush=True)
         total = 0
         for i, (link, url) in enumerate(rows, 1):
@@ -141,17 +219,20 @@ def download() -> None:
         print(f"maib_reports: downloaded {total / 1e9:.2f} GB", flush=True)
 
 
-def text() -> None:
+def text(links: list[str] | None = None) -> None:
     from html import unescape
     with db.connect() as conn:
-        for link, html in conn.execute("SELECT link, body_html FROM maib.documents WHERE body_html IS NOT NULL").fetchall():
+        for link, html in conn.execute("SELECT link, body_html FROM maib.documents WHERE body_html IS NOT NULL "
+                                       "AND (%s::text[] IS NULL OR link = ANY(%s))", (links, links)).fetchall():
             t = unescape(re.sub(r"<[^>]+>", " ", html))
             t = re.sub(r"\s+", " ", t).strip()
             conn.execute("INSERT INTO maib.document_text (link, source, chars, text) VALUES (%s,'page',%s,%s) "
                          "ON CONFLICT (link, source) DO UPDATE SET chars = EXCLUDED.chars, text = EXCLUDED.text", (link, len(t), t))
         conn.commit()
         rows = conn.execute("""SELECT f.link, f.path FROM maib.document_files f WHERE f.path IS NOT NULL AND NOT EXISTS
-                               (SELECT 1 FROM maib.document_text t WHERE t.link = f.link AND t.source = f.path)""").fetchall()
+                               (SELECT 1 FROM maib.document_text t WHERE t.link = f.link AND t.source = f.path)
+                               AND (%s::text[] IS NULL OR f.link = ANY(%s))""", (links, links)).fetchall()
+        conn.commit()
         print(f"maib_reports: {len(rows)} PDFs to read", flush=True)
         for i, (link, path) in enumerate(rows, 1):
             try:
@@ -287,13 +368,14 @@ def extract(limit=None, workers=4) -> None:
 
 
 # --- cross-reference: companies to every FURP record kind (xref_names), people counted in the people index -----------
-def match() -> None:
+def match(links: list[str] | None = None) -> None:
     """Company entities -> xlinks rows (src maib_report, dst listed public-company and lobbying kinds) by name core. Name-only matches to US
     nonprofits, trademarks and plan sponsors are NOT made: "Guiding Light Limited" (UK) is not "Guiding Light Inc" (US). UK companies are
     matched by loader.maib_rules ukmatch against Companies House."""
     with db.connect() as conn:
         slugs()
-        conn.execute("DELETE FROM xlinks WHERE linker = 'maib'")
+        conn.execute("DELETE FROM xlinks WHERE linker = 'maib' AND (%s::text[] IS NULL OR src_key IN "
+                     "(SELECT slug FROM maib.documents WHERE link = ANY(%s)))", (links, links))
         conn.execute("""INSERT INTO xlinks (src_kind, src_key, src_name, src_state, dst_kind, dst_key, dst_name, how, linker)
             SELECT DISTINCT ON (d.slug, x.kind, x.key) 'maib_report', d.slug, left(d.title, 160), NULL, x.kind, x.key, x.name,
                    'company named in the report as ' || coalesce(nullif(e.role, ''), 'a party') || ' (' || e.name || '; name match)', 'maib'
@@ -301,7 +383,8 @@ def match() -> None:
             JOIN xref_names x ON x.core = e.name_key
             WHERE e.kind = 'company' AND length(e.name_key) >= 6 AND x.kind IN ('sec','ipo_company','lda_client','lda_registrant','fara_registrant','fara_principal')
               AND (SELECT count(*) FROM xref_names y WHERE y.core = e.name_key) <= 12
-            ON CONFLICT DO NOTHING""")
+              AND (%s::text[] IS NULL OR d.link = ANY(%s))
+            ON CONFLICT DO NOTHING""", (links, links))
         n = conn.execute("SELECT count(*) FROM xlinks WHERE linker = 'maib'").fetchone()[0]
         conn.commit()
         print(f"maib_reports: {n} company links written to xlinks", flush=True)

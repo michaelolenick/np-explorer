@@ -97,13 +97,14 @@ def parse(title: str, text: str) -> dict:
     return out
 
 
-def run() -> None:
+def run(links: list[str] | None = None) -> None:
     from loader.recalls import core
     n_docs = n_v = n_c = 0
     with db.connect() as conn:
         rows = conn.execute("""SELECT d.link, d.title, t.text FROM maib.documents d JOIN LATERAL
-                               (SELECT text FROM maib.document_text WHERE link = d.link ORDER BY chars DESC LIMIT 1) t ON true""").fetchall()
-        conn.execute("DELETE FROM maib.entities e WHERE e.model = %s", (MODEL,))
+                               (SELECT text FROM maib.document_text WHERE link = d.link ORDER BY chars DESC LIMIT 1) t ON true
+                               WHERE %s::text[] IS NULL OR d.link = ANY(%s)""", (links, links)).fetchall()
+        conn.execute("DELETE FROM maib.entities e WHERE e.model = %s AND (%s::text[] IS NULL OR e.link = ANY(%s))", (MODEL, links, links))
         have_llm = {r[0] for r in conn.execute("SELECT DISTINCT link FROM maib.entities").fetchall()}
         for link, title, text in rows:
             if link in have_llm or not text:
@@ -125,7 +126,7 @@ def run() -> None:
     print(f"maib_rules: {n_docs} documents, {n_v} vessels, {n_c} companies", flush=True)
 
 
-def ukmatch() -> None:
+def ukmatch(links: list[str] | None = None) -> None:
     """Company entities -> Companies House (uk_companies.company) by exact name core, only when exactly one live company has it.
     Rows go to xlinks (src maib_report, dst uk_company) with linker 'maib_uk'."""
     from loader.uk_companies import core_uk
@@ -134,8 +135,10 @@ def ukmatch() -> None:
             print("maib_rules: no uk_companies.company")
             return
         ents = conn.execute("""SELECT DISTINCT e.name, e.role, d.slug, left(d.title, 160) FROM maib.entities e JOIN maib.documents d USING (link)
-                               WHERE e.kind = 'company' AND d.slug IS NOT NULL AND e.role <> 'classification society'""").fetchall()
-        conn.execute("DELETE FROM xlinks WHERE linker = 'maib_uk'")
+                               WHERE e.kind = 'company' AND d.slug IS NOT NULL AND e.role <> 'classification society'
+                               AND (%s::text[] IS NULL OR d.link = ANY(%s))""", (links, links)).fetchall()
+        conn.execute("DELETE FROM xlinks WHERE linker = 'maib_uk' AND (%s::text[] IS NULL OR src_key IN "
+                     "(SELECT slug FROM maib.documents WHERE link = ANY(%s)))", (links, links))
         n = 0
         for name, role, slug, title in ents:
             core = core_uk(name)

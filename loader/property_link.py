@@ -27,7 +27,12 @@ def run():
         WHERE x.kind NOT IN ('property_llc') AND (b.st IS NULL OR x.state IS NULL OR b.st = x.state)""")
     conn.execute(f"DELETE FROM _m WHERE key IN (SELECT key FROM _m GROUP BY key HAVING count(*) > {MAX_DST})")
     n = conn.execute("SELECT count(*) FROM _m").fetchone()[0]
-    conn.execute("DELETE FROM xlinks WHERE linker = 'property'")
+    # only the differences: links that no longer match go, new ones come in
+    conn.execute("CREATE INDEX ON _m (key, kind, dkey)")
+    conn.execute("ANALYZE _m")
+    for mine, other in (("src", "dst"), ("dst", "src")):
+        conn.execute(f"""DELETE FROM xlinks l WHERE l.linker = 'property' AND l.{mine}_kind = 'property_llc'
+            AND NOT EXISTS (SELECT 1 FROM _m m WHERE m.key = l.{mine}_key AND m.kind = l.{other}_kind AND m.dkey = l.{other}_key)""")
     conn.execute("""INSERT INTO xlinks (src_kind, src_key, src_name, src_state, dst_kind, dst_key, dst_name, how, linker, added)
         SELECT 'property_llc', key, name, st, kind, dkey, dname, 'EXACT name (property records buyer or LLC)', 'property', now() FROM _m ON CONFLICT DO NOTHING""")
     conn.execute("""INSERT INTO xlinks (src_kind, src_key, src_name, src_state, dst_kind, dst_key, dst_name, how, linker, added)

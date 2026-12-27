@@ -97,8 +97,10 @@ DATASETS = [
     D("Police releases", "German, Austrian and Swiss police", "hourly", "new releases, every 6 hours", None, sql="SELECT max(started) FROM police.runs WHERE listed > 0"),
     D("Student loan trusts", "SEC 10-D reports", "monthly", "new months, weekly", None, WEEKLY, sql="SELECT max(finished_at) FROM student_loan_runs WHERE ok"),
     D("Wikipedia bios", "Wikipedia API", "daily", "pages that changed", "wikipedia", WEEKLY),
+    D("College tuition", "NCES Digest tables", "yearly", "when a new year is posted", "tuition", WEEKLY),
+    D("Places, counties and ZIP codes", "Census Bureau", "yearly", "when a new year is posted", "geography", WEEKLY),
     D("School districts", "NCES Common Core of Data", "yearly", "when a new year is posted", "school districts", WEEKLY),
-    D("College default rates and tuition", "Education Department", "yearly", "when a new year is posted", "college data", WEEKLY),
+    D("College default rates", "Education Department", "yearly", "when a new year is posted", "college data", WEEKLY),
 ]
 # Loaded once on purpose: the source itself is finished or comes out once in years.
 FIXED = [("German companies", "OffeneRegister.de, a 2017 to 2019 snapshot the source no longer updates"),

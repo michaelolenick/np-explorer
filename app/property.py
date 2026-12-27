@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
 from app import db, xlinks
+from app.cache import ttl_lru
 
 router = APIRouter()
 PER = 50
@@ -33,8 +34,9 @@ def _since(y: int | None) -> str:
     return f"{int(y)}-01-01" if y else "1900-01-01"
 
 
-@router.get("/property", response_class=HTMLResponse)
-def hub(request: Request):
+@ttl_lru(ttl=3600)
+def _overview() -> tuple:
+    """The front page's figures. Counting 8 million registry entities takes seconds while a load runs (the page answered 503 on 2026-12-27)."""
     with db.conn() as conn:
         if not _ok(conn):
             raise HTTPException(404)
@@ -44,6 +46,12 @@ def hub(request: Request):
         counties = conn.execute("""SELECT county, state, count(*) AS deals, sum(price) AS price FROM property.deals WHERE grantee_kind IN ('llc','corp','lp') GROUP BY 1,2 ORDER BY 3 DESC""").fetchall()
         tech = conn.execute("""SELECT grantee, county, state, sale_date, price, parcels, source_url FROM property.deals
             WHERE grantee_norm ~ '(^| )(GOOGLE|META PLATFORMS|FACEBOOK|AMAZON|AWS|MICROSOFT|ORACLE|APPLE) ' AND sale_date >= '2019-01-01' AND price > 1000000 ORDER BY sale_date DESC, price DESC LIMIT 25""").fetchall()
+    return tot, counties, tech
+
+
+@router.get("/property", response_class=HTMLResponse)
+def hub(request: Request):
+    tot, counties, tech = _overview()
     return _render(request, "property.html", tot=tot, counties=counties, tech=tech)
 
 

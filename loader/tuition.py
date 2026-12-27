@@ -5,6 +5,7 @@ newest edition by plain GET (newest first; robots.txt honored), and replaces tui
 only when the edition or the file changed. Run weekly by the student loan cron (loader/student_loans.py refresh):
 
     python -m loader.tuition refresh
+    python -m loader.tuition update      WEEKLY: the same, recorded in tuition_checks (exit 9: nothing new); only rows that differ
 """
 
 from __future__ import annotations
@@ -128,22 +129,44 @@ def refresh(status=print) -> bool:
         if len(rows) < 100:
             status(f"tuition: only {len(rows)} rows parsed from {url}; keeping the previous data")
             return False
+        if have and have[0] and edition < have[0]:
+            status(f"tuition: the newest edition found ({edition}) is older than the one loaded ({have[0]}); keeping the data")
+            return False
         with conn.transaction():
-            conn.execute("DELETE FROM tuition_averages")
-            with conn.cursor() as cur:
-                cur.executemany(
-                    """INSERT INTO tuition_averages (control, level, year_start, academic_year, tuition_fees_current,
-                           tuition_fees_constant, total_current, total_constant, constant_base, edition_year,
-                           source_url, file_sha256)
-                       VALUES (%(control)s, %(level)s, %(year_start)s, %(academic_year)s, %(tuition_fees_current)s,
-                           %(tuition_fees_constant)s, %(total_current)s, %(total_constant)s, %(base)s, %(edition)s,
-                           %(url)s, %(sha)s)""",
-                    [{**r, "base": base, "edition": edition, "url": url, "sha": sha} for r in rows])
+            extra = {"base": base, "edition": edition, "url": url, "sha": sha}
+            db.write_differences(conn, "tuition_averages", TABLE_COLS,
+                                 [tuple({**r, **extra}[k] for k in KEYS) for r in rows])
     status(f"tuition: loaded Digest {edition} ({len(rows)} rows, constant {base} dollars)")
     return True
 
 
+TABLE_COLS = ["control", "level", "year_start", "academic_year", "tuition_fees_current", "tuition_fees_constant",
+        "total_current", "total_constant", "constant_base", "edition_year", "source_url", "file_sha256"]
+KEYS = TABLE_COLS[:8] + ["base", "edition", "url", "sha"]
+CHECKS = """CREATE TABLE IF NOT EXISTS tuition_checks (id bigserial PRIMARY KEY, checked_at timestamptz NOT NULL DEFAULT now(),
+    ok boolean NOT NULL, version text, changed integer NOT NULL DEFAULT 0, note text)"""
+
+
+def update(status=print) -> int:
+    """Exit code: 0 the table changed, 9 nothing new, 1 nothing could be fetched or parsed."""
+    lock = db.only_one("tuition")
+    if lock is None:
+        return 3
+    have_sql = "SELECT max(file_sha256) FROM tuition_averages"
+    with db.connect() as conn:
+        db.setup(conn, CHECKS)
+        before = conn.execute(have_sql).fetchone()[0]
+    ok = refresh(status)
+    with db.connect() as conn:
+        after = conn.execute(have_sql).fetchone()[0]
+        conn.execute("INSERT INTO tuition_checks (ok, version, changed) VALUES (%s, %s, %s)", (ok, after, int(before != after)))
+    lock.close()
+    return 1 if not ok else (0 if before != after else 9)
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["update"]:
+        sys.exit(update())
     if sys.argv[1:] == ["refresh"]:
         sys.exit(0 if refresh() else 1)
     print(__doc__)

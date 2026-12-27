@@ -11,6 +11,9 @@ are FSA's codes, stored as published); the rates for cohorts that entered repaym
 2020-2023 federal payment pause are near zero because no payments were due; they are not about the
 securitized loans on the student loan ABS pages, which issuers report only as pool totals.
 
+  python -m loader.cohort_default update   WEEKLY: reads FSA's page for the newest official file and downloads it only when it is
+                                           new or changed (exit 9: nothing new); only rows that differ are written
+
 The .xlsx is read with the standard library (zipfile + streaming XML), one row at a time.
 """
 
@@ -21,6 +24,7 @@ import re
 import sys
 import zipfile
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from xml.etree.ElementTree import iterparse
 
 from pathlib import Path
@@ -76,7 +80,7 @@ def _num(v: str):
         return None
 
 
-def load(source: str = URL, status=print) -> int:
+def load(source: str = URL, status=print, url: str | None = None) -> int:
     data = open(source, "rb").read() if not source.startswith("http") else _download(source, status)
     if data is None:
         status("cohort default rates: download deferred to the quiet hours; nothing new this run")
@@ -118,15 +122,20 @@ def load(source: str = URL, status=print) -> int:
                         city = excluded.city, state = excluded.state, program_length = excluded.program_length,
                         school_type = excluded.school_type, borrowers = excluded.borrowers,
                         defaulters = excluded.defaulters, rate = excluded.rate, source_url = excluded.source_url,
-                        retrieved_at = excluded.retrieved_at""",
+                        retrieved_at = excluded.retrieved_at
+                    WHERE (cohort_default_rates.school_name, cohort_default_rates.city, cohort_default_rates.state,
+                           cohort_default_rates.program_length, cohort_default_rates.school_type, cohort_default_rates.borrowers,
+                           cohort_default_rates.defaulters, cohort_default_rates.rate) IS DISTINCT FROM
+                          (excluded.school_name, excluded.city, excluded.state, excluded.program_length, excluded.school_type,
+                           excluded.borrowers, excluded.defaulters, excluded.rate)""",
                     (ope, int(fy) if fy > 1900 else int(fy) + 2000, get(i_name) or None, get(i_city) or None,
                      get(i_state) or None, get(i_len) or None, get(i_type) or None,
                      int(_num(get(b))) if _num(get(b)) is not None else None,
                      int(_num(get(d))) if _num(get(d)) is not None else None, rate,
-                     source if source.startswith("http") else URL, now))
-                n += 1
+                     url or (source if source.startswith("http") else URL), now))
+                n += max(cur.rowcount, 0)
         conn.commit()
-    status(f"cohort default rates: {n} school-years")
+    status(f"cohort default rates: {n} school-years written")
     return n
 
 
@@ -136,5 +145,61 @@ def _download(url: str, status=print) -> bytes | None:
     return None if r.deferred or r.path is None else Path(r.path).read_bytes()
 
 
+PAGE = "https://fsapartners.ed.gov/knowledge-center/topics/default-management/official-cohort-default-rates-schools"
+FILE_RX = re.compile(r"(\d{4}-\d{2})/(EligibleSchoolFileFY(\d{4})Official\w*\.xlsx)")
+CHECKS = """CREATE TABLE IF NOT EXISTS cohort_default_checks (id bigserial PRIMARY KEY, checked_at timestamptz NOT NULL DEFAULT now(),
+    ok boolean NOT NULL, version text, changed integer NOT NULL DEFAULT 0, note text)"""
+
+
+def newest_file(page: str) -> tuple[int, str] | None:
+    """(fiscal year, url) of the newest official school file the page links."""
+    found = [(int(fy), folder, name) for folder, name, fy in FILE_RX.findall(page)]
+    if not found:
+        return None
+    fy, folder, name = max(found)
+    return fy, f"https://fsapartners.ed.gov/sites/default/files/{folder}/{name}"
+
+
+def update(status=print) -> int:
+    """Exit code: 0 rows written, 9 nothing new, 1 failed."""
+    lock = db.only_one("cohort_default")
+    if lock is None:
+        return 3
+    with db.connect() as conn:
+        db.setup(conn, CHECKS)
+        last = conn.execute("SELECT version FROM cohort_default_checks WHERE ok ORDER BY id DESC LIMIT 1").fetchone()
+        held = conn.execute("SELECT max(fiscal_year), max(retrieved_at), max(source_url) FROM cohort_default_rates").fetchone()
+    r = fetch.get(PAGE)
+    r.raise_for_status()
+    found = newest_file(r.text)
+    if not found:
+        raise RuntimeError("cohort default rates: the FSA page links no official school file")
+    fy, url = found
+    if fy < (held[0] or 0):
+        raise RuntimeError(f"cohort default rates: the page's newest file is FY{fy}, FY{held[0]} is loaded")
+    modified = fetch.head(url).get("last-modified") or ""
+    version = f"{url} {modified}".strip()
+    n = 0
+    same = last and last[0] == version
+    if not same and not last and url == held[2] and modified and parsedate_to_datetime(modified) < held[1]:
+        same = True                                  # loaded after the file's last change
+    if not same:
+        fetch_path = RAW / "new" / "cohort_default_rates.xlsx"
+        fetch_path.parent.mkdir(parents=True, exist_ok=True)
+        fetch_path.unlink(missing_ok=True)
+        got = fetch.download(url, fetch_path, source="cohort_default", status=status, force=True)
+        if got.deferred or got.path is None:
+            status("cohort default rates: download deferred to the quiet hours")
+            return 9
+        n = load(str(got.path), status, url)
+    with db.connect() as conn:
+        conn.execute("INSERT INTO cohort_default_checks (ok, version, changed) VALUES (true, %s, %s)", (version, n))
+    lock.close()
+    status(f"cohort default rates: FY{fy} file checked, {n} rows written")
+    return 0 if n else 9
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["update"]:
+        sys.exit(update())
     load(*(sys.argv[1:2] or [URL]))
