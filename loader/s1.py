@@ -248,6 +248,17 @@ def read_companies(ciks: set[str], status=print) -> dict[str, dict]:
 
 # --- loading --------------------------------------------------------------------------------------------
 
+FACTS = ["name", "sic", "sic_desc", "state_inc", "entity_type", "street", "city", "state", "zip", "ein", "tickers", "exchanges", "former_names"]
+
+
+def known_companies() -> dict[str, dict]:
+    """What the last submissions.zip said about each company: a nightly run without the zip (1.5 GB, Sundays) keeps it."""
+    with db.connect() as conn:
+        if not conn.execute("SELECT to_regclass('ipo_companies') IS NOT NULL").fetchone()[0]:
+            return {}
+        return {r[0]: dict(zip(FACTS, r[1:])) for r in conn.execute(f"SELECT cik, {', '.join(FACTS)} FROM ipo_companies").fetchall()}
+
+
 def load(status=print, companies: bool = True) -> dict:
     rows = []
     per_file = {}
@@ -260,7 +271,7 @@ def load(status=print, companies: bool = True) -> dict:
         per_file[f"s1:index:{y}QTR{q}"] = (y, len(rows) - n0)
     filings, summary = select_filings(rows)
     status(f"s1: {len(rows):,} index rows of the forms kept, {len(filings):,} filings of {len(summary):,} S-1/F-1 filers")
-    facts = read_companies(set(summary), status) if companies else {}
+    facts = read_companies(set(summary), status) if companies else known_companies()
     now = dt.datetime.now(dt.UTC)
     with db.connect() as conn:
         conn.execute(DDL)
@@ -462,7 +473,7 @@ def mirror(conn, status=print) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--no-download", action="store_true", help="load the files already in %s" % RAW)
-    ap.add_argument("--skip-companies", action="store_true", help="no submissions.zip: company details from the index only")
+    ap.add_argument("--skip-companies", action="store_true", help="no submissions.zip (nightly): keep the company details already held")
     ap.add_argument("--links-only", action="store_true", help="rebuild ipo_links (and the xlinks mirror) from the loaded tables")
     a = ap.parse_args(argv)
     if a.links_only:

@@ -76,6 +76,17 @@ def merge_table(conn: psycopg.Connection, name: str, key: str) -> tuple[int, int
     return gone, put
 
 
+def only_one(name: str):
+    """A connection holding the job's lock until it closes, or None when the job already runs (on this server or the other: they share the
+    database). A catch-up started by hand and the nightly run must not load the same files at once."""
+    conn = connect()
+    if conn.execute("SELECT pg_try_advisory_lock(hashtext(%s))", (f"job:{name}",)).fetchone()[0]:
+        conn.commit()
+        return conn
+    conn.close()
+    return None
+
+
 def swap_table(conn: psycopg.Connection, name: str) -> None:
     """Replace table `name` with `name`_new. When `name` exists its rows are replaced in place (TRUNCATE and
     INSERT in this transaction), so views that depend on it, such as leaderboard materialized views, survive;

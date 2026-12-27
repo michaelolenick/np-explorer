@@ -48,34 +48,43 @@ src "form adv" .venv/bin/python -m loader.adv
 # Weekly, Sunday night: insider Forms 3/4/5 and Form D quarters newer than the last one loaded (a quarter not yet
 # published is skipped and tried next week), exec pay from XBRL, derived tables and the SEC leaderboards. Before
 # buybacks below, so its insider sales see the new quarters.
+# Every night: the days since the newest quarterly set, from EDGAR's daily index (loader/sec_daily.py; owner, 2026-12-27).
+src "sec daily" .venv/bin/python -m loader.sec_daily
+# Every night: USPTO's daily trademark files, weekly patent grants and daily assignments not loaded yet (owner, 2026-12-27).
+src "uspto daily" .venv/bin/python -m loader.uspto daily
 [ "$(date -u +%u)" = 7 ] && { src "sec refresh" .venv/bin/python -m loader.sec_bulk refresh; }
 # IPO registrations (loader/s1.py): the current quarter's EDGAR index, the submissions zip (1.5 GB, weekly) and the ties.
 [ "$(date -u +%u)" = 7 ] && { src "s1" .venv/bin/python -m loader.s1; }
+[ "$(date -u +%u)" = 7 ] || src "s1 daily" .venv/bin/python -m loader.s1 --skip-companies
 # Every SEC company by name, former name and ticker, and every insider by name (loader/sec_filers.py), from that same zip.
 [ "$(date -u +%u)" = 7 ] && { src "sec filers" nice -n 15 .venv/bin/python -m loader.sec_filers; }
 # Offering terms (loader/s1_terms.py): the prospectus cover pages of registrants not read yet (a few hundred a week), the
 # roll-ups onto ipo_companies and ipo_underwriters, then the pricing and underwriter boards (app/ipo_terms_boards.py).
-[ "$(date -u +%u)" = 7 ] && { src "s1 terms" .venv/bin/python -m loader.s1_terms --limit 4000; }
+src "s1 terms" .venv/bin/python -m loader.s1_terms --limit 4000
 # Major companies (loader/major_companies.py): the list weekly; every night the filings of those with a new 10-K, 20-F or S-1 are read
 # ahead of time for the strategic profile (app/s1profile.py), so their pages load instantly. Bounded to three hours.
 src "major companies" .venv/bin/python -m loader.major_companies refresh --budget 10800
-[ "$(date -u +%u)" = 7 ] && { src "ipo terms boards" .venv/bin/python scripts/load.py boards --only ipo-biggest,ipo-priced-below-range,ipo-priced-above-range,ipo-busiest-underwriters; }
+src "ipo terms boards" .venv/bin/python scripts/load.py boards --only ipo-biggest,ipo-priced-below-range,ipo-priced-above-range,ipo-busiest-underwriters
 # CMS Care Compare (loader/cms.py, owner 2026-12-16): CMS republishes monthly; on the 10th and 24th download (skips files whose catalog date is unchanged),
 # reload and rebuild the care boards.
 { [ "$(date -u +%d)" = 10 ] || [ "$(date -u +%d)" = 24 ]; } && { src "cms care compare" .venv/bin/python -m loader.cms download load summarize && src "care boards" .venv/bin/python scripts/load.py boards --only care-nh-largest-fines,care-nh-most-citations,care-companies-most-homes,care-hospitals-readmissions; }
+# Every night since 2026-12-27 (owner: "ALWAYS keep FURP to date. Short daily checks so there's never too much to upload at once"): devices, Orange
+# Book, clinical trials, vehicles, water, radio licenses, Exhibit 21 and FRED each ask their source first and stop (exit 9) when nothing changed.
+# The notes below that say "Sundays" describe how often the SOURCE used to be asked. Still weekly or monthly: sources that only publish whole files that rarely.
 # FDA medical devices (loader/fdadevice.py, owner 2026-12-17): openFDA exports weekly; Sundays download (skips unchanged sets), reload only when a set changed, rebuild the device boards.
-[ "$(date -u +%u)" = 7 ] && { src "fda devices" .venv/bin/python -m loader.fdadevice download load summarize --if-changed && src "device boards" .venv/bin/python scripts/load.py boards --only devices-most-clearances,devices-most-class1-recalls,devices-most-recalled-types,devices-longest-reviews; }
+src "fda devices" .venv/bin/python -m loader.fdadevice download load summarize --if-changed && src "device boards" .venv/bin/python scripts/load.py boards --only devices-most-clearances,devices-most-class1-recalls,devices-most-recalled-types,devices-longest-reviews
 # FDA Orange Book (loader/orangebook.py, owner 2026-12-17): the FDA updates the files monthly; Sundays check Last-Modified, reload only when changed, rebuild the boards
 # (the years-left board is also rebuilt weekly, since its value moves with the date).
-[ "$(date -u +%u)" = 7 ] && { src "orange book" .venv/bin/python -m loader.orangebook download load summarize --if-changed; src "orange book boards" .venv/bin/python scripts/load.py boards --only orangebook-most-patents,orangebook-longest-protection,orangebook-companies-most-patents,orangebook-companies-most-products; }
+src "orange book" .venv/bin/python -m loader.orangebook download load summarize --if-changed; ob_rc=$?
+{ [ "$ob_rc" = 0 ] || [ "$(date -u +%u)" = 7 ]; } && { src "orange book boards" .venv/bin/python scripts/load.py boards --only orangebook-most-patents,orangebook-longest-protection,orangebook-companies-most-patents,orangebook-companies-most-products; }
 # ClinicalTrials.gov (loader/clinicaltrials.py, owner 2026-12-17): re-read every Sunday (about 10 minutes of API pages) when the registry changed, then rebuild the boards.
-[ "$(date -u +%u)" = 7 ] && { src "clinicaltrials" .venv/bin/python -m loader.clinicaltrials download load summarize --if-changed && src "trials boards" .venv/bin/python scripts/load.py boards --only trials-sponsors-most-studies,trials-sponsors-missing-results,trials-sponsors-most-terminated,trials-largest; }
+src "clinicaltrials" .venv/bin/python -m loader.clinicaltrials download load summarize --if-changed && src "trials boards" .venv/bin/python scripts/load.py boards --only trials-sponsors-most-studies,trials-sponsors-missing-results,trials-sponsors-most-terminated,trials-largest
 # NHTSA recalls, investigations and complaints (loader/nhtsa.py, owner 2026-12-17): published daily; Sundays reload when the complaints file changed, rebuild the boards.
-[ "$(date -u +%u)" = 7 ] && { src "nhtsa" .venv/bin/python -m loader.nhtsa download load summarize --if-changed && src "nhtsa boards" .venv/bin/python scripts/load.py boards --only nhtsa-manufacturers-most-recalls,nhtsa-recalls-most-vehicles,nhtsa-models-most-complaints,nhtsa-models-most-deaths; }
+src "nhtsa" .venv/bin/python -m loader.nhtsa download load summarize --if-changed && src "nhtsa boards" .venv/bin/python scripts/load.py boards --only nhtsa-manufacturers-most-recalls,nhtsa-recalls-most-vehicles,nhtsa-models-most-complaints,nhtsa-models-most-deaths
 # EPA UCMR drinking water testing (loader/ucmr.py, owner 2026-12-17): Sundays re-read when EPA republished a zip, rebuild the boards.
-[ "$(date -u +%u)" = 7 ] && { src "ucmr" .venv/bin/python -m loader.ucmr download load summarize --if-changed && src "ucmr boards" .venv/bin/python scripts/load.py boards --only water-highest-pfoa,water-highest-pfos,water-most-pfas-compounds,water-highest-total-pfas; }
+src "ucmr" .venv/bin/python -m loader.ucmr download load summarize --if-changed && src "ucmr boards" .venv/bin/python scripts/load.py boards --only water-highest-pfoa,water-highest-pfos,water-most-pfas-compounds,water-highest-total-pfas
 # FCC radio licenses (loader/fcculs.py, owner 2026-12-17): Sundays re-read the groups the FCC republished (weekly), rebuild the boards.
-[ "$(date -u +%u)" = 7 ] && { src "fcc uls" .venv/bin/python -m loader.fcculs download load summarize --if-changed && src "fcc boards" .venv/bin/python scripts/load.py boards --only spectrum-most-licenses,spectrum-most-land-mobile,spectrum-most-microwave,spectrum-newest-grants; }
+src "fcc uls" .venv/bin/python -m loader.fcculs download load summarize --if-changed && src "fcc boards" .venv/bin/python scripts/load.py boards --only spectrum-most-licenses,spectrum-most-land-mobile,spectrum-most-microwave,spectrum-newest-grants
 # SBIR.gov awards (loader/sbir.py, owner 2026-12-17): every night the file's Last-Modified is checked (SBIR.gov republishes about weekly); a changed file is reloaded and the SBIR boards rebuilt.
 src "sbir" .venv/bin/python -m loader.sbir download load summarize --if-changed && src "sbir boards" .venv/bin/python scripts/load.py boards --only sbir-biggest-firms,sbir-phase2-firms,sbir-defense-firms,sbir-recent-firms,sbir-most-awards
 # SAM.gov entity registrations (loader/sam.py, owner 2026-12-17): the public monthly extract (first Sunday of the month); a new file is downloaded and loaded nightly-checked, then Sundays the federal award totals per UEI are rebuilt and the SAM boards refreshed.
@@ -145,7 +154,7 @@ src "puc" .venv/bin/python -m loader.puc nightly
 # api.data.gov) is in .env; without it the command prints how to get one and exits 0.
 src "regulations" .venv/bin/python -m loader.regs nightly
 # SEC Exhibit 21 subsidiary lists (loader/ex21.py, owner 2026-12-07): weekly (Sunday night), the filers with a 10-K not yet read.
-[ "$(date -u +%u)" = 7 ] && { src "ex21" .venv/bin/python -m loader.ex21 refresh; }
+src "ex21" .venv/bin/python -m loader.ex21 refresh
 # Companies House officers and profiles (loader/uk_officers.py, owner 2026-11-14): ONE fetcher runs continuously on dev (dev and prod share one
 # API key and its 600-requests-per-5-minutes limit; a Postgres advisory lock keeps a second copy out). `ensure` restarts it if it is not running
 # (only on the box with ~/claude_scripts/companies_house/RUN_HERE; dev's cron also runs it every 3 minutes). Then officer_stats, the officer
@@ -179,7 +188,7 @@ src "tariff links" .venv/bin/python -m loader.tariff link
 [ "$(date -u +%u)" = 7 ] && { src "gdelt dict" .venv/bin/python -m loader.gdelt dict && src "gdelt maps" .venv/bin/python -m loader.gdelt maps; }
 # FRED (loader/fred.py): weekly, Sunday night: new observations for every series FRED has updated since the last fetch
 # (county unemployment arrives monthly), then fred.area_latest, fred.county_trend and the FRED boards. Needs FRED_API_KEY in .env.
-[ "$(date -u +%u)" = 7 ] && { src "fred refresh" .venv/bin/python -m loader.fred refresh; }
+src "fred refresh" .venv/bin/python -m loader.fred refresh
 src "suppression sweep" .venv/bin/python -m loader.suppression sweep
 # Yesterday's bot traffic that passed as human (scripts/reclass_bots.py), before the 07:00 report reads the day.
 src "reclass bots" .venv/bin/python scripts/reclass_bots.py --days 1

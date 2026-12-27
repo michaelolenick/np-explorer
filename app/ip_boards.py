@@ -11,7 +11,8 @@ GROUP = {"title": "Patents", "subtitle": "Patent Pending",
                        "companies that hold many patents but have filed no Form D, and patent holders with the "
                        "most security interests (loans backed by patents) recorded. From USPTO bulk data."}
 SOURCE = ("From USPTO bulk data: PatentsView granted patents, disambiguated (PVGPATDIS, patents filed in the last "
-          "20 years) and the USPTO Patent Assignment Dataset (ECORSEXC). A holder is a PatentsView assignee, its name "
+          "20 years), the weekly grant front pages for 2026 grants (PTBLXML), and the USPTO Patent Assignment "
+          "Dataset (ECORSEXC) with its daily files (PASDL). A holder is a PatentsView assignee, its name "
           "variants grouped by PatentsView. Links to other records are by name and state (EXACT: identical full "
           "name; FUZZY: legal endings aside).")
 

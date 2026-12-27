@@ -10,7 +10,8 @@ listings and file downloads, the API request tally, file readers, date parsers, 
   expires 20 years after filing), the same window for assignments and security interests, and trademarks filed
   in the last 20 years plus older marks still registered (owner, 2026-10-24).
 - The products are yearly (assignments, trademark case files) and quarterly (PatentsView), so the weekly refresh
-  asks each listing once (4 requests a week) and reloads only when a product has a newer release.
+  asks each listing once (4 requests a week) and reloads only when a product has a newer release. `daily` keeps up between
+  them, every night, from the daily and weekly XML files.
 
 - Checkpoints (uspto_state): each dataset's part and step, rows, newest and oldest dates reached, and what's next.
   Every step is an upsert, and finished steps are recorded (uspto_runs, part "PART/STEP"), so a restart skips
@@ -188,6 +189,18 @@ def newest(product: str, name: str) -> dict | None:
     d = json.loads((DATA / f"product_{product}.json").read_text())
     fs = [f for f in d["bulkDataProductBag"][0]["productFileBag"]["fileDataBag"] if f["fileName"] == name]
     return max(fs, key=lambda f: f["fileReleaseDate"]) if fs else None
+
+
+class Deferred(Exception):
+    """A big file was left for the download window: nothing failed, the next night loads it."""
+
+
+def need(product: str, name: str) -> Path:
+    """download(), or Deferred."""
+    path = download(product, name)
+    if path is None:
+        raise Deferred(f"{product}/{name}")
+    return path
 
 
 def download(product: str, name: str, force: bool = False) -> Path | None:
@@ -501,6 +514,40 @@ def resume(status=log) -> None:
     run_all(status=status)
 
 
+# --- every night -------------------------------------------------------------------------------------------------
+
+def daily(status=log) -> None:
+    """Every night (owner, 2026-12-27: "ALWAYS keep FURP to date. Short daily checks so there's never too much to upload at once"): the daily
+    trademark files and assignments (loader/trademarks_xml.py), the weekly patent grants (Tuesdays) and daily patent assignments
+    (loader/patents_xml.py). Only files not loaded yet; then the summaries they touched, the firms and the boards. The quarterly and yearly
+    products and the owner links stay weekly (refresh). Written in October 2026 and left on a branch: until December 27 the weekly
+    refresh looked only at the quarterly and yearly files and said "no new release" while two months went by."""
+    from loader import ip_firms, patents_xml, trademarks_xml
+    lock = db.only_one("uspto_daily")
+    if lock is None:
+        status("uspto daily: already running")
+        return
+    ensure_dirs()
+    since, got, failed = dt.datetime.now(dt.timezone.utc), {}, []
+    for what, fn in (("trademark XML", trademarks_xml.refresh), ("patent XML", patents_xml.refresh)):
+        try:
+            got.update({f"{what} {k}": v for k, v in fn(status=status).items() if isinstance(v, dict)})
+        except Deferred as e:
+            status(f"uspto {what}: {e} deferred to the next night")
+        except QuotaStop as e:
+            status_line(f"daily files stopped: {e}", event="LIMIT HIT")
+            raise SystemExit(1)
+        except Exception as e:  # noqa: BLE001 - one product failing doesn't stop the other
+            status(f"uspto {what} failed: {type(e).__name__}: {str(e)[:200]}")
+            failed.append(what)
+    if any(v.get("files") for v in got.values()):
+        ip_firms.derive("daily xml", patents_where=f"p.loaded >= '{since}'", marks_where=f"m.loaded >= '{since}'", status=status)
+        boards(status=status)
+    if failed:
+        raise SystemExit(1)
+    status_line("daily files done: " + ", ".join(f"{k} {v['files']} files" for k, v in got.items() if "files" in v))
+
+
 # --- the weekly refresh ------------------------------------------------------------------------------------------
 
 def refresh(status=log) -> None:
@@ -542,6 +589,8 @@ def refresh(status=log) -> None:
         from loader import ip_firms
         ip_firms.derive("full", status=status)        # weekly full reconciliation of the derived firms
         ip_firms.haiku_check(status=status)           # only names not checked before
+    else:                                             # the marks the daily files brought in this week
+        trademarks.links(status=status)
     if failed:          # not "done": nightly.sh logs "uspto refresh failed" and the site check sees it
         status_line(f"weekly refresh: {len(failed)} of 4 products failed ({', '.join(failed)})", event="ERROR")
         raise SystemExit(1)
@@ -562,6 +611,6 @@ def boards(status=log) -> None:
 if __name__ == "__main__":
     # Run through the imported module, so loader.patents and loader.trademarks share its status ticker.
     from loader import uspto as U
-    {"refresh": U.refresh, "usage": U.usage, "indexes": U.indexes, "import_log": lambda: print(U.import_log()),
+    {"refresh": U.refresh, "daily": U.daily, "usage": U.usage, "indexes": U.indexes, "import_log": lambda: print(U.import_log()),
      "boards": U.boards, "all": U.run_all, "resume": U.resume, "status": lambda: print(U.status_line())
      }[(sys.argv[1:] or ["usage"])[0]]()

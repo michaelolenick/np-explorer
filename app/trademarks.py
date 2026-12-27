@@ -16,8 +16,10 @@ from app import db
 router = APIRouter()
 log = logging.getLogger("np.trademarks")
 SOURCE = ("USPTO bulk data: the Trademark Case Files Dataset (TRCFECO2; the latest release, March 2024, runs "
-          "through 2023) for marks, owners, classes and goods and services; the Trademark Assignment Dataset "
-          "(TRASECO) for assignments. Marks filed in the last 20 years, plus older marks still registered.")
+          "through 2023) for marks, owners, classes and goods and services, brought up to date from the Trademark "
+          "Full Text XML (the 2025 annual file, TRTYRAP, and the daily files, TRTDXFAP); the Trademark Assignment "
+          "Dataset (TRASECO) and the daily assignment files (TRTDXFAG) for assignments. Marks filed in the last 20 "
+          "years, plus older marks still registered.")
 CONVEY_LABEL = {"assignment": "Assignment", "name change": "Name change", "security interest": "Security interest",
                 "merger": "Merger", "release": "Release", "license": "License", "correction": "Correction",
                 "other": "Other"}

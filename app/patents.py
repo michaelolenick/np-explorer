@@ -19,7 +19,9 @@ router = APIRouter()
 log = logging.getLogger("np.patents")
 SOURCE = ("USPTO bulk data: PatentsView granted patents, disambiguated (PVGPATDIS) for patents, assignees, "
           "inventors, places and CPC categories; the USPTO Patent Assignment Dataset (ECORSEXC) for assignments and "
-          "security interests. Patents filed in the last 20 years. No claims or full text.")
+          "security interests; for grants since 2026, the weekly grant front pages (PTBLXML), and for assignments "
+          "since April 2026, the daily assignment files (PASDL). Patents filed in the last 20 years. No claims or "
+          "full text.")
 TYPE_LABEL = {1: "Unassigned", 2: "US company or organization", 3: "Foreign company or organization",
               4: "US individual", 5: "Foreign individual", 6: "US federal government", 7: "Foreign government",
               8: "US county government", 9: "US state government"}

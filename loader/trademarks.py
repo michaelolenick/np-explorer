@@ -13,6 +13,8 @@ from the Trademark Assignment Dataset (TRASECO). Bulk files only (loader/uspto.p
   cancelled, registered, renewed) and the code ranges for abandonment, cancellation and expiry, with the code itself
   and a link to the USPTO's TSDR record for the exact current status.
 - Every row records its source product (TRCFECO2 or TRASECO) and that file's release date.
+- Newer marks and changes come from the Trademark Full Text XML (loader/trademarks_xml.py); a TRCFECO2 reload
+  leaves the rows those files wrote alone.
 
 Usage: .venv/bin/python -m loader.trademarks [marks [PART ...]] | assignments | summaries | links | all
 """
@@ -181,7 +183,8 @@ def load_part(name: str, start: dt.date | None, end: dt.date | None, status=log)
                            GROUP BY 1) c USING (serial_no)
                 LEFT JOIN (SELECT serial_no, left(string_agg(txt, ' | ' ORDER BY k), {GOODS_MAX}) AS gs FROM stage_tm_goods
                            GROUP BY 1) g USING (serial_no)
-                ON CONFLICT {uspto.upsert('tm_marks', ['serial_no'], mcols + ['classes', 'goods'])}, loaded = now()""")
+                ON CONFLICT {uspto.upsert('tm_marks', ['serial_no'], mcols + ['classes', 'goods'])}, loaded = now()
+                WHERE tm_marks.src_product = '{CF}'""")
             conn.execute("TRUNCATE stage_tm_part, stage_tm_goods, stage_tm_class")
             conn.commit()
             status(f"trademarks {name}: marks with classes and goods in ({time.time() - t0:.0f}s)")
@@ -199,6 +202,9 @@ def load_part(name: str, start: dt.date | None, end: dt.date | None, status=log)
             ocols = ["serial_no", "seq", "owner_type", "name", "name_core", "owner_key", "entity", "city", "state", "country",
                      "street", "org_state", "org_country", "src_product", "src_date"]
             batch, no = [], 0
+            # Rows the newer XML files wrote (loader/trademarks_xml.py) stay as they are.
+            own_upsert = (uspto.upsert("tm_owners", ["serial_no", "seq", "owner_type"], ocols)
+                          + f" WHERE tm_owners.src_product = '{CF}'")
             for r in uspto.rows(path("owner.csv.zip")):
                 sn = _serial(r["serial_no"])
                 if sn not in ids:
@@ -215,9 +221,8 @@ def load_part(name: str, start: dt.date | None, end: dt.date | None, status=log)
                               clean(r.get("own_nalty_country_cd"), 10), CF, dates["owner.csv.zip"]))
                 no += 1
                 if len(batch) >= BATCH:
-                    uspto.bulk(conn, "tm_owners", ocols, batch,
-                               uspto.upsert("tm_owners", ["serial_no", "seq", "owner_type"], ocols))
-            uspto.bulk(conn, "tm_owners", ocols, batch, uspto.upsert("tm_owners", ["serial_no", "seq", "owner_type"], ocols))
+                    uspto.bulk(conn, "tm_owners", ocols, batch, own_upsert)
+            uspto.bulk(conn, "tm_owners", ocols, batch, own_upsert)
             mark_step("owners", "owner.csv.zip", no)
 
         # 4. Firms for the business directory from this part's owners (loader/ip_firms.py).

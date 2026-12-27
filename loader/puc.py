@@ -13,7 +13,8 @@ organization names); contact details (emails, phones, addresses) of parties are 
 
   python -m loader.puc run [tx fl ny ca]      load the named states (default all four), replacing each state's rows
   python -m loader.puc status
-  python -m loader.puc nightly                run all four (a few hundred requests in total)
+  python -m loader.puc nightly                run all four; Florida's this year and last only, except Sundays (owner, 2026-12-27: short daily
+                                              checks; every Florida docket since 1990 and its parties took hours each night)
 """
 from __future__ import annotations
 
@@ -92,10 +93,13 @@ def pdate(s):
     return None
 
 
-def put(conn, state: str, dockets: list[tuple], parties: list[tuple] | None = None, keep_parties_for: set | None = None) -> None:
-    """Replace the state's dockets (and, when given, parties) in one transaction."""
+def put(conn, state: str, dockets: list[tuple], parties: list[tuple] | None = None, parties_read: list[str] | None = None,
+        full: bool = True) -> None:
+    """Replace the state's dockets in one transaction (full=False: add or update these, keep the rest). Parties are replaced only for the dockets
+    whose parties were read (parties_read), so a request that failed never empties one."""
     with conn.transaction():
-        conn.execute("DELETE FROM puc.dockets WHERE state = %s", (state,))
+        if full:
+            conn.execute("DELETE FROM puc.dockets WHERE state = %s", (state,))
         with conn.cursor() as cur:
             cur.executemany("""INSERT INTO puc.dockets (state, docket, title, utility, industry, status, filed, closed, year, n_filings, company, url)
                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (state, docket) DO UPDATE SET title=EXCLUDED.title,
@@ -103,7 +107,7 @@ def put(conn, state: str, dockets: list[tuple], parties: list[tuple] | None = No
                                closed=EXCLUDED.closed, year=EXCLUDED.year, n_filings=EXCLUDED.n_filings, company=EXCLUDED.company,
                                url=EXCLUDED.url, fetched=now()""", dockets)
         if parties is not None:
-            conn.execute("DELETE FROM puc.parties WHERE state = %s", (state,))
+            conn.execute("DELETE FROM puc.parties WHERE state = %s AND docket = ANY(%s)", (state, parties_read or []))
             with conn.cursor() as cur:
                 cur.executemany("INSERT INTO puc.parties (state, docket, name, norm, represents, role) VALUES (%s,%s,%s,%s,%s,%s)", parties)
         conn.execute("UPDATE puc.sources SET loaded = now() WHERE state = %s", (state,))
@@ -147,11 +151,15 @@ def load_tx(conn) -> int:
 FL = "https://pscweb.floridapsc.com/api/ClerkOffice/"
 
 
-def load_fl(conn) -> int:
+RECENT_CLOSED = 90          # days: a case closed longer ago than this gets no new parties
+
+
+def load_fl(conn, full: bool = True) -> int:
+    """full: every docket since 1990, parties since 2015. Otherwise this year's and last year's, and parties of those open or just closed."""
     dockets, seen = [], set()
     raw_years, raw_parties = {}, {}
     this = date.today().year
-    for year in range(this, 1989, -1):
+    for year in range(this, 1989 if full else this - 2, -1):
         q = urllib.parse.urlencode({"pageNumber": 1, "pageSize": 1000, "sortFieldName": "", "sortingOrder": "",
                                     "FromDate": f"{year}-01-01", "EndDate": f"{year}-12-31"})
         raw = get(FL + "DocketDetailsByDate?" + q)
@@ -171,7 +179,7 @@ def load_fl(conn) -> int:
     fetch.archive_bytes("puc_fl", "dockets-by-year.json", json.dumps(raw_years).encode(), url=FL + "DocketDetailsByDate")
     parties = []
     for dk in dockets:
-        if dk[8] < 2015:
+        if dk[8] < 2015 or (not full and dk[7] and dk[7] < date.today() - timedelta(days=RECENT_CLOSED)):
             continue
         q = urllib.parse.urlencode({"pageNumber": 1, "pageSize": 200, "sortFieldName": "", "sortingOrder": "", "docketNo": dk[1],
                                     "searchKey": "partiesofrecord"})
@@ -186,7 +194,7 @@ def load_fl(conn) -> int:
             if name:
                 parties.append(("FL", dk[1], name[:300], norm(name), (p.get("represents") or p.get("representedBy") or "")[:300] or None, "party of record"))
     fetch.archive_bytes("puc_fl", "parties-of-record.json", json.dumps(raw_parties).encode(), url=FL + "DocketDetailsByDocketsNo")
-    put(conn, "FL", dockets, parties)
+    put(conn, "FL", dockets, parties, list(raw_parties), full)
     return len(dockets)
 
 
@@ -292,13 +300,13 @@ def ensure(conn) -> None:
     conn.commit()
 
 
-def run(states: list[str]) -> list[str]:
+def run(states: list[str], full: bool = True) -> list[str]:
     """The states that failed: any makes the command exit 1, so the nightly log and the owner's text say so."""
     conn, bad = db.connect(), []
     ensure(conn)
     for st in states:
         try:
-            n = LOADERS[st](conn)
+            n = load_fl(conn, full) if st == "fl" else LOADERS[st](conn)
             conn.commit()
             print(st.upper(), "dockets", n, flush=True)
         except Exception as e:  # noqa: BLE001 - one state failing must not stop the others
@@ -319,6 +327,6 @@ def status() -> None:
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     if cmd in ("run", "nightly"):
-        sys.exit(1 if run([s.lower() for s in sys.argv[2:]] or list(LOADERS)) else 0)
+        sys.exit(1 if run([s.lower() for s in sys.argv[2:]] or list(LOADERS), cmd == "run" or date.today().weekday() == 6) else 0)
     else:
         status()
