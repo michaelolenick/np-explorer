@@ -1,18 +1,20 @@
-"""Regulations.gov: federal rulemaking dockets and public comments (owner request 2026-12-07).
+"""Regulations.gov: federal rulemaking dockets and public comments (owner request 2026-12-07; first loaded 2026-12-27).
 
-Source: https://open.gsa.gov/api/regulationsgov/ (API v4, US government data). Needs a free api.data.gov key in .env as
-REGULATIONS_API_KEY (the shared DEMO_KEY allows 10 requests an hour: enough to check field names, not to load). Without the key every
-command prints how to get one and exits 0, so the nightly run is harmless.
+Source: https://open.gsa.gov/api/regulationsgov/ (API v4, US government data). Needs a free api.data.gov key in .env as REGULATIONS_API_KEY
+(1,000 requests an hour); without it the nightly fails and says so.
 
-The comment list endpoint returns only a title ("Comment submitted by <name>") for each comment; the commenter's own fields
-(organization, first and last name) sit behind one request per comment, which is out of reach at 1,000 requests an hour. So the commenter
-is read from the title, and only commenters whose name reads as an organization (legal form or institution word) are stored by name;
-every other comment is counted on its docket and its author's name is never stored (private individuals).
+The comment list gives only a title ("Comment submitted by <name>") for each comment; the commenter's own fields sit behind one request per
+comment, which is out of reach. So the commenter is read from the title, and only commenters whose name reads as an organization (legal form or
+institution word) are stored by name; every other comment is counted on its docket and its author's name is never stored (private individuals).
 
-  python -m loader.regs dockets [AGENCY ...]   rulemaking dockets (default agencies: EPA FERC DOE DOI NRC PHMSA USDA FWS NOAA BLM)
-  python -m loader.regs comments [AGENCY ...]  comments on the stored dockets, newest dockets first, resumable (regs.comment_state)
+Comments are read by agency in the order they were last modified, 250 a request (docket by docket would take months). Each agency has two readers
+in regs.agency_state: "new" starts 30 days before the first run and is what the nightly continues; "old" is the history up to there (8.7 million
+comments, about 40 hours), read by `backfill` in chunks that give the load queue back in between. The dates come back in UTC and the filter takes
+Eastern time (tested 2026-12-27).
+
+  python -m loader.regs nightly     dockets and comments changed since the last run (exit 9: nothing new)
+  python -m loader.regs backfill    the history, until done; safe to stop and start
   python -m loader.regs status
-  python -m loader.regs nightly                dockets modified since the last run, then comments on those dockets
 """
 from __future__ import annotations
 
@@ -20,13 +22,16 @@ import os
 import re
 import sys
 import time
-import json
+import datetime as dt
+from zoneinfo import ZoneInfo
+
 from loader import db, fetch
 
 KEY = os.environ.get("REGULATIONS_API_KEY", "")
 BASE = "https://api.regulations.gov/v4/"
-AGENCIES = ["EPA", "FERC", "DOE", "DOI", "NRC", "PHMSA", "USDA", "FWS", "NOAA", "BLM", "BOEM", "BSEE", "OSM", "USFS", "EERE"]
-PAUSE = 3.8                                   # about 950 requests an hour
+AGENCIES = ["EPA", "DOE", "DOI", "NRC", "PHMSA", "USDA", "FWS", "NOAA", "BLM", "BOEM", "BSEE", "OSM", "EERE", "FS"]
+PAUSE = 3.2                                   # with the request itself, about 950 an hour
+EASTERN = ZoneInfo("America/New_York")
 DDL = """
 CREATE SCHEMA IF NOT EXISTS regs;
 CREATE TABLE IF NOT EXISTS regs.dockets (id text PRIMARY KEY, agency text, title text, type text, modified timestamptz, program text,
@@ -34,6 +39,8 @@ CREATE TABLE IF NOT EXISTS regs.dockets (id text PRIMARY KEY, agency text, title
 CREATE TABLE IF NOT EXISTS regs.comments (id text PRIMARY KEY, docket_id text NOT NULL, agency text, posted date, title text,
     commenter text, norm text, withdrawn boolean);
 CREATE TABLE IF NOT EXISTS regs.comment_state (docket_id text PRIMARY KEY, cursor text, done boolean DEFAULT false, updated timestamptz DEFAULT now());
+CREATE TABLE IF NOT EXISTS regs.agency_state (agency text, part text, cursor timestamptz, until timestamptz, done boolean NOT NULL DEFAULT false,
+    updated timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (agency, part));
 CREATE INDEX IF NOT EXISTS regs_comments_docket ON regs.comments (docket_id);
 CREATE INDEX IF NOT EXISTS regs_comments_norm ON regs.comments (norm);
 CREATE INDEX IF NOT EXISTS regs_dockets_agency ON regs.dockets (agency, modified DESC);
@@ -62,100 +69,155 @@ def commenter(title: str | None) -> str | None:
 
 
 def api(path: str, params: dict) -> dict:
-    """One regulations.gov API call through loader.fetch (declared User-Agent, host pacing, 429/5xx back-off). The key goes in
-    the query (params=), never into a URL that is logged. PAUSE keeps us under the key's 1,000 requests an hour."""
+    """One API call through loader.fetch (declared User-Agent, host pacing, back-off). The key goes in a header, so no URL in a log or an error
+    message can carry it. PAUSE keeps us under the key's 1,000 requests an hour."""
     last = None
-    for i in range(3):
+    for i in range(4):
         try:
-            r = fetch.get(BASE + path, params={**params, "api_key": KEY}, timeout=120, crawl=False)
-            if r.status_code >= 400:
-                last = f"HTTP {r.status_code}"
-                time.sleep(900 if r.status_code == 429 else 10 * (i + 1))
-                continue
-            remaining = r.headers.get("X-RateLimit-Remaining")
-            data = r.json()
-            if remaining is not None and int(remaining) < 5:
-                time.sleep(600)
-            time.sleep(PAUSE)
-            return data
-        except fetch.FetchError as e:
-            last = e
-            time.sleep(10 * (i + 1))
+            r = fetch.get(BASE + path, params=params, headers={"X-Api-Key": KEY}, timeout=120, crawl=False)
+            if r.status_code < 400:
+                left = r.headers.get("X-RateLimit-Remaining")
+                data = r.json()
+                time.sleep(600 if left is not None and int(left) < 5 else PAUSE)
+                return data
+            last = f"HTTP {r.status_code}"
+            time.sleep(900 if r.status_code == 429 else 10 * (i + 1))
         except Exception as e:  # noqa: BLE001
-            last = e
+            last = type(e).__name__
             time.sleep(10 * (i + 1))
     raise RuntimeError(f"{path}: {last}")
 
 
-def paged(path: str, params: dict, date_field: str = "lastModifiedDate"):
-    """Walk a listing: 250 per page, 20 pages per query, then restart after the last date seen (sorted ascending by that date)."""
-    cursor = params.pop("_since", None)
+def when(v: str | None) -> dt.datetime | None:
+    return dt.datetime.fromisoformat(v.replace("Z", "+00:00")) if v else None
+
+
+def eastern(t: dt.datetime) -> str:
+    """The filter's format: Eastern time, while the dates come back in UTC."""
+    return t.astimezone(EASTERN).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def pages(path: str, params: dict, since: dt.datetime | None, until: dt.datetime | None = None):
+    """Yield (rows, the date to go on from) in the order last modified: 250 a page, 20 pages a query, then again from the last date seen."""
+    F, cursor = "filter[lastModifiedDate]", since
     while True:
-        p = {**params, "page[size]": 250, "sort": date_field}
+        p, start = {**params, "page[size]": 250, "sort": "lastModifiedDate"}, cursor
         if cursor:
-            p[f"filter[{date_field}][ge]"] = cursor
-        last, got = None, 0
+            p[F + "[ge]"] = eastern(cursor)
+        if until:
+            p[F + "[le]"] = eastern(until)
         for page in range(1, 21):
             d = api(path, {**p, "page[number]": page})
             rows = d.get("data") or []
-            for r in rows:
-                got += 1
-                last = r["attributes"].get(date_field) or last
-                yield r
-            if not d.get("meta", {}).get("hasNextPage"):
+            seen = [when(r["attributes"].get("lastModifiedDate")) for r in rows]
+            cursor = max([x for x in (*seen, cursor) if x], default=None)
+            yield rows, cursor
+            if not (d.get("meta") or {}).get("hasNextPage"):
                 return
-        if not last or last == cursor:
-            return
-        cursor = last.replace("T", " ").replace("Z", "")[:19]
+        if cursor == start:                      # 5,000 rows in one second: the API can't list the rest
+            print(f"regs: more than 5,000 {path} at {cursor}; going on after it", flush=True)
+            cursor += dt.timedelta(seconds=1)
 
 
-def dockets(agencies: list[str]) -> None:
-    conn = db.connect()
-    conn.execute(DDL)
-    conn.commit()
+def dockets(conn, agencies: list[str]) -> int:
+    wrote = 0
     for ag in agencies:
         since = conn.execute("SELECT max(modified) FROM regs.dockets WHERE agency = %s", (ag,)).fetchone()[0]
         n = 0
-        for r in paged("dockets", {"filter[agencyId]": ag, "filter[docketType]": "Rulemaking",
-                                   "_since": since.strftime("%Y-%m-%d %H:%M:%S") if since else None}):
-            a = r["attributes"]
-            conn.execute("""INSERT INTO regs.dockets (id, agency, title, type, modified, program) VALUES (%s,%s,%s,%s,%s,%s)
-                            ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, modified = EXCLUDED.modified, fetched = now()""",
-                         (r["id"], a.get("agencyId") or ag, (a.get("title") or "")[:1000], a.get("docketType"), a.get("lastModifiedDate"),
-                          None))
-            n += 1
-            if n % 250 == 0:
-                conn.commit()
-        conn.commit()
-        print(ag, "dockets", n, flush=True)
+        for rows, _ in pages("dockets", {"filter[agencyId]": ag, "filter[docketType]": "Rulemaking"}, since):
+            for r in rows:
+                a = r["attributes"]
+                n += conn.execute("""INSERT INTO regs.dockets AS d (id, agency, title, type, modified) VALUES (%s,%s,%s,%s,%s)
+                                     ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, modified = EXCLUDED.modified, fetched = now()
+                                     WHERE (d.title, d.modified) IS DISTINCT FROM (EXCLUDED.title, EXCLUDED.modified)""",
+                                  (r["id"], ag, (a.get("title") or "")[:1000], a.get("docketType"), a.get("lastModifiedDate"))).rowcount
+            conn.commit()
+        wrote += n
+        print(f"regs: {ag} {n:,} dockets new or changed", flush=True)
+    return wrote
 
 
-def comments(agencies: list[str], limit: int = 100000) -> None:
-    conn = db.connect()
-    conn.execute(DDL)
-    conn.commit()
-    todo = conn.execute("""SELECT d.id, d.agency, s.cursor FROM regs.dockets d LEFT JOIN regs.comment_state s ON s.docket_id = d.id
-                           WHERE d.agency = ANY(%s) AND coalesce(s.done, false) = false ORDER BY d.modified DESC LIMIT %s""",
-                        (agencies, limit)).fetchall()
-    for did, ag, cur in todo:
-        n = 0
-        for r in paged("comments", {"filter[docketId]": did, "_since": cur}):
-            a = r["attributes"]
+def docket_of(comment_id: str) -> str:
+    """EPA-HQ-OAR-2021-0317-0042 is comment 42 on docket EPA-HQ-OAR-2021-0317."""
+    return re.sub(r"(-DRAFT)?-[^-]+$", "", comment_id)
+
+
+def store(conn, ag: str, rows: list, known: set) -> set:
+    """One page of comments. Returns the dockets that got new ones."""
+    out = []
+    for r in rows:
+        did, a = docket_of(r["id"]), r["attributes"]
+        if did in known:                          # rulemaking dockets only
             who = commenter(a.get("title"))
-            conn.execute("""INSERT INTO regs.comments (id, docket_id, agency, posted, title, commenter, norm, withdrawn)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING""",
-                         (r["id"], did, a.get("agencyId") or ag, (a.get("postedDate") or "")[:10] or None,
-                          (a.get("title") or "")[:300] if who else None, who, norm(who) if who else None, a.get("withdrawn")))
-            n += 1
-            if n % 250 == 0:
+            out.append((r["id"], did, ag, (a.get("postedDate") or "")[:10] or None, (a.get("title") or "")[:300] if who else None, who,
+                        norm(who) if who else None, a.get("withdrawn")))
+    if not out:
+        return set()
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS rc (LIKE regs.comments)")
+    conn.execute("DELETE FROM rc")
+    cols = ["id", "docket_id", "agency", "posted", "title", "commenter", "norm", "withdrawn"]
+    with conn.cursor() as cur:
+        db.copy_rows(cur, "rc", cols, out)
+    return {r[0] for r in conn.execute(f"""INSERT INTO regs.comments AS c ({', '.join(cols)}) SELECT DISTINCT ON (id) {', '.join(cols)} FROM rc
+        ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, commenter = EXCLUDED.commenter, norm = EXCLUDED.norm, withdrawn = EXCLUDED.withdrawn
+        WHERE (c.title, c.withdrawn) IS DISTINCT FROM (EXCLUDED.title, EXCLUDED.withdrawn) RETURNING docket_id""").fetchall()}
+
+
+def comments(conn, part: str, seconds: float) -> tuple[int, bool]:
+    """Go on with each agency's reader for up to `seconds`. Returns (dockets that got comments, whether every agency is up to date)."""
+    end, touched, finished = time.time() + seconds, set(), True
+    known = {r[0] for r in conn.execute("SELECT id FROM regs.dockets").fetchall()}
+    todo = conn.execute("SELECT agency, cursor, until FROM regs.agency_state WHERE part = %s AND NOT done ORDER BY updated, agency", (part,)).fetchall()
+    for ag, cursor, until in todo:
+        whole = False
+        if time.time() < end:
+            for rows, cursor in pages("comments", {"filter[agencyId]": ag}, cursor, until):
+                touched |= store(conn, ag, rows, known)
+                conn.execute("UPDATE regs.agency_state SET cursor = %s, updated = now() WHERE agency = %s AND part = %s", (cursor, ag, part))
                 conn.commit()
-        conn.execute("""INSERT INTO regs.comment_state (docket_id, done) VALUES (%s, true) ON CONFLICT (docket_id)
-                        DO UPDATE SET done = true, updated = now()""", (did,))
-        conn.execute("""UPDATE regs.dockets d SET n_comments = (SELECT count(*) FROM regs.comments c WHERE c.docket_id = d.id),
-                        n_org_comments = (SELECT count(*) FROM regs.comments c WHERE c.docket_id = d.id AND c.commenter IS NOT NULL)
-                        WHERE d.id = %s""", (did,))
-        conn.commit()
-        print(did, n, flush=True)
+                if time.time() > end:
+                    break
+            else:
+                whole = True
+        if whole and part == "old":
+            conn.execute("UPDATE regs.agency_state SET done = true WHERE agency = %s AND part = 'old'", (ag,))
+            print(f"regs: {ag} history done", flush=True)
+        finished = finished and whole
+    conn.execute("""UPDATE regs.dockets d SET n_comments = c.n, n_org_comments = c.o FROM (SELECT docket_id, count(*) AS n, count(commenter) AS o
+                    FROM regs.comments WHERE docket_id = ANY(%s) GROUP BY 1) c WHERE d.id = c.docket_id""", (list(touched),))
+    conn.commit()
+    return len(touched), finished
+
+
+def setup(conn) -> None:
+    db.setup(conn, DDL)
+    start = dt.datetime.now(dt.timezone.utc).replace(microsecond=0) - dt.timedelta(days=30)
+    for ag in AGENCIES:
+        conn.execute("""INSERT INTO regs.agency_state (agency, part, cursor, until) VALUES (%s, 'new', %s, NULL), (%s, 'old', NULL, %s)
+                        ON CONFLICT DO NOTHING""", (ag, start, ag, start))
+    conn.commit()
+
+
+def nightly() -> int:
+    with db.only_one("regs"), db.connect() as conn:
+        setup(conn)
+        n = dockets(conn, AGENCIES)
+        m, whole = comments(conn, "new", 3600)
+    print(f"regs: {n:,} dockets new or changed, {m:,} dockets with new comments" + ("" if whole else "; the rest tomorrow"), flush=True)
+    return 0 if n or m else 9
+
+
+def backfill(chunk: float = 900) -> int:
+    """A chunk at a time, letting the queue go in between so the nightly gets its turn."""
+    while True:
+        with db.only_one("regs"), db.connect() as conn:
+            setup(conn)
+            if not conn.execute("SELECT 1 FROM regs.agency_state WHERE part = 'old' AND NOT done LIMIT 1").fetchone():
+                print("regs: the history is complete", flush=True)
+                return 0
+            n, _ = comments(conn, "old", chunk)
+            print(f"{dt.datetime.now():%m-%d %H:%M} regs history: {n:,} dockets this turn,", conn.execute("SELECT count(*), count(commenter) FROM regs.comments").fetchone(), flush=True)
+        time.sleep(15)
 
 
 def status() -> None:
@@ -177,15 +239,9 @@ def need_key() -> bool:
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
-    ags = [a.upper() for a in sys.argv[2:]] or AGENCIES
     if cmd == "status":
         status()
     elif need_key():
-        pass
-    elif cmd == "dockets":
-        dockets(ags)
-    elif cmd == "comments":
-        comments(ags)
-    elif cmd == "nightly":
-        dockets(AGENCIES)
-        comments(AGENCIES, limit=60)
+        sys.exit(1)
+    else:
+        sys.exit({"nightly": nightly, "backfill": backfill}[cmd]())

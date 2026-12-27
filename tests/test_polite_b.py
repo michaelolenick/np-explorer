@@ -121,12 +121,12 @@ def test_regs_key_not_in_url(monkeypatch):
     seen = {}
 
     def get(url, params=None, **k):
-        seen.update(url=url, params=params)
+        seen.update(url=url, params=params, headers=k.get('headers'))
         return _Resp(200, b'{"data": []}', {})
     monkeypatch.setattr(fetch, "get", get)
     monkeypatch.setattr(regs, "PAUSE", 0)
     assert regs.api("dockets", {"a": 1}) == {"data": []}
-    assert "api_key" not in seen["url"] and "api_key" in seen["params"]
+    assert "api_key" not in seen["url"] and "api_key" not in seen["params"] and "X-Api-Key" in seen["headers"]
 
 
 def test_no_private_user_agents():

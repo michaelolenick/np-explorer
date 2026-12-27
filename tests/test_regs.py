@@ -16,3 +16,36 @@ def test_nightly_is_harmless_without_a_key(monkeypatch, capsys):
     monkeypatch.setattr(regs, "KEY", "")
     assert regs.need_key() is True
     assert "api.data.gov" in capsys.readouterr().out
+
+
+def test_the_docket_is_in_the_comment_id():
+    assert regs.docket_of("EPA-HQ-OAR-2021-0317-0042") == "EPA-HQ-OAR-2021-0317"
+    assert regs.docket_of("EPA-HQ-OAR-2021-0317-DRAFT-0042") == "EPA-HQ-OAR-2021-0317"
+
+
+def test_paging_goes_on_from_the_last_date_in_eastern_time(monkeypatch):
+    """Records are dated in UTC and the filter takes Eastern time; read as UTC it skipped five hours of comments at every restart."""
+    import datetime as dt
+    asked = []
+
+    def api(path, p):
+        asked.append(p)
+        n = len(asked)
+        return {"data": [{"id": str(n), "attributes": {"lastModifiedDate": f"2026-07-01T12:00:{n:02d}Z"}}], "meta": {"hasNextPage": n < 22}}
+    monkeypatch.setattr(regs, "api", api)
+    got = list(regs.pages("comments", {}, dt.datetime(2026, 1, 1, 12, tzinfo=dt.timezone.utc)))
+    assert len(got) == 22 and got[-1][1].second == 22
+    assert asked[0]["filter[lastModifiedDate][ge]"] == "2026-01-01 07:00:00"          # winter
+    assert asked[20]["filter[lastModifiedDate][ge]"] == "2026-07-01 08:00:20" and asked[20]["page[number]"] == 1
+
+
+def test_a_stuck_second_is_stepped_over(monkeypatch):
+    import datetime as dt
+    asked = []
+
+    def api(path, p):
+        asked.append(p)
+        return {"data": [{"id": "1", "attributes": {"lastModifiedDate": "2026-07-01T12:00:00Z"}}], "meta": {"hasNextPage": len(asked) < 41}}
+    monkeypatch.setattr(regs, "api", api)
+    list(regs.pages("comments", {}, None))
+    assert asked[40]["filter[lastModifiedDate][ge]"] == "2026-07-01 08:00:01"

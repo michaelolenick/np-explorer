@@ -144,8 +144,7 @@ src "ferc" .venv/bin/python -m loader.ferc nightly
 src "puc" .venv/bin/python -m loader.puc nightly
 # GLEIF Golden Copy (loader/gleif.py, owner 2026-12-07): nightly, from GLEIF's change files; the whole file only when the counts disagree.
 src "gleif" .venv/bin/python -m loader.gleif nightly
-# Regulations.gov rulemaking dockets and organization comments (loader/regs.py, owner 2026-12-07): runs only once REGULATIONS_API_KEY (free,
-# api.data.gov) is in .env; without it the command prints how to get one and exits 0.
+# Regulations.gov rulemaking dockets and organization comments (loader/regs.py): what changed since the last run; REGULATIONS_API_KEY in .env on prod.
 src "regulations" .venv/bin/python -m loader.regs nightly
 # SEC Exhibit 21 subsidiary lists (loader/ex21.py, owner 2026-12-07): weekly (Sunday night), the filers with a 10-K not yet read.
 src "ex21" .venv/bin/python -m loader.ex21 refresh
