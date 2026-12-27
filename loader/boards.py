@@ -243,9 +243,37 @@ def entries_sql(views: list[tuple[str, str]]) -> str:
         GROUP BY e.slug, e.subject_kind, e.subject_key"""
 
 
-def refresh_entries(conn, status=None) -> int:
+def refresh_entries(conn, status=None, slugs: list[str] | None = None) -> int:
+    """The search index of who is on which board. slugs: only these boards changed, so only their rows that differ are written: rebuilding all
+    15 million rows after every small rebuild held the lock six minutes each time (2026-12-27)."""
     with build_lock(conn):
+        if slugs is not None and conn.execute("SELECT to_regclass('board_entries_slug_idx') IS NOT NULL").fetchone()[0]:
+            return _merge_entries(conn, slugs, status)
         return _refresh_entries(conn, status)
+
+
+def _merge_entries(conn, slugs: list[str], status=None) -> int:
+    if status:
+        status.phase = "boards: search index"
+    views = [(b.slug, b.view) for b in B.BOARDS if b.slug in slugs and _exists(conn, b.view)]
+    if not views:
+        return 0
+    cols = "slug, subject_kind, subject_key, subject_name, subject_norm, subject_url, best_rank, n_rows"
+    conn.execute("DROP TABLE IF EXISTS be_now")
+    conn.execute("CREATE TEMP TABLE be_now AS " + entries_sql(views))
+    conn.execute("CREATE INDEX ON be_now (slug, subject_kind, subject_key)")
+    conn.execute("ANALYZE be_now")
+    same = " AND ".join(f"n.{c} IS NOT DISTINCT FROM b.{c}" if c not in ("slug", "subject_kind", "subject_key") else f"n.{c} = b.{c}" for c in cols.split(", "))
+    gone = conn.execute(f"DELETE FROM board_entries b WHERE b.slug = ANY(%s) AND NOT EXISTS (SELECT 1 FROM be_now n WHERE {same})",
+                        ([s for s, _ in views],)).rowcount
+    put = conn.execute(f"""INSERT INTO board_entries ({cols}) SELECT {cols} FROM be_now n
+                           WHERE NOT EXISTS (SELECT 1 FROM board_entries b WHERE b.slug = n.slug AND b.subject_kind = n.subject_kind
+                                             AND b.subject_key = n.subject_key)""").rowcount
+    conn.execute("DROP TABLE be_now")
+    conn.commit()
+    if status:
+        status.emit(f"boards: search index: {put:,} entries written, {gone:,} removed ({len(views)} boards)")
+    return put
 
 
 def _refresh_entries(conn, status=None) -> int:
@@ -256,6 +284,7 @@ def _refresh_entries(conn, status=None) -> int:
     conn.execute("CREATE TABLE board_entries__new AS " + entries_sql(views))
     conn.execute("CREATE INDEX ON board_entries__new (subject_kind, subject_key)")
     conn.execute("CREATE INDEX ON board_entries__new (subject_norm text_pattern_ops)")
+    conn.execute("CREATE INDEX ON board_entries__new (slug)")
     if db.has_extension(conn, "pg_trgm"):
         conn.execute("CREATE INDEX ON board_entries__new USING gin (subject_norm gin_trgm_ops)")
     conn.execute("ANALYZE board_entries__new")
@@ -286,9 +315,8 @@ def refresh(status, only: list[str] | None = None) -> None:
     with db.connect() as conn:
         _prepare(conn)
         stale = stale_boards(conn)      # still reading a retired base table: rebuilt even if not asked for
-        for board in B.BOARDS:
-            if only and board.slug not in only and board.slug not in stale:
-                continue
+        done = [b for b in B.BOARDS if not only or b.slug in only or b.slug in stale]
+        for board in done:
             refresh_board(conn, board, status, force=board.slug in stale)
-        refresh_entries(conn, status)
+        refresh_entries(conn, status, [b.slug for b in done] if only else None)
         drop_retired(conn, status)
