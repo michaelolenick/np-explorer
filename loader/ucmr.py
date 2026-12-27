@@ -6,8 +6,10 @@ UCMR 3 (2013-2015) and UCMR 4 (2018-2020) are loaded alongside; UCMR 1 and 2 pre
 Raw zips in /bulk/ucmr. Sample rows are rolled up per water system, round and contaminant (samples, detections, highest value), so the 4 million
 sample lines become about a million rows. Schema ucmr: systems (pwsid), results (pwsid, round, contaminant), loads.
 
-Usage: python -m loader.ucmr [download] [load] [--if-changed]
-Refresh: Sundays, the zips' Last-Modified is checked; changed files are re-read (a minute).
+Usage: python -m loader.ucmr [update] [--force]        nightly
+       python -m loader.ucmr download | load | summarize
+Refresh (owner, 2026-12-27): EPA publishes whole zips only. `update` compares their Last-Modified with what the database holds; a newer
+file is written as differences only (nothing emptied or swapped). Exit 9: nothing new.
 """
 from __future__ import annotations
 
@@ -66,20 +68,46 @@ def org_norm(name):
     return c[:200] if c and len(c) >= 3 else None
 
 
+def _when(stamp: str) -> dt.datetime:
+    return parsedate_to_datetime(stamp)
+
+
+def published() -> dict:
+    out = {}
+    for n, url in ZIPS.items():
+        lm = fetch.head(url).get("last-modified")
+        if not lm:
+            raise RuntimeError(f"ucmr: EPA gives no Last-Modified for UCMR {n}")
+        out[n] = lm
+    return out
+
+
+def held_dates(conn) -> dict:
+    """round -> the date of the file loaded (ucmr.loads 'results', "3:date|4:date|5:date")."""
+    r = conn.execute("SELECT source_date FROM ucmr.loads WHERE name = 'results'").fetchone()
+    parts = (x.split(":", 1) for x in ((r and r[0]) or "").split("|"))
+    return {int(p[0]): p[1] for p in parts if len(p) == 2 and p[1]}
+
+
+def newer(live: dict, held: dict) -> list:
+    return [n for n in live if n not in held or _when(live[n]) > _when(held[n])]
+
+
 def download(status=print, force=False) -> dict:
+    """Make /bulk/ucmr hold the files EPA has now (every round: a load reads all three)."""
     RAW.mkdir(parents=True, exist_ok=True)
-    got = {}
+    live, got = published(), {}
     for n, url in ZIPS.items():
         z = RAW / f"ucmr{n}-occurrence-data.zip"
         stamp = RAW / f"ucmr{n}.stamp"
-        r = fetch.download(url, z, source="ucmr", force=force, status=status)
+        if not force and stamp.exists() and stamp.read_text() == live[n] and (RAW / f"ucmr{n}-occurrence-data").is_dir():
+            continue
+        r = fetch.download(url, z, source="ucmr", force=not fetch.FROM_ARCHIVE, status=status)
         if r.deferred:
             status(f"ucmr: UCMR {n} download deferred to a quieter hour; nothing new this run")
             continue
-        if not r.changed:
-            continue
         subprocess.run(["unzip", "-oq", str(z), "-d", str(RAW / f"ucmr{n}-occurrence-data")], check=True)
-        lm = r.last_modified or r.sha256[:16]
+        lm = r.last_modified or live[n]
         stamp.write_text(lm)
         got[n] = lm
         status(f"ucmr: UCMR {n} downloaded ({lm})")
@@ -112,10 +140,22 @@ def read_round(n):
     return res, sysd
 
 
-def load(status=print) -> None:
+def refuse_old(held: dict) -> None:
+    """Never load local files older than what the database holds (each server keeps its own files)."""
+    for n in ZIPS:
+        f = RAW / f"ucmr{n}.stamp"
+        have = f.read_text() if f.exists() else ""
+        if not have or (not fetch.FROM_ARCHIVE and n in held and _when(have) < _when(held[n])):
+            raise RuntimeError(f"ucmr: the UCMR {n} file here is from {have or 'an unknown date'}, the database holds {held.get(n)}: run download first")
+
+
+def load(status=print) -> int:
+    """Writes the files' differences into ucmr.systems and ucmr.results. Returns rows written or removed."""
     with db.connect() as conn:
+        conn.execute("SET lock_timeout = '10s'")
         conn.execute(DDL)
-        conn.execute("SET statement_timeout = 0")
+        conn.execute("SET statement_timeout = '15min'")
+        refuse_old(held_dates(conn))
         conn.commit()
         for t in ("systems", "results"):
             conn.execute(f"DROP TABLE IF EXISTS ucmr.{t}_new")
@@ -148,37 +188,77 @@ def load(status=print) -> None:
         conn.execute("INSERT INTO ucmr.loads (name, rows, source_date, loaded) VALUES ('results', %s, %s, now()) ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, source_date = excluded.source_date, loaded = now()",
                      (nres, "|".join(f"{n}:{(RAW / f'ucmr{n}.stamp').read_text() if (RAW / f'ucmr{n}.stamp').exists() else ''}" for n in (3, 4, 5))))
         conn.execute("INSERT INTO ucmr.loads (name, rows, loaded) VALUES ('systems', %s, now()) ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, loaded = now()", (len(names),))
+        highlights(conn, "ucmr.systems_new", "ucmr.results_new")          # before comparing, or every system would differ
+        total = 0
+        for t, key, n in (("results", "pwsid, round, contaminant", nres), ("systems", "pwsid", len(names))):
+            held = conn.execute(f"SELECT count(*) FROM ucmr.{t}").fetchone()[0]
+            if not n or n < 0.8 * held:
+                raise RuntimeError(f"ucmr: the new files give {n:,} {t}, {held:,} are loaded; nothing changed")
+            gone, put = db.merge_table(conn, f"ucmr.{t}", key)
+            total += gone + put
+            status(f"ucmr: {t}: {n:,}, {put:,} written, {gone:,} removed")
         conn.commit()
-        for t in ("systems", "results"):
-            db.swap_table(conn, f"ucmr.{t}")
-        conn.commit()
-        status(f"ucmr: {len(names):,} systems, {nres:,} result rows")
+    return total
+
+
+def highlights(conn, systems: str, results: str) -> None:
+    """Per-system PFAS and lithium highlights."""
+    conn.execute(f"""UPDATE {systems} s SET pfas_detected = a.n, pfas_samples = a.samples, pfoa_max = a.pfoa, pfos_max = a.pfos, pfhxs_max = a.pfhxs, pfna_max = a.pfna,
+                    genx_max = a.genx, pfas_total_max = a.total, last_sample = a.last
+                    FROM (SELECT pwsid, count(DISTINCT contaminant) FILTER (WHERE detects > 0)::int AS n, coalesce(sum(samples), 0)::int AS samples,
+                                 max(max_value) FILTER (WHERE contaminant = 'PFOA') AS pfoa, max(max_value) FILTER (WHERE contaminant = 'PFOS') AS pfos,
+                                 max(max_value) FILTER (WHERE contaminant = 'PFHxS') AS pfhxs, max(max_value) FILTER (WHERE contaminant = 'PFNA') AS pfna,
+                                 max(max_value) FILTER (WHERE contaminant = 'HFPO-DA') AS genx, coalesce(sum(max_value), 0) AS total, max(last_date) AS last
+                          FROM {results} WHERE pfas GROUP BY pwsid) a WHERE a.pwsid = s.pwsid""")
+    conn.execute(f"""UPDATE {systems} s SET lithium_max = a.v FROM (SELECT pwsid, max(max_value) AS v FROM {results} WHERE contaminant = 'lithium' GROUP BY pwsid) a WHERE a.pwsid = s.pwsid""")
 
 
 def summarize(status=print) -> None:
-    """Per-system PFAS and lithium highlights onto ucmr.systems."""
+    """The highlights are written by load; this only reports."""
     with db.connect() as conn:
-        conn.execute("SET statement_timeout = 0")
-        conn.execute("""UPDATE ucmr.systems s SET pfas_detected = a.n, pfas_samples = a.samples, pfoa_max = a.pfoa, pfos_max = a.pfos, pfhxs_max = a.pfhxs, pfna_max = a.pfna,
-                        genx_max = a.genx, pfas_total_max = a.total, last_sample = a.last
-                        FROM (SELECT pwsid, count(DISTINCT contaminant) FILTER (WHERE detects > 0)::int AS n, coalesce(sum(samples), 0)::int AS samples,
-                                     max(max_value) FILTER (WHERE contaminant = 'PFOA') AS pfoa, max(max_value) FILTER (WHERE contaminant = 'PFOS') AS pfos,
-                                     max(max_value) FILTER (WHERE contaminant = 'PFHxS') AS pfhxs, max(max_value) FILTER (WHERE contaminant = 'PFNA') AS pfna,
-                                     max(max_value) FILTER (WHERE contaminant = 'HFPO-DA') AS genx, coalesce(sum(max_value), 0) AS total, max(last_date) AS last
-                              FROM ucmr.results WHERE pfas GROUP BY pwsid) a WHERE a.pwsid = s.pwsid""")
-        conn.execute("""UPDATE ucmr.systems s SET lithium_max = a.v FROM (SELECT pwsid, max(max_value) AS v FROM ucmr.results WHERE contaminant = 'lithium' GROUP BY pwsid) a WHERE a.pwsid = s.pwsid""")
-        conn.commit()
         n = conn.execute("SELECT count(*) FROM ucmr.systems WHERE pfas_detected > 0").fetchone()[0]
     status(f"ucmr: {n:,} systems with a PFAS detection")
 
 
+def update(status=print, force=False) -> int:
+    """The nightly command. 0: rows written, 9: nothing new."""
+    lock = db.only_one("ucmr")
+    if lock is None:
+        status("ucmr: another loader is running")
+        return 3
+    try:
+        live = published()
+        with db.connect() as conn:
+            conn.execute("SET lock_timeout = '10s'")
+            conn.execute(DDL)
+            held = held_dates(conn)
+        n = 0
+        if force or newer(live, held):
+            download(status, force=force)
+            if any(not (RAW / f"ucmr{i}.stamp").exists() or _when((RAW / f"ucmr{i}.stamp").read_text()) < _when(live[i]) for i in ZIPS):
+                return 9                        # deferred: tried again next run
+            n = load(status)
+            if n:
+                summarize(status)
+        with db.connect() as conn:       # a successful look, new data or not
+            conn.execute("""INSERT INTO ucmr.loads (name, rows, loaded) VALUES ('check', %s, now())
+                            ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, loaded = now()""", (n,))
+        status(f"ucmr: {n:,} rows written or removed")
+        return 0 if n else 9
+    finally:
+        lock.close()
+
+
 def main(argv=None) -> None:
-    args = list(argv if argv is not None else sys.argv[1:]) or ["download", "load", "summarize"]
+    args = list(argv if argv is not None else sys.argv[1:])
+    # "download load summarize" (the old nightly line) is the same as update
+    if not args or "update" in args or {"download", "load"} <= set(args):
+        rc = update(force="--force" in args)
+        if rc:
+            sys.exit(rc)
+        return
     if "download" in args:
-        got = download(force="--force" in args)
-        if "--if-changed" in args and not got:
-            print("ucmr: files unchanged")
-            sys.exit(9)          # nothing new: not a failure (scripts/nightly.sh)
+        download(force="--force" in args)
     if "load" in args:
         load()
     if "summarize" in args:

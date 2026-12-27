@@ -12,11 +12,15 @@ Schema fdic (amounts in thousands of dollars, as the FDIC reports them):
   sod           Summary of Deposits: deposits by branch, the latest years
   state of the load in fdic.loads
 
-Refresh: the FDIC updates institutions and locations after each quarter's Call Reports (index dates in the API metadata) and
-failures when a bank fails; this loader reloads institutions, locations and failures weekly and financials and the
-Summary of Deposits when the API's index changes (checked weekly).
+Refresh (owner, 2026-12-27): `update` runs nightly and asks each endpoint for its index name; only a new index is read.
+  institutions  records with a new DATEUPDT, plus the active banks (their quarterly figures move without a DATEUPDT)
+  financials    the last quarters (REPDTE); any year whose record count differs from the API's
+  sod           years newer than we hold, and the newest year again (amendments)
+  locations, failures   the API has no change date for these (locations: none; failures: costs of old failures are revised), so a
+                new index is read through and only the differences written
+Everything is written as differences (inserted, changed, removed), never emptied and refilled. Exit 9: nothing new.
 
-Usage: .venv/bin/python -m loader.fdic [load] [summarize]
+Usage: .venv/bin/python -m loader.fdic [update] | load [parts] | summarize
 """
 
 from __future__ import annotations
@@ -219,91 +223,120 @@ TABLES = {
 }
 
 
+def apply(conn, table: str, keys: tuple, cols: str, rows, scope: str | None = None, params=()) -> tuple[int, int]:
+    """Write `rows` into `table` where they differ (the first of each key counts). scope: a condition naming the rows that
+    `rows` is the complete list of; held rows inside it and not in the list are removed. Returns (written, removed)."""
+    names = cols.split(",")
+    at = [names.index(k) for k in keys]
+    seen, out = set(), []
+    for r in rows:
+        k = tuple(r[i] for i in at)
+        if None not in k and k not in seen:
+            seen.add(k)
+            out.append(r)
+    with conn.transaction():
+        conn.execute(f"CREATE TEMP TABLE tmp_apply (LIKE {table}) ON COMMIT DROP")
+        with conn.cursor() as cur, cur.copy(f"COPY tmp_apply ({cols}) FROM STDIN") as cp:
+            for r in out:
+                cp.write_row(r)
+        conn.execute("ANALYZE tmp_apply")
+        removed = 0
+        if scope:
+            held = conn.execute(f"SELECT count(*) FROM {table} t WHERE {scope}", params).fetchone()[0]
+            if len(out) < 0.8 * held:
+                raise RuntimeError(f"{table}: the API sent {len(out):,} records, {held:,} are held; nothing changed")
+            match = " AND ".join(f"n.{k} = t.{k}" for k in keys)
+            removed = conn.execute(f"DELETE FROM {table} t WHERE ({scope}) AND NOT EXISTS (SELECT 1 FROM tmp_apply n WHERE {match})", params).rowcount
+        rest = [c for c in names if c not in keys]
+        written = conn.execute(f"""INSERT INTO {table} AS t ({cols}) SELECT {cols} FROM tmp_apply
+            ON CONFLICT ({", ".join(keys)}) DO UPDATE SET {", ".join(f"{c} = excluded.{c}" for c in rest)}
+            WHERE ({", ".join("t." + c for c in rest)}) IS DISTINCT FROM ({", ".join("excluded." + c for c in rest)})""").rowcount
+        conn.execute("DROP TABLE tmp_apply")
+    return written, removed
+
+
+def _mark(conn, name: str, index: str | None) -> None:
+    conn.execute(f"""INSERT INTO fdic.loads (name, rows, api_index, loaded) VALUES (%s, (SELECT count(*) FROM fdic.{name}), %s, now())
+                     ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, api_index = excluded.api_index, loaded = now()""", (name, index))
+
+
+def fetch_rows(endpoint: str, fields: str, fn, sort: str, filters: str = "") -> tuple[str | None, list]:
+    index, out = None, []
+    for index, _total, rows in pages(endpoint, fields, filters, sort):
+        out.extend(fn(r) for r in rows)
+    return index, out
+
+
 def load_table(conn, key: str, status=print) -> int:
+    """The whole of one endpoint, written as differences. Returns the rows written or removed."""
     endpoint, fields, fn, sort, flt, cols = TABLES[key]
-    conn.execute(f"CREATE TEMP TABLE IF NOT EXISTS tmp_{key} (LIKE fdic.{key})")
-    conn.execute(f"TRUNCATE tmp_{key}")
-    n, index = 0, None
-    seen = set()
-    for index, total, rows in pages(endpoint, fields, flt, sort):
-        with conn.cursor() as cur, cur.copy(f"COPY tmp_{key} ({cols}) FROM STDIN") as cp:
-            for r in rows:
-                row = fn(r)
-                if row[0] is None or row[0] in seen:
-                    continue
-                seen.add(row[0])
-                cp.write_row(row)
-                n += 1
-    pk = cols.split(",")[0]
-    conn.execute(f"DELETE FROM fdic.{key}")
-    conn.execute(f"INSERT INTO fdic.{key} ({cols}) SELECT {cols} FROM tmp_{key}")
-    conn.execute("""INSERT INTO fdic.loads (name, rows, api_index, loaded) VALUES (%s, %s, %s, now())
-                    ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, api_index = excluded.api_index, loaded = now()""", (key, n, index))
+    index, rows = fetch_rows(endpoint, fields, fn, sort, flt)
+    written, removed = apply(conn, f"fdic.{key}", (cols.split(",")[0],), cols, rows, scope="true")
+    _mark(conn, key, index)
     conn.commit()
-    status(f"fdic: {key}: {n:,} rows")
-    return n
+    status(f"fdic: {key}: {len(rows):,} read, {written:,} added or changed, {removed:,} removed")
+    return written + removed
+
+
+FIN_COLS = "cert,repdte,asset,deposits,equity,net_income,roa,roe,employees,loans,noncurrent_ratio,capital_ratio,margin,efficiency"
+SOD_COLS = "year,uninum,cert,name,office_name,address,city,state,zip,county,stcnty,deposits,main_office,lat,lon"
+
+
+def total_of(endpoint: str, filters: str = "") -> int:
+    return _get(endpoint, fields="CERT", filters=filters, limit=1, offset=0, format="json").get("totals", {}).get("count") or 0
+
+
+def financial_range(conn, first: dt.date, last: dt.date) -> int:
+    """One stretch of quarters from the API, written as differences."""
+    index, rows = fetch_rows("financials", FIN_FIELDS, fin_row, "CERT", f"REPDTE:[{first:%Y%m%d} TO {last:%Y%m%d}]")
+    if not rows:
+        return 0
+    written, removed = apply(conn, "fdic.financials", ("cert", "repdte"), FIN_COLS, rows, scope="repdte BETWEEN %s AND %s", params=(first, last))
+    conn.commit()
+    return written + removed
 
 
 def load_financials(conn, status=print) -> int:
-    """Quarterly financials, a year at a time (the endpoint is large: 1.7M rows), replacing what it loads."""
-    this = dt.date.today().year
-    total = 0
-    index = None
-    for year in range(1984, this + 1):
-        flt = f"REPDTE:[{year}0101 TO {year}1231]"
-        rows_all = []
-        for index, _t, rows in pages("financials", FIN_FIELDS, flt, "CERT"):
-            rows_all.extend(rows)
-        conn.execute("CREATE TEMP TABLE IF NOT EXISTS tmp_fin (LIKE fdic.financials)")
-        conn.execute("TRUNCATE tmp_fin")
-        seen, n = set(), 0
-        with conn.cursor() as cur, cur.copy("COPY tmp_fin FROM STDIN") as cp:
-            for r in rows_all:
-                row = fin_row(r)
-                if row[0] is None or row[1] is None or (row[0], row[1]) in seen:
-                    continue
-                seen.add((row[0], row[1]))
-                cp.write_row(row)
-                n += 1
-        conn.execute("DELETE FROM fdic.financials WHERE repdte >= %s AND repdte <= %s", (dt.date(year, 1, 1), dt.date(year, 12, 31)))
-        conn.execute("INSERT INTO fdic.financials SELECT * FROM tmp_fin")
-        conn.commit()
-        total += n
-        time.sleep(GAP)
-    conn.execute("""INSERT INTO fdic.loads (name, rows, api_index, loaded) VALUES ('financials', %s, %s, now())
-                    ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, api_index = excluded.api_index, loaded = now()""", (total, index))
+    """Every year of quarterly financials, a year at a time (1.7M rows): the first build."""
+    n = sum(financial_range(conn, dt.date(y, 1, 1), dt.date(y, 12, 31)) for y in range(1984, dt.date.today().year + 1))
+    _mark(conn, "financials", index_of("financials"))
     conn.commit()
-    status(f"fdic: financials: {total:,} rows")
-    return total
+    status(f"fdic: financials: {n:,} rows added, changed or removed")
+    return n
+
+
+def update_financials(conn, status=print) -> int:
+    held = conn.execute("SELECT max(repdte) FROM fdic.financials").fetchone()[0]
+    if held is None:
+        return load_financials(conn, status)
+    n = financial_range(conn, held - dt.timedelta(days=370), dt.date.today())     # the last five quarters: new and amended
+    if total_of("financials") != conn.execute("SELECT count(*) FROM fdic.financials").fetchone()[0]:
+        ours = dict(conn.execute("SELECT extract(year FROM repdte)::int, count(*) FROM fdic.financials GROUP BY 1").fetchall())
+        for y in range(1984, dt.date.today().year + 1):
+            if total_of("financials", f"REPDTE:[{y}0101 TO {y}1231]") != ours.get(y, 0):
+                status(f"fdic: financials {y}: record count differs, reading that year")
+                n += financial_range(conn, dt.date(y, 1, 1), dt.date(y, 12, 31))
+    status(f"fdic: financials: {n:,} rows added, changed or removed")
+    return n
+
+
+def sod_year(conn, year: int, status=print) -> int:
+    index, rows = fetch_rows("sod", SOD_FIELDS, sod_row, "UNINUMBR", f"YEAR:{year}")
+    if not rows:
+        return 0
+    written, removed = apply(conn, "fdic.sod", ("year", "uninum"), SOD_COLS, rows, scope="year = %s", params=(year,))
+    conn.commit()
+    status(f"fdic: sod {year}: {len(rows):,} read, {written:,} added or changed, {removed:,} removed")
+    return written + removed
 
 
 def load_sod(conn, years=3, status=print) -> int:
-    latest = dt.date.today().year - 1                      # the Summary of Deposits is as of June 30, published each summer
-    total = 0
-    for year in range(latest - years + 1, latest + 1):
-        rows_all = []
-        for _i, _t, rows in pages("sod", SOD_FIELDS, f"YEAR:{year}", "UNINUMBR"):
-            rows_all.extend(rows)
-        if not rows_all:
-            continue
-        conn.execute("DELETE FROM fdic.sod WHERE year = %s", (year,))
-        seen, n = set(), 0
-        with conn.cursor() as cur, cur.copy("COPY fdic.sod FROM STDIN") as cp:
-            for r in rows_all:
-                row = sod_row(r)
-                if row[1] is None or row[1] in seen:
-                    continue
-                seen.add(row[1])
-                cp.write_row(row)
-                n += 1
-        conn.commit()
-        total += n
-        status(f"fdic: sod {year}: {n:,} branches")
-        time.sleep(GAP)
-    conn.execute("""INSERT INTO fdic.loads (name, rows, api_index, loaded) VALUES ('sod', %s, NULL, now())
-                    ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, loaded = now()""", (total,))
-    conn.commit()
-    return total
+    """The newest `years` years held and any newer one the FDIC has published (June 30 figures, out each September)."""
+    held = conn.execute("SELECT max(year) FROM fdic.sod").fetchone()[0]
+    this = dt.date.today().year
+    first = held if held else this - years
+    n = sum(sod_year(conn, y, status) for y in range(first, this + 1))
+    return n
 
 
 ENFORCEMENT_FILE = "/bulk/fdic/EDOOrders.csv"
@@ -344,10 +377,8 @@ def load_enforcement(conn, status=print) -> int:
             rows.append((_s(r[0], 300), _date(r[1]), _date(r[2]), _list(r[3]), _sum(r[4]), _sum(r[6]), _s(names[0], 200) if names else None,
                          _s(cities[0], 100) if cities else None, _state(states[0]) if states else None, int(certs[0]) if certs else None,
                          _s(r[12], 120), _s(r[13], 120), _s(r[14], 200), _s(r[15], 100), _s(r[16], 400)))
-    conn.execute("TRUNCATE fdic.enforcement RESTART IDENTITY")
-    with conn.cursor() as cur:
-        cur.executemany("""INSERT INTO fdic.enforcement (title, issued, terminated, respondents, cmp_total, restitution_total, bank_name, bank_city,
-                           bank_state, cert, category, action_type, docket, file_name, file_url) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", rows)
+    db.write_differences(conn, "fdic.enforcement", ["title", "issued", "terminated", "respondents", "cmp_total", "restitution_total", "bank_name", "bank_city",
+                                                    "bank_state", "cert", "category", "action_type", "docket", "file_name", "file_url"], rows)
     conn.execute("""INSERT INTO fdic.loads (name, rows, loaded) VALUES ('enforcement', %s, now())
                     ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, loaded = now()""", (len(rows),))
     conn.commit()
@@ -357,6 +388,7 @@ def load_enforcement(conn, status=print) -> int:
 
 def load(parts=None, status=print) -> None:
     with db.connect() as conn:
+        conn.execute("SET lock_timeout = '10s'")
         conn.execute(DDL)
         conn.execute("SET statement_timeout = 0")
         conn.commit()
@@ -367,6 +399,8 @@ def load(parts=None, status=print) -> None:
             load_financials(conn, status)
         if not parts or "sod" in parts:
             load_sod(conn, status=status)
+            _mark(conn, "sod", index_of("sod"))
+            conn.commit()
         if not parts or "enforcement" in parts:
             load_enforcement(conn, status)
 
@@ -378,21 +412,94 @@ def summarize(status=print) -> None:
         conn.execute("DROP TABLE IF EXISTS fdic.holding_companies_new")
         conn.execute("""
             CREATE TABLE fdic.holding_companies_new AS
-            SELECT hc_rssd, (array_agg(holding_company ORDER BY asset DESC NULLS LAST))[1] AS name, count(*)::int AS banks,
+            SELECT hc_rssd, (array_agg(holding_company ORDER BY asset DESC NULLS LAST, cert))[1] AS name, count(*)::int AS banks,
                    sum(asset)::bigint AS asset, sum(deposits)::bigint AS deposits, sum(offices)::int AS offices,
-                   (array_agg(state ORDER BY asset DESC NULLS LAST))[1] AS state
+                   (array_agg(state ORDER BY asset DESC NULLS LAST, cert))[1] AS state
             FROM fdic.institutions WHERE active AND hc_rssd IS NOT NULL AND hc_rssd <> '0' AND holding_company IS NOT NULL
             GROUP BY hc_rssd""")
         conn.execute("ALTER TABLE fdic.holding_companies_new ADD PRIMARY KEY (hc_rssd)")
-        conn.execute("DROP TABLE IF EXISTS fdic.holding_companies")
-        conn.execute("ALTER TABLE fdic.holding_companies_new RENAME TO holding_companies")
+        db.merge_table(conn, "fdic.holding_companies", "hc_rssd")
         conn.commit()
         n = conn.execute("SELECT count(*) FROM fdic.holding_companies").fetchone()[0]
     status(f"fdic: {n:,} holding companies")
 
 
+# ---------------------------------------------------------------- nightly
+ENDPOINTS = ("institutions", "locations", "failures", "financials", "sod")
+
+
+def index_of(endpoint: str) -> str | None:
+    """The name of the endpoint's current search index: it changes when the FDIC publishes."""
+    name = _get(endpoint, limit=1, offset=0, format="json").get("meta", {}).get("index", {}).get("name")
+    if not name:
+        raise RuntimeError(f"fdic: {endpoint}: no index name in the API's answer")
+    return name
+
+
+def update_institutions(conn, status=print) -> int:
+    endpoint, fields, fn, sort, _flt, cols = TABLES["institutions"]
+    last = conn.execute("SELECT loaded FROM fdic.loads WHERE name = 'institutions'").fetchone()
+    if not last:
+        return load_table(conn, "institutions", status)
+    since = (last[0] - dt.timedelta(days=7)).date()
+    _i, changed = fetch_rows(endpoint, fields, fn, sort, f'DATEUPDT:["{since.isoformat()}" TO *]')
+    _i, active = fetch_rows(endpoint, fields, fn, sort, "ACTIVE:1")
+    written, removed = apply(conn, "fdic.institutions", ("cert",), cols, changed + active)
+    conn.commit()
+    total = total_of("institutions")
+    if total != conn.execute("SELECT count(*) FROM fdic.institutions").fetchone()[0]:
+        status("fdic: institutions: record count differs, reading them all")
+        return written + load_table(conn, "institutions", status)
+    status(f"fdic: institutions: {len(changed):,} updated since {since}, {len(active):,} active; {written:,} added or changed")
+    return written + removed
+
+
+def update(status=print, force=False) -> int:
+    """The nightly command. 0: rows written, 9: nothing new."""
+    lock = db.only_one("fdic")
+    if lock is None:
+        status("fdic: another loader is running")
+        return 3
+    try:
+        wrote = {}
+        with db.connect() as conn:
+            conn.execute("SET lock_timeout = '10s'")
+            conn.execute(DDL)
+            conn.execute("SET statement_timeout = '15min'")
+            conn.commit()
+            conn.autocommit = True          # nothing stays open while the API is read
+            held = dict(conn.execute("SELECT name, api_index FROM fdic.loads").fetchall())
+            for name in ENDPOINTS:
+                index = index_of(name)
+                if not force and held.get(name) == index:
+                    continue
+                if name == "institutions":
+                    wrote[name] = update_institutions(conn, status)
+                elif name == "financials":
+                    wrote[name] = update_financials(conn, status)
+                elif name == "sod":
+                    wrote[name] = load_sod(conn, status=status)
+                else:
+                    wrote[name] = load_table(conn, name, status)
+                _mark(conn, name, index)
+                conn.commit()
+        if wrote.get("institutions"):
+            summarize(status)
+        with db.connect() as conn:       # a successful look, new data or not
+            conn.execute("INSERT INTO fdic.loads (name, rows, loaded) VALUES ('check', 0, now()) ON CONFLICT (name) DO UPDATE SET loaded = now()")
+        status(f"fdic: {sum(wrote.values()):,} rows added, changed or removed ({', '.join(wrote) or 'no endpoint has a new index'})")
+        return 0 if sum(wrote.values()) else 9
+    finally:
+        lock.close()
+
+
 def main(argv=None) -> None:
     args = list(argv if argv is not None else sys.argv[1:])
+    if not args or "update" in args:
+        rc = update(force="--force" in args)
+        if rc:
+            sys.exit(rc)
+        return
     cmds = [a for a in args if a in ("load", "summarize")] or ["load", "summarize"]
     parts = [a for a in args if a in ("institutions", "locations", "failures", "financials", "sod", "enforcement")]
     if "load" in cmds:

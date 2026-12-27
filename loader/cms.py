@@ -16,9 +16,11 @@ Schema cms:
           officers and directors (CCN via the enrollment); owner_kind 'person' or 'org', normalized names for the cross-references
   companies  one row per owning organization (normalized name): facilities, beds, fines (the /care/company pages)
 
-Usage: .venv/bin/python -m loader.cms [download] [load] [summarize]
-Refresh: Care Compare is republished monthly (the catalog's modified date), the Medicare enrollment files monthly: the nightly job
-checks on the 10th and 24th and reloads when the catalog shows a new date.
+Usage: .venv/bin/python -m loader.cms [update]        nightly
+       .venv/bin/python -m loader.cms download | load | summarize
+Refresh (owner, 2026-12-27): CMS publishes whole files only. `update` reads the two catalogs' dates, and when one is newer than what the
+database holds (cms.loads 'src:<file>') downloads the files behind the changed tables and writes only the rows that differ
+(db.write_differences). Nothing is emptied or swapped. Exit 9: nothing new.
 """
 
 from __future__ import annotations
@@ -162,16 +164,20 @@ def _file(url: str, dest: Path, timeout=120, heavy=False, status=print):
     return r
 
 
+def _json(url: str, timeout=300) -> dict:
+    r = fetch.get(url, timeout=timeout, crawl=False)
+    r.raise_for_status()
+    return r.json()
+
+
 def catalog_url(ds_id: str) -> tuple[str, str]:
-    r = _file(CATALOG.format(id=ds_id), RAW / f"catalog_{ds_id}.json")
-    d = json.loads(r.path.read_text())
+    d = _json(CATALOG.format(id=ds_id))
     return d["distribution"][0]["downloadURL"], d.get("modified", "")
 
 
 def enrollment_urls() -> dict[str, tuple[str, str]]:
     """The newest Hospital Enrollments and Hospital All Owners CSVs from the data.cms.gov catalog."""
-    RAW.mkdir(parents=True, exist_ok=True)
-    d = json.loads(_file(ENROLL_CATALOG, RAW / "data.json", 300).path.read_text())
+    d = _json(ENROLL_CATALOG)
     best: dict[str, tuple[str, str]] = {}
     for x in d["dataset"]:
         t = x.get("title", "")
@@ -186,31 +192,63 @@ def enrollment_urls() -> dict[str, tuple[str, str]]:
     return best
 
 
-def download(status=print) -> dict:
+# table group -> the files it is built from
+GROUPS = {"nh_providers": ("nh_providers",), "nh_penalties": ("nh_penalties",), "nh_deficiencies": ("nh_deficiencies",),
+          "hospitals": ("hospitals", "hvbp", "hac", "hrrp", "hosp_enrollments"),
+          "owners": ("nh_owners", "hosp_owners", "hosp_enrollments", "hospitals", "nh_providers")}
+
+
+def sources() -> dict[str, tuple[str, str]]:
+    """file -> (url, the date the publisher gives it)."""
+    out = {k: catalog_url(ds) for k, ds in DATASETS.items()}
+    out.update(enrollment_urls())
+    missing = [k for files in GROUPS.values() for k in files if not out.get(k, ("", ""))[1]]
+    if missing:
+        raise RuntimeError(f"cms: the catalog gives no file or date for {', '.join(sorted(set(missing)))}")
+    return out
+
+
+def held_dates(conn) -> dict[str, str]:
+    """file -> the date of the file the database was built from."""
+    return {r[0][4:]: r[1] for r in conn.execute("SELECT name, source_date FROM cms.loads WHERE name LIKE 'src:%'").fetchall() if r[1]}
+
+
+def changed_files(live: dict, held: dict) -> set:
+    """Files newer than what is loaded. A catalog showing an older date than we hold is refused."""
+    older = sorted(k for k, (_u, d) in live.items() if k in held and d < held[k])
+    if older:
+        raise RuntimeError(f"cms: the publisher's {', '.join(older)} is older than what is loaded; nothing changed")
+    return {k for k, (_u, d) in live.items() if held.get(k) != d}
+
+
+def groups_for(files: set) -> list[str]:
+    return [g for g, need in GROUPS.items() if files & set(need)]
+
+
+def download(status=print, force=False) -> dict:
+    """Fetch the files behind every table that has a newer file. Returns {file: date} of what changed (empty: nothing new)."""
     RAW.mkdir(parents=True, exist_ok=True)
-    got = {}
-    for key, ds in DATASETS.items():
-        url, modified = catalog_url(ds)
-        path = RAW / f"{key}.csv"
-        meta = RAW / f"{key}.date"
-        if path.exists() and meta.exists() and meta.read_text() == modified:
-            continue
-        if _file(url, path, 900, heavy=key in ("nh_deficiencies", "nh_owners"), status=status) is None:
-            continue
-        meta.write_text(modified)
-        got[key] = modified
-        status(f"cms: {key} {modified} {path.stat().st_size:,} bytes")
-    for key, (url, d) in enrollment_urls().items():
-        path = RAW / f"{key}.csv"
-        meta = RAW / f"{key}.date"
+    live = sources()
+    with db.connect() as conn:
+        conn.execute("SET lock_timeout = '10s'")
+        conn.execute(DDL)
+        held = held_dates(conn)
+    new = set(live) if force else changed_files(live, held)
+    for key in sorted({f for g in groups_for(new) for f in GROUPS[g]}):
+        url, d = live[key]
+        path, meta = RAW / f"{key}.csv", RAW / f"{key}.date"
         if path.exists() and meta.exists() and meta.read_text() == d:
             continue
-        if _file(url, path, 900, heavy=key == "hosp_owners", status=status) is None:
-            continue
+        r = fetch.download(url, path, source="cms", timeout=900, heavy=key in ("nh_deficiencies", "nh_owners", "hosp_owners"),
+                           force=not fetch.FROM_ARCHIVE, status=status)
+        if r.deferred:
+            status(f"cms: {key} download deferred to a quieter hour; nothing loaded this run")
+            return {}
+        if r.path is None or not r.path.exists():
+            raise RuntimeError(f"cms: {url} not available")
         meta.write_text(d)
-        got[key] = d
         status(f"cms: {key} {d} {path.stat().st_size:,} bytes")
-    return got
+    return {k: live[k][1] for k in new}
 
 
 # ---------------------------------------------------------------- parsers
@@ -273,111 +311,132 @@ def owner_nh_row(r):
 
 # ---------------------------------------------------------------- load
 
-def _copy(conn, table: str, cols: str, rows) -> int:
-    n = 0
-    with conn.cursor() as cur, cur.copy(f"COPY {table} ({cols}) FROM STDIN") as cp:
-        for row in rows:
-            if row and row[0] is not None:
-                cp.write_row(row)
-                n += 1
-    return n
+NH_PEN_COLS = "ccn,penalty_date,penalty_type,fine_id,amount,denial_start,denial_days"
+NH_DEF_COLS = "ccn,survey_date,survey_type,category,tag,description,scope_severity,corrected,correction_date,cycle,standard,complaint,infection_control"
+HOSP_COLS = ("ccn,name,address,city,state,zip,county,phone,hospital_type,ownership,emergency,birthing_friendly,overall_rating,mort_better,mort_worse,"
+             "safety_better,safety_worse,readm_better,readm_worse,hvbp_year,hvbp_score,hac_year,hac_score,hac_penalty,readm_penalized,"
+             "enrollment_id,legal_name,npi,structure,nonprofit,incorporated_state")
+HR_COLS = "ccn,measure,discharges,excess_ratio,predicted,expected,readmissions,start_date,end_date"
+OWN_COLS = "facility_kind,ccn,facility_name,state,city,owner_kind,name,name_norm,role,pct,pct_text,since,owner_type,flags"
 
 
-def _mark(conn, name, rows):
-    d = (RAW / f"{name}.date").read_text() if (RAW / f"{name}.date").exists() else None
-    conn.execute("""INSERT INTO cms.loads (name, rows, source_date, loaded) VALUES (%s, %s, %s, now())
-                    ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, source_date = excluded.source_date, loaded = now()""", (name, rows, d))
+def hospital_rows() -> tuple[list, list]:
+    """(cms.hospitals rows, cms.hosp_readmissions rows): the general file with its scores, penalties and legal entity."""
+    base = {}
+    for r in _rows(RAW / "hospitals.csv"):
+        row = hospital_row(r)
+        if row[0]:
+            base[row[0]] = row
+    hvbp, hac, readm, penalized, enroll = {}, {}, [], {}, {}
+    for r in _rows(RAW / "hvbp.csv"):
+        hvbp[_ccn(r.get("Facility ID"))] = (_i(r.get("Fiscal Year")), _n(r.get("Total Performance Score")))
+    for r in _rows(RAW / "hac.csv"):
+        hac[_ccn(r.get("Facility ID"))] = (_i(r.get("Fiscal Year")), _n(r.get("Total HAC Score")), _yn(r.get("Payment Reduction")))
+    for r in _rows(RAW / "hrrp.csv"):
+        ccn, ratio = _ccn(r.get("Facility ID")), _n(r.get("Excess Readmission Ratio"))
+        if not ccn:
+            continue
+        readm.append((ccn, _s(r.get("Measure Name"), 80), _i(r.get("Number of Discharges")), ratio, _n(r.get("Predicted Readmission Rate")),
+                      _n(r.get("Expected Readmission Rate")), _i(r.get("Number of Readmissions")), _date(r.get("Start Date")), _date(r.get("End Date"))))
+        penalized[ccn] = penalized.get(ccn, 0) + (ratio is not None and ratio > 1)
+    for r in _rows(RAW / "hosp_enrollments.csv"):
+        ccn = _ccn(r.get("CCN"))
+        if ccn and ccn not in enroll and (r.get("PROVIDER TYPE TEXT") or "").upper().startswith("PART A PROVIDER - HOSPITAL"):
+            np_flag = r.get("PROPRIETARY NONPROFIT")
+            enroll[ccn] = (r.get("ENROLLMENT ID"), _s(r.get("ORGANIZATION NAME")), _s(r.get("NPI"), 12), _s(r.get("ORGANIZATION TYPE STRUCTURE"), 40),
+                           None if not np_flag else np_flag == "N", _state(r.get("INCORPORATION STATE")))
+    rows = [row + hvbp.get(c, (None, None)) + hac.get(c, (None, None, None)) + (penalized.get(c),) + enroll.get(c, (None,) * 6) for c, row in base.items()]
+    return rows, readm
 
 
-def load(status=print) -> None:
+def owner_rows(hospitals: list) -> list:
+    """cms.owners rows: nursing home owners, then hospital owners joined to their CCN through the enrollment."""
+    cols = HOSP_COLS.split(",")
+    at = {c: cols.index(c) for c in ("ccn", "name", "state", "city", "enrollment_id")}
+    homes = {}
+    for r in _rows(RAW / "nh_providers.csv"):
+        p = nh_provider_row(r)
+        if p[0]:
+            homes[p[0]] = (p[1], p[4], p[3])          # name, state, city
+    hosp, by_enroll = {}, {}
+    for h in hospitals:
+        hosp[h[at["ccn"]]] = (h[at["name"]], h[at["state"]], h[at["city"]])
+        if h[at["enrollment_id"]]:
+            by_enroll.setdefault(h[at["enrollment_id"]], []).append(h[at["ccn"]])
+    rows = []
+    for row in (owner_nh_row(r) for r in _rows(RAW / "nh_owners.csv")):
+        if row:
+            ccn, kind, name, norm, role, pct, pct_text, since, otype = row
+            rows.append(("nh", ccn) + homes.get(ccn, (None, None, None)) + (kind, name, norm, role, pct, pct_text, since, otype, None))
+    for r in _rows(RAW / "hosp_owners.csv"):
+        ccns = by_enroll.get(r.get("ENROLLMENT ID"))
+        if not ccns:
+            continue
+        person = (r.get("TYPE - OWNER") or "").strip().upper() == "I"
+        nm = " ".join(x for x in ((r.get("FIRST NAME - OWNER") or "").strip(), (r.get("MIDDLE NAME - OWNER") or "").strip(),
+                                  (r.get("LAST NAME - OWNER") or "").strip()) if x) if person else (r.get("ORGANIZATION NAME - OWNER") or "").strip()
+        if not nm:
+            continue
+        pct_text = _s(r.get("PERCENTAGE OWNERSHIP"), 40)
+        for ccn in ccns:
+            rows.append(("hospital", ccn) + hosp[ccn] + ("person" if person else "org", nm[:300], person_norm(nm) if person else org_norm(nm),
+                         _s(r.get("ROLE TEXT - OWNER"), 100), _n(pct_text), pct_text, _date(r.get("ASSOCIATION DATE - OWNER")),
+                         _s((r.get("TITLE - OWNER") or r.get("TYPE - OWNER")), 60), None))   # flags: never filled, the page shows owner_type
+    return rows
+
+
+def refuse_old_files(held: dict, groups: list) -> dict:
+    """The dates of the local files about to be loaded; raises when one is missing its date or is older than what is loaded."""
+    out = {}
+    for key in sorted({f for g in groups for f in GROUPS[g]}):
+        meta = RAW / f"{key}.date"
+        have = meta.read_text() if meta.exists() else ""
+        if not have or (not fetch.FROM_ARCHIVE and have < held.get(key, "")):
+            raise RuntimeError(f"cms: the {key} file here is from {have or 'an unknown date'}, the database holds {held.get(key)}: run download first")
+        out[key] = have
+    return out
+
+
+def load(status=print, groups=None) -> dict:
+    """Make the tables of `groups` (default: all) hold what the local files say, writing only the differences.
+    Returns {table: (added, removed)}."""
+    groups = list(groups if groups is not None else GROUPS)
+    out = {}
+
+    def write(conn, table, cols, rows, name=None):
+        rows = [r for r in rows if r and r[0] is not None]
+        out[table] = db.write_differences(conn, f"cms.{table}", cols.split(","), rows)
+        status(f"cms: {table}: {len(rows):,} rows, {out[table][0]:,} added or changed, {out[table][1]:,} removed or replaced")
+        if name:
+            conn.execute("""INSERT INTO cms.loads (name, rows, source_date, loaded) VALUES (%s, %s, %s, now())
+                            ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, source_date = excluded.source_date, loaded = now()""",
+                         (name, len(rows), dates[GROUPS[name][0]]))     # the main file's own date (app/freshness compares it)
+        conn.commit()
+
     with db.connect() as conn:
+        conn.execute("SET lock_timeout = '10s'")
         conn.execute(DDL)
         conn.execute("SET statement_timeout = 0")
+        dates = refuse_old_files(held_dates(conn), groups)
+        if "nh_providers" in groups:
+            write(conn, "nh_providers", NH_COLS, (nh_provider_row(r) for r in _rows(RAW / "nh_providers.csv")), "nh_providers")
+        if "nh_penalties" in groups:
+            write(conn, "nh_penalties", NH_PEN_COLS, (penalty_row(r) for r in _rows(RAW / "nh_penalties.csv")), "nh_penalties")
+        if "nh_deficiencies" in groups:
+            write(conn, "nh_deficiencies", NH_DEF_COLS, (deficiency_row(r) for r in _rows(RAW / "nh_deficiencies.csv")), "nh_deficiencies")
+        hospitals = None
+        if "hospitals" in groups or "owners" in groups:
+            hospitals, readm = hospital_rows()
+        if "hospitals" in groups:
+            write(conn, "hospitals", HOSP_COLS, hospitals, "hospitals")
+            write(conn, "hosp_readmissions", HR_COLS, readm)
+        if "owners" in groups:
+            write(conn, "owners", OWN_COLS, owner_rows(hospitals), "owners")
+        for key, d in dates.items():
+            conn.execute("""INSERT INTO cms.loads (name, source_date, loaded) VALUES (%s, %s, now())
+                            ON CONFLICT (name) DO UPDATE SET source_date = excluded.source_date, loaded = now()""", (f"src:{key}", d))
         conn.commit()
-        # nursing homes
-        conn.execute("TRUNCATE cms.nh_providers, cms.nh_penalties, cms.nh_deficiencies")
-        n = _copy(conn, "cms.nh_providers", NH_COLS, (nh_provider_row(r) for r in _rows(RAW / "nh_providers.csv")))
-        _mark(conn, "nh_providers", n)
-        status(f"cms: nursing homes: {n:,}")
-        n = _copy(conn, "cms.nh_penalties", "ccn,penalty_date,penalty_type,fine_id,amount,denial_start,denial_days",
-                  (penalty_row(r) for r in _rows(RAW / "nh_penalties.csv")))
-        _mark(conn, "nh_penalties", n)
-        status(f"cms: nursing home penalties: {n:,}")
-        n = _copy(conn, "cms.nh_deficiencies", "ccn,survey_date,survey_type,category,tag,description,scope_severity,corrected,correction_date,cycle,standard,complaint,infection_control",
-                  (deficiency_row(r) for r in _rows(RAW / "nh_deficiencies.csv")))
-        _mark(conn, "nh_deficiencies", n)
-        status(f"cms: nursing home citations: {n:,}")
-        conn.commit()
-        # hospitals
-        conn.execute("TRUNCATE cms.hospitals, cms.hosp_readmissions")
-        n = _copy(conn, "cms.hospitals", "ccn,name,address,city,state,zip,county,phone,hospital_type,ownership,emergency,birthing_friendly,overall_rating,"
-                  "mort_better,mort_worse,safety_better,safety_worse,readm_better,readm_worse", (hospital_row(r) for r in _rows(RAW / "hospitals.csv")))
-        _mark(conn, "hospitals", n)
-        status(f"cms: hospitals: {n:,}")
-        # value-based purchasing and HAC
-        for r in _rows(RAW / "hvbp.csv"):
-            ccn = _ccn(r.get("Facility ID"))
-            if ccn:
-                conn.execute("UPDATE cms.hospitals SET hvbp_year = %s, hvbp_score = %s WHERE ccn = %s", (_i(r.get("Fiscal Year")), _n(r.get("Total Performance Score")), ccn))
-        for r in _rows(RAW / "hac.csv"):
-            ccn = _ccn(r.get("Facility ID"))
-            if ccn:
-                conn.execute("UPDATE cms.hospitals SET hac_year = %s, hac_score = %s, hac_penalty = %s WHERE ccn = %s",
-                             (_i(r.get("Fiscal Year")), _n(r.get("Total HAC Score")), _yn(r.get("Payment Reduction")), ccn))
-        rows = []
-        for r in _rows(RAW / "hrrp.csv"):
-            rows.append((_ccn(r.get("Facility ID")), _s(r.get("Measure Name"), 80), _i(r.get("Number of Discharges")), _n(r.get("Excess Readmission Ratio")),
-                         _n(r.get("Predicted Readmission Rate")), _n(r.get("Expected Readmission Rate")), _i(r.get("Number of Readmissions")),
-                         _date(r.get("Start Date")), _date(r.get("End Date"))))
-        n = _copy(conn, "cms.hosp_readmissions", "ccn,measure,discharges,excess_ratio,predicted,expected,readmissions,start_date,end_date", rows)
-        conn.execute("""UPDATE cms.hospitals h SET readm_penalized = x.n FROM (SELECT ccn, count(*) FILTER (WHERE excess_ratio > 1)::smallint AS n
-                        FROM cms.hosp_readmissions GROUP BY ccn) x WHERE x.ccn = h.ccn""")
-        status(f"cms: hospital readmission measures: {n:,}")
-        # Medicare enrollment: the legal entity of each hospital
-        enroll = {}
-        for r in _rows(RAW / "hosp_enrollments.csv"):
-            ccn = _ccn(r.get("CCN"))
-            if ccn and ccn not in enroll and (r.get("PROVIDER TYPE TEXT") or "").upper().startswith("PART A PROVIDER - HOSPITAL"):
-                enroll[ccn] = r
-        for ccn, r in enroll.items():
-            conn.execute("""UPDATE cms.hospitals SET enrollment_id = %s, legal_name = %s, npi = %s, structure = %s, nonprofit = %s, incorporated_state = %s
-                            WHERE ccn = %s""", (r.get("ENROLLMENT ID"), _s(r.get("ORGANIZATION NAME")), _s(r.get("NPI"), 12),
-                                                _s(r.get("ORGANIZATION TYPE STRUCTURE"), 40), None if not r.get("PROPRIETARY NONPROFIT") else r.get("PROPRIETARY NONPROFIT") == "N",
-                                                _state(r.get("INCORPORATION STATE")), ccn))
-        conn.commit()
-        # owners
-        conn.execute("TRUNCATE cms.owners")
-        cols = "facility_kind,ccn,owner_kind,name,name_norm,role,pct,pct_text,since,owner_type"
-        n1 = _copy(conn, "cms.owners", cols, (("nh",) + row for row in (owner_nh_row(r) for r in _rows(RAW / "nh_owners.csv")) if row))
-        by_enroll = {}
-        for h in conn.execute("SELECT enrollment_id, ccn FROM cms.hospitals WHERE enrollment_id IS NOT NULL").fetchall():
-            by_enroll.setdefault(h[0], []).append(h[1])
-        rows = []
-        for r in _rows(RAW / "hosp_owners.csv"):
-            ccns = by_enroll.get(r.get("ENROLLMENT ID"))
-            if not ccns:
-                continue
-            person = (r.get("TYPE - OWNER") or "").strip().upper() == "I"
-            nm = " ".join(x for x in ((r.get("FIRST NAME - OWNER") or "").strip(), (r.get("MIDDLE NAME - OWNER") or "").strip(),
-                                       (r.get("LAST NAME - OWNER") or "").strip()) if x) if person else (r.get("ORGANIZATION NAME - OWNER") or "").strip()
-            if not nm:
-                continue
-            flags = ",".join(k for k, col in (("for-profit", "FOR PROFIT - OWNER"), ("non-profit", "NON PROFIT - OWNER"), ("private-equity", "PRIVATE EQUITY COMPANY - OWNER"),
-                                              ("REIT", "REIT - OWNER"), ("holding-company", "HOLDING COMPANY - OWNER"), ("investment-firm", "INVESTMENT FIRM - OWNER"),
-                                              ("management-company", "MANAGEMENT SERVICES COMPANY - OWNER")) if (r.get(col) or "").strip().upper() == "Y") or None
-            pct_text = _s(r.get("PERCENTAGE OWNERSHIP"), 40)
-            for ccn in ccns:
-                rows.append(("hospital", ccn, "person" if person else "org", nm[:300], person_norm(nm) if person else org_norm(nm),
-                             _s(r.get("ROLE TEXT - OWNER"), 100), _n(pct_text), pct_text, _date(r.get("ASSOCIATION DATE - OWNER")),
-                             _s((r.get("TITLE - OWNER") or r.get("TYPE - OWNER")), 60)))
-        n2 = _copy(conn, "cms.owners", "facility_kind," + cols[len("facility_kind,"):], rows)
-        _mark(conn, "owners", n1 + n2)
-        conn.execute("""UPDATE cms.owners o SET facility_name = p.name, state = p.state, city = p.city FROM cms.nh_providers p
-                        WHERE o.facility_kind = 'nh' AND p.ccn = o.ccn""")
-        conn.execute("""UPDATE cms.owners o SET facility_name = h.name, state = h.state, city = h.city FROM cms.hospitals h
-                        WHERE o.facility_kind = 'hospital' AND h.ccn = o.ccn""")
-        conn.commit()
-        status(f"cms: owners: {n1:,} nursing home, {n2:,} hospital")
+    return out
 
 
 def summarize(status=print) -> None:
@@ -389,7 +448,7 @@ def summarize(status=print) -> None:
             CREATE TABLE cms.companies_new AS
             WITH f AS (SELECT DISTINCT o.name_norm, o.name, o.facility_kind, o.ccn, o.state FROM cms.owners o
                        WHERE o.owner_kind = 'org' AND o.name_norm IS NOT NULL)
-            SELECT f.name_norm AS key, (array_agg(f.name ORDER BY length(f.name)))[1] AS name,
+            SELECT f.name_norm AS key, (array_agg(f.name ORDER BY length(f.name), f.name))[1] AS name,
                    count(*) FILTER (WHERE f.facility_kind = 'nh')::int AS nursing_homes,
                    count(*) FILTER (WHERE f.facility_kind = 'hospital')::int AS hospitals,
                    coalesce(sum(p.beds), 0)::int AS beds, coalesce(sum(p.fines_total), 0)::bigint AS fines_total,
@@ -403,10 +462,44 @@ def summarize(status=print) -> None:
     status(f"cms: {n:,} owning companies")
 
 
+def _checked() -> None:
+    """A successful look at the catalogs, new data or not."""
+    with db.connect() as conn:
+        conn.execute("""INSERT INTO cms.loads (name, rows, loaded) VALUES ('check', 0, now())
+                        ON CONFLICT (name) DO UPDATE SET loaded = now()""")
+
+
+def update(status=print, force=False) -> int:
+    """The nightly command. 0: rows written, 9: nothing new."""
+    lock = db.only_one("cms")
+    if lock is None:
+        status("cms: another loader is running")
+        return 3
+    try:
+        new = download(status, force=force)
+        if not new:
+            _checked()
+            status("cms: nothing new in the catalogs")
+            return 9
+        wrote = load(status, groups_for(set(new)))
+        if set(wrote) & {"owners", "nh_providers"}:
+            summarize(status)
+        _checked()
+        return 0 if any(a or r for a, r in wrote.values()) else 9
+    finally:
+        lock.close()
+
+
 def main(argv=None) -> None:
-    args = list(argv if argv is not None else sys.argv[1:]) or ["download", "load", "summarize"]
+    args = list(argv if argv is not None else sys.argv[1:])
+    # "download load summarize" (the old nightly line) is the same as update
+    if not args or "update" in args or {"download", "load"} <= set(args):
+        rc = update(force="--force" in args)
+        if rc:
+            sys.exit(rc)
+        return
     if "download" in args:
-        download()
+        download(force="--force" in args)
     if "load" in args:
         load()
     if "summarize" in args:

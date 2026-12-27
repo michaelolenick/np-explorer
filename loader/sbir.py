@@ -9,8 +9,10 @@ NOT stored: contact and principal investigator names, telephone numbers and e-ma
 Raw file in /bulk/sbir. Schema sbir: awards (one row per award), firms (rolled up per UEI, or per normalized name and state where there is no UEI),
 agency_year (award counts and totals per agency, branch and year), loads.
 
-Usage: python -m loader.sbir [download] [load] [summarize] [--if-changed]
-Refresh: nightly check of the file's Last-Modified (SBIR.gov updates it about weekly); a changed file is re-read (a minute or two).
+Usage: python -m loader.sbir [update] [--force]        nightly
+       python -m loader.sbir download | load | summarize
+Refresh (owner, 2026-12-27): SBIR.gov publishes one whole file (no change feed). `update` compares its Last-Modified with what the
+database holds; a newer file is written as differences only (nothing emptied or swapped). Exit 9: nothing new.
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ import datetime as dt
 import hashlib
 import re
 import sys
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from loader import db, fetch
@@ -108,16 +111,34 @@ def _uei(v):
     return v if re.fullmatch(r"[A-Z0-9]{12}", v) else None
 
 
+def _when(stamp: str) -> dt.datetime:
+    return parsedate_to_datetime(stamp)
+
+
+def published() -> str:
+    lm = fetch.head(URL).get("last-modified")
+    if not lm:
+        raise RuntimeError("sbir: SBIR.gov gives no Last-Modified for the award file")
+    return lm
+
+
+def held_date(conn) -> str | None:
+    r = conn.execute("SELECT source_date FROM sbir.loads WHERE name = 'awards'").fetchone()
+    return (r and r[0]) or None
+
+
 def download(status=print, force=False) -> bool:
     RAW.mkdir(parents=True, exist_ok=True)
     stamp = RAW / "award_data_no_abstract.stamp"
-    r = fetch.download(URL, FILE, source="sbir", force=force, status=status)
+    live = published()
+    if not force and FILE.exists() and stamp.exists() and stamp.read_text() == live:
+        return False
+    # always fetched: the servers share fetch history, so "unchanged" could mean the other one has it
+    r = fetch.download(URL, FILE, source="sbir", force=not fetch.FROM_ARCHIVE, status=status)
     if r.deferred:
         status("sbir: download deferred to a quieter hour; nothing new this run")
         return False
-    if not r.changed:
-        return False
-    lm = r.last_modified or r.sha256[:16]
+    lm = r.last_modified or live
     stamp.write_text(lm)
     status(f"sbir: downloaded ({lm}) {FILE.stat().st_size / 1e6:.0f} MB")
     return True
@@ -158,10 +179,21 @@ COLS = ("aid,company,name_norm,title,agency,branch,phase,program,tracking,contra
         "hubzone,disadvantaged,woman,employees,website,street,city,state,zip")
 
 
-def load(status=print) -> None:
+def refuse_old(held: str | None) -> None:
+    """Never load a local file older than what the database holds (each server keeps its own files)."""
+    f = RAW / "award_data_no_abstract.stamp"
+    have = f.read_text() if f.exists() else ""
+    if not have or (not fetch.FROM_ARCHIVE and held and _when(have) < _when(held)):
+        raise RuntimeError(f"sbir: the file here is from {have or 'an unknown date'}, the database holds {held}: run download first")
+
+
+def load(status=print) -> int:
+    """Writes the file's differences into sbir.awards. Returns rows written or removed."""
     with db.connect() as conn:
+        conn.execute("SET lock_timeout = '10s'")
         conn.execute(DDL)
-        conn.execute("SET statement_timeout = 0")
+        conn.execute("SET statement_timeout = '15min'")
+        refuse_old(held_date(conn))
         conn.commit()
         conn.execute("DROP TABLE IF EXISTS sbir.stage")
         conn.execute("CREATE UNLOGGED TABLE sbir.stage (LIKE sbir.awards INCLUDING DEFAULTS)")
@@ -187,15 +219,19 @@ def load(status=print) -> None:
         stamp = (RAW / "award_data_no_abstract.stamp").read_text() if (RAW / "award_data_no_abstract.stamp").exists() else ""
         conn.execute("""INSERT INTO sbir.loads (name, rows, source_date, loaded) VALUES ('awards', %s, %s, now())
                         ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, source_date = excluded.source_date, loaded = now()""", (n_final, stamp))
+        held = conn.execute("SELECT count(*) FROM sbir.awards").fetchone()[0]
+        if not n_final or n_final < 0.8 * held:
+            raise RuntimeError(f"sbir: the new file has {n_final:,} awards, {held:,} are loaded; nothing changed")
+        gone, put = db.merge_table(conn, "sbir.awards", "aid")
         conn.commit()
-        db.swap_table(conn, "sbir.awards")
-        conn.commit()
-    status(f"sbir: {n:,} rows read, {n_final:,} awards")
+    status(f"sbir: {n:,} rows read, {n_final:,} awards, {put:,} written, {gone:,} removed")
+    return gone + put
 
 
 def summarize(status=print) -> None:
     with db.connect() as conn:
-        conn.execute("SET statement_timeout = 0")
+        conn.execute("SET lock_timeout = '10s'")
+        conn.execute("SET statement_timeout = '15min'")
         conn.execute("DROP TABLE IF EXISTS sbir.firms_new")
         conn.execute("CREATE TABLE sbir.firms_new (LIKE sbir.firms INCLUDING DEFAULTS)")
         conn.execute("""
@@ -217,26 +253,56 @@ def summarize(status=print) -> None:
                         FROM (SELECT fkey, count(*) FILTER (WHERE phase = 'Phase I') p1, count(*) FILTER (WHERE phase = 'Phase II') p2 FROM sbir.awards GROUP BY fkey) c
                         WHERE c.fkey = f.fkey""")
         conn.commit()
-        db.swap_table(conn, "sbir.firms")
+        db.merge_table(conn, "sbir.firms", "fkey")
         conn.commit()
-        conn.execute("DROP TABLE IF EXISTS sbir.agency_year_new")
-        conn.execute("CREATE TABLE sbir.agency_year_new (LIKE sbir.agency_year INCLUDING DEFAULTS)")
-        conn.execute("""INSERT INTO sbir.agency_year_new SELECT agency, coalesce(branch, ''), year, count(*), coalesce(sum(amount), 0) FROM sbir.awards
-                        WHERE year IS NOT NULL GROUP BY 1, 2, 3""")
-        conn.commit()
-        db.swap_table(conn, "sbir.agency_year")
+        years = conn.execute("""SELECT agency, coalesce(branch, ''), year, count(*)::int, coalesce(sum(amount), 0)::numeric(16,2) FROM sbir.awards
+                                WHERE year IS NOT NULL GROUP BY 1, 2, 3""").fetchall()
+        db.write_differences(conn, "sbir.agency_year", ["agency", "branch", "year", "awards", "total"], years)
         conn.commit()
         n = conn.execute("SELECT count(*) FROM sbir.firms").fetchone()[0]
     status(f"sbir: {n:,} firms")
 
 
+def update(status=print, force=False) -> int:
+    """The nightly command. 0: rows written, 9: nothing new."""
+    lock = db.only_one("sbir")
+    if lock is None:
+        status("sbir: another loader is running")
+        return 3
+    try:
+        live = published()
+        with db.connect() as conn:
+            conn.execute("SET lock_timeout = '10s'")
+            conn.execute(DDL)
+            held = held_date(conn)
+        n = 0
+        if force or not held or _when(live) > _when(held):
+            download(status, force=force)
+            f = RAW / "award_data_no_abstract.stamp"
+            if not f.exists() or _when(f.read_text()) < _when(live):
+                return 9                        # deferred: tried again next run
+            n = load(status)
+            if n:
+                summarize(status)
+        with db.connect() as conn:       # a successful look, new data or not
+            conn.execute("""INSERT INTO sbir.loads (name, rows, source_date, loaded) VALUES ('check', %s, %s, now())
+                            ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, source_date = excluded.source_date, loaded = now()""", (n, live))
+        status(f"sbir: {n:,} rows written or removed (SBIR.gov file of {live})")
+        return 0 if n else 9
+    finally:
+        lock.close()
+
+
 def main(argv=None) -> None:
-    args = list(argv if argv is not None else sys.argv[1:]) or ["download", "load", "summarize"]
+    args = list(argv if argv is not None else sys.argv[1:])
+    # "download load summarize" (the old nightly line) is the same as update
+    if not args or "update" in args or {"download", "load"} <= set(args):
+        rc = update(force="--force" in args)
+        if rc:
+            sys.exit(rc)
+        return
     if "download" in args:
-        got = download(force="--force" in args)
-        if "--if-changed" in args and not got:
-            print("sbir: file unchanged")
-            sys.exit(9)          # nothing new: not a failure (scripts/nightly.sh)
+        download(force="--force" in args)
     if "load" in args:
         load()
     if "summarize" in args:

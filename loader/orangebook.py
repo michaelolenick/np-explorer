@@ -8,8 +8,10 @@ Schema orangebook:
   products (appl_type, appl_no, product_no), patents, exclusivity, applications (one row per N or A application: products, patents, last patent expiry),
   applicants (one row per normalized applicant name), loads
 
-Usage: .venv/bin/python -m loader.orangebook [download] [load] [summarize] [--if-changed]
-Refresh: the FDA updates the files monthly; the nightly job checks on Sundays (Last-Modified) and reloads when the file changed.
+Usage: .venv/bin/python -m loader.orangebook [update] [--force]      nightly
+       .venv/bin/python -m loader.orangebook download | load | summarize
+Refresh (owner, 2026-12-27): the FDA publishes one whole zip (monthly, no change feed). `update` compares its Last-Modified with what
+the database holds; a newer file is written as differences only (nothing emptied or swapped). Exit 9: nothing new.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import datetime as dt
 import re
 import sys
 import zipfile
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from loader import db, fetch
@@ -97,20 +100,37 @@ def _rows(path: Path):
         yield from csv.DictReader(f, delimiter="~", quoting=csv.QUOTE_NONE)
 
 
-def download(status=print) -> dict:
+def _when(stamp: str) -> dt.datetime:
+    return parsedate_to_datetime(stamp)
+
+
+def published() -> str:
+    lm = fetch.head(URL).get("last-modified")
+    if not lm:
+        raise RuntimeError("orangebook: the FDA gives no Last-Modified for the data file")
+    return lm
+
+
+def held_date(conn) -> str | None:
+    r = conn.execute("SELECT source_date FROM orangebook.loads WHERE name = 'products'").fetchone()
+    return r[0] if r else None
+
+
+def download(status=print, force=False) -> dict:
     RAW.mkdir(parents=True, exist_ok=True)
     meta = RAW / "orangebook.date"
     z = RAW / "EOBZIP.zip"
-    r = fetch.download(URL, z, source="orangebook", status=status)
+    stamp = published()
+    if not force and meta.exists() and meta.read_text() == stamp and (RAW / "products.txt").exists():
+        return {}
+    # always fetched: the servers share fetch history, so "unchanged" could mean the other one has it
+    r = fetch.download(URL, z, source="orangebook", force=not fetch.FROM_ARCHIVE, status=status)
     if r.deferred:
         status("orangebook: download deferred to a quieter hour; nothing new this run")
         return {}
-    if not r.changed and (RAW / "products.txt").exists():
-        return {}
     if r.path is None or not r.path.exists():
-        status("orangebook: no file available; nothing new this run")
-        return {}
-    stamp = r.last_modified or r.sha256[:16]
+        raise RuntimeError("orangebook: the file is not available")
+    stamp = r.last_modified or stamp
     with zipfile.ZipFile(r.path) as zf:
         zf.extractall(RAW)
     meta.write_text(stamp)
@@ -163,14 +183,23 @@ def _mark(conn, name, rows):
                  (name, rows, f.read_text().split("|")[0] if f.exists() else None))
 
 
-def load(status=print) -> None:
+def refuse_old(held: str | None) -> None:
+    """Never load a local file older than what the database holds (each server keeps its own files)."""
+    meta = RAW / "orangebook.date"
+    have = meta.read_text() if meta.exists() else ""
+    if not have or (not fetch.FROM_ARCHIVE and held and _when(have) < _when(held)):
+        raise RuntimeError(f"orangebook: the file here is from {have or 'an unknown date'}, the database holds {held}: run download first")
+
+
+def load(status=print) -> int:
+    """Writes the files' differences into products, patents and exclusivity. Returns rows written or removed."""
     with db.connect() as conn:
+        conn.execute("SET lock_timeout = '10s'")
         conn.execute(DDL)
-        conn.execute("SET statement_timeout = 0")
-        conn.commit()
-        for t in ("products", "patents", "exclusivity"):
-            conn.execute(f"DROP TABLE IF EXISTS orangebook.{t}_new")
-            conn.execute(f"CREATE TABLE orangebook.{t}_new (LIKE orangebook.{t} INCLUDING DEFAULTS)")
+        conn.execute("SET statement_timeout = '15min'")
+        refuse_old(held_date(conn))
+        conn.execute("DROP TABLE IF EXISTS orangebook.products_new")
+        conn.execute("CREATE TABLE orangebook.products_new (LIKE orangebook.products INCLUDING DEFAULTS)")
         seen = set()
 
         def prods():
@@ -180,25 +209,30 @@ def load(status=print) -> None:
                     seen.add(x[:3])
                     yield x
         n = _copy(conn, "orangebook.products_new", "appl_type,appl_no,product_no,ingredient,dosage_form,route,trade_name,applicant,applicant_full,applicant_norm,strength,te_code,approval_date,pre_1982,rld,rs,ptype", prods())
+        held = conn.execute("SELECT count(*) FROM orangebook.products").fetchone()[0]
+        if not n or n < 0.8 * held:
+            raise RuntimeError(f"orangebook: the new file has {n:,} products, {held:,} are loaded; nothing changed")
+        gone, put = db.merge_table(conn, "orangebook.products", "appl_type, appl_no, product_no")
+        total = gone + put
         _mark(conn, "products", n)
-        status(f"orangebook: products: {n:,}")
-        n = _copy(conn, "orangebook.patents_new", "appl_type,appl_no,product_no,patent_no,expires,substance,product,use_code,delisted,submitted",
-                  (patent_row(r) for r in _rows(RAW / "patent.txt")))
-        _mark(conn, "patents", n)
-        status(f"orangebook: patent listings: {n:,}")
-        n = _copy(conn, "orangebook.exclusivity_new", "appl_type,appl_no,product_no,code,expires", (exclusivity_row(r) for r in _rows(RAW / "exclusivity.txt")))
-        _mark(conn, "exclusivity", n)
-        status(f"orangebook: exclusivity: {n:,}")
+        status(f"orangebook: products: {n:,}, {put:,} written, {gone:,} removed")
+        for name, table, cols, path, make in (
+                ("patents", "orangebook.patents", "appl_type,appl_no,product_no,patent_no,expires,substance,product,use_code,delisted,submitted", "patent.txt", patent_row),
+                ("exclusivity", "orangebook.exclusivity", "appl_type,appl_no,product_no,code,expires", "exclusivity.txt", exclusivity_row)):
+            rows = [x for x in (make(r) for r in _rows(RAW / path)) if x]
+            new, gone = db.write_differences(conn, table, cols.split(","), rows)
+            total += new + gone
+            _mark(conn, name, len(rows))
+            status(f"orangebook: {name}: {len(rows):,}, {new:,} written, {gone:,} removed")
         conn.commit()
-        for t in ("products", "patents", "exclusivity"):
-            db.swap_table(conn, f"orangebook.{t}")
-        conn.commit()
+    return total
 
 
 def summarize(status=print) -> None:
     with db.connect() as conn:
+        conn.execute("SET lock_timeout = '10s'")
         conn.execute(DDL)
-        conn.execute("SET statement_timeout = 0")
+        conn.execute("SET statement_timeout = '15min'")
         conn.execute("DROP TABLE IF EXISTS orangebook.applications_new")
         conn.execute("""
             CREATE TABLE orangebook.applications_new AS
@@ -213,28 +247,65 @@ def summarize(status=print) -> None:
                    bool_or(p.rld) AS rld
             FROM orangebook.products p GROUP BY p.appl_type, p.appl_no""")
         conn.commit()
-        db.swap_table(conn, "orangebook.applications")
+        db.merge_table(conn, "orangebook.applications", "key")
         conn.execute("DROP TABLE IF EXISTS orangebook.applicants_new")
         conn.execute("""
             CREATE TABLE orangebook.applicants_new AS
-            SELECT a.applicant_norm AS key, (array_agg(a.applicant_full ORDER BY length(a.applicant_full)))[1] AS name, count(*)::int AS applications,
+            SELECT a.applicant_norm AS key, (array_agg(a.applicant_full ORDER BY length(a.applicant_full), a.applicant_full))[1] AS name, count(*)::int AS applications,
                    sum(a.products)::int AS products, sum(a.active_products)::int AS active_products, sum(a.patents)::int AS patents,
                    max(a.last_patent_expiry) AS last_patent_expiry
             FROM orangebook.applications a WHERE a.applicant_norm IS NOT NULL GROUP BY a.applicant_norm""")
         conn.commit()
-        db.swap_table(conn, "orangebook.applicants")
+        db.merge_table(conn, "orangebook.applicants", "key")
         conn.commit()
         n = conn.execute("SELECT count(*) FROM orangebook.applicants").fetchone()[0]
     status(f"orangebook: {n:,} applicants")
 
 
+def update(status=print, force=False) -> int:
+    """The nightly command. 0: rows written, 9: nothing new."""
+    lock = db.only_one("orangebook")
+    if lock is None:
+        status("orangebook: another loader is running")
+        return 3
+    try:
+        live = published()
+        with db.connect() as conn:
+            conn.execute("SET lock_timeout = '10s'")
+            conn.execute(DDL)
+            held = held_date(conn)
+        n = 0
+        if force or not held or _when(live) > _when(held):
+            download(status, force=force)
+            meta = RAW / "orangebook.date"
+            if not meta.exists() or _when(meta.read_text()) < _when(live):
+                return 9                        # deferred: tried again next run
+            n = load(status)
+            if n:
+                summarize(status)
+        with db.connect() as conn:       # a successful look, new data or not
+            _mark_check(conn, n, live)
+        status(f"orangebook: {n:,} rows written or removed (FDA file of {live})")
+        return 0 if n else 9
+    finally:
+        lock.close()
+
+
+def _mark_check(conn, rows, source_date):
+    conn.execute("""INSERT INTO orangebook.loads (name, rows, source_date, loaded) VALUES ('check', %s, %s, now())
+                    ON CONFLICT (name) DO UPDATE SET rows = excluded.rows, source_date = excluded.source_date, loaded = now()""", (rows, source_date))
+
+
 def main(argv=None) -> None:
-    args = list(argv if argv is not None else sys.argv[1:]) or ["download", "load", "summarize"]
+    args = list(argv if argv is not None else sys.argv[1:])
+    # "download load summarize" (the old nightly line) is the same as update
+    if not args or "update" in args or {"download", "load"} <= set(args):
+        rc = update(force="--force" in args)
+        if rc:
+            sys.exit(rc)
+        return
     if "download" in args:
-        got = download()
-        if "--if-changed" in args and not got:
-            print("orangebook: no new file")
-            sys.exit(9)          # nothing new: not a failure (scripts/nightly.sh)
+        download(force="--force" in args)
     if "load" in args:
         load()
     if "summarize" in args:

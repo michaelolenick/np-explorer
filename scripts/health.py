@@ -523,7 +523,7 @@ def run_checks() -> list[Check]:
 def _sh(cmd: list[str], timeout: int = 1800) -> tuple[bool, str]:
     try:
         r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
-        return r.returncode == 0, (r.stdout + r.stderr).strip()[-300:]
+        return r.returncode in (0, 9), (r.stdout + r.stderr).strip()[-300:]
     except Exception as e:  # noqa: BLE001
         return False, f"{type(e).__name__}: {e}"
 
@@ -566,7 +566,7 @@ def repair_load(key: str, cmd: list[str], missing: list[str]) -> tuple[bool, str
             f.flush()
             env = {**os.environ, "PYTHONPATH": str(ROOT)}
             r = subprocess.run(cmd, cwd=ROOT, stdout=f, stderr=subprocess.STDOUT, timeout=RETRY_TIMEOUT, env=env)
-        ok = r.returncode == 0
+        ok = r.returncode in (0, 9)              # 9 = checked, nothing new
         steps.append(f"retried the load: {'done' if ok else f'failed again (exit {r.returncode})'} in "
                      f"{(time.time() - t) / 60:.0f} min")
     except Exception as e:  # noqa: BLE001

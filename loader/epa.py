@@ -3,13 +3,15 @@
 Source: https://echo.epa.gov/tools/data-downloads (US government work, public domain; EPA asks for the data date to be shown).
 Zips live in /bulk/echo: echo_exporter (one row per FRS facility with compliance, inspection and penalty summaries),
 case_downloads (civil/criminal enforcement cases, defendants, facilities, penalties, inspections, informal actions),
-frs_downloads (FRS registry). Tables in schema epa; each is built next to the live one and swapped in a single transaction.
+frs_downloads (FRS registry). Tables in schema epa. EPA publishes whole files only (weekly), so (owner, 2026-12-27) a newer file
+is staged in a TEMP table and only the rows that differ are written into the live table, 20,000 keys a transaction; nothing is
+dropped or swapped. epa.meta 'src:<zip>' holds the Last-Modified of each file loaded.
 
-  python -m loader.epa download    fetch the zips (conditional on Last-Modified) and unzip them into /bulk/echo
-  python -m loader.epa load        rebuild every table from the CSVs
+  python -m loader.epa update      the nightly command (also `nightly`): anything newer at EPA? exit 9 when not
+  python -m loader.epa download    fetch the newer zips and unzip them into /bulk/echo
+  python -m loader.epa load        write every table's differences from the CSVs
   python -m loader.epa summarize   company-level rollups (epa.defendant_totals, epa.facility_owner_names)
   python -m loader.epa status
-  python -m loader.epa nightly     download; if anything changed: load + summarize
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ import re
 import subprocess
 import sys
 from datetime import date, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from loader import db, fetch
@@ -84,6 +87,13 @@ INDEXES = {
     "inspections": ["registry_id", "began"],
     "informal_actions": ["registry_id"],
 }
+# table -> the column its differences are found by (rows sharing a value are compared and replaced together)
+KEYS = {"facilities": "registry_id", "cases": "activity_id", "case_defendants": "activity_id", "case_facilities": "activity_id",
+        "case_penalties": "activity_id", "inspections": "registry_id", "informal_actions": "registry_id"}
+GROUPS = {"echo_exporter": ["facilities"],
+          "case_downloads": ["cases", "case_defendants", "case_facilities", "case_penalties", "inspections", "informal_actions"],
+          "frs_downloads": []}       # no table reads it (the exporter covers FRS); kept in the archive
+BATCH = 20000
 DATE_FORMATS = ("%m/%d/%Y", "%m-%d-%Y", "%Y-%m-%d")
 
 
@@ -112,100 +122,219 @@ def conv(v: str, typ: str):
     return v
 
 
-def download() -> bool:
-    DIR.mkdir(parents=True, exist_ok=True)
-    changed = False
+def published() -> dict:
+    """zip -> (Last-Modified, size) as EPA has it now."""
+    out = {}
     for z in ZIPS:
-        path = DIR / f"{z}.zip"
-        r = fetch.download(BASE + z + ".zip", path, source="epa", heavy=True, status=print)
-        if r.deferred:
-            print("epa:", z, "download deferred to a quieter hour; nothing new this run", flush=True)
-            continue
-        if not r.changed:
-            continue
-        (DIR / z).mkdir(exist_ok=True)
-        subprocess.run(["unzip", "-q", "-o", str(path), "-d", str(DIR / z)], check=True)
-        changed = True
-        print("downloaded", z, flush=True)
-    return changed
+        h = fetch.head(BASE + z + ".zip")
+        if not h.get("last-modified") or int(h.get("content-length") or 0) < 1000:
+            raise RuntimeError(f"epa: {z}.zip: EPA gives no date or an empty file")
+        out[z] = (h["last-modified"], int(h["content-length"]))
+    return out
 
 
-def load_table(conn, table: str) -> int:
+def _when(stamp: str) -> datetime:
+    return parsedate_to_datetime(stamp)
+
+
+def newer(live: dict, held: dict) -> list:
+    """The zips with a newer file than the one loaded. An older copy never replaces a newer load."""
+    return [z for z in live if z not in held or _when(live[z][0]) > _when(held[z])]
+
+
+def fetch_zip(z: str, stamp: str) -> bool:
+    """Make /bulk/echo/<z> hold the files dated `stamp`. False: deferred to a quieter hour."""
+    DIR.mkdir(parents=True, exist_ok=True)
+    path, meta = DIR / f"{z}.zip", DIR / f"{z}.date"
+    if meta.exists() and meta.read_text() == stamp and (DIR / z).is_dir():
+        return True
+    # always fetched: the servers share fetch history, so "unchanged" could mean the other one has it
+    r = fetch.download(BASE + z + ".zip", path, source="epa", heavy=True, force=not fetch.FROM_ARCHIVE, status=print)
+    if r.deferred:
+        print("epa:", z, "download deferred to a quieter hour", flush=True)
+        return False
+    if r.path is None or not r.path.exists():
+        raise RuntimeError(f"epa: {z}.zip not available")
+    (DIR / z).mkdir(exist_ok=True)
+    subprocess.run(["unzip", "-q", "-o", str(path), "-d", str(DIR / z)], check=True)
+    meta.write_text(r.last_modified or stamp)
+    print("downloaded", z, meta.read_text(), flush=True)
+    return True
+
+
+def held_dates(conn) -> dict:
+    conn.execute("CREATE SCHEMA IF NOT EXISTS epa")
+    conn.execute("CREATE TABLE IF NOT EXISTS epa.meta (key text PRIMARY KEY, value text)")
+    return {r[0][4:]: r[1] for r in conn.execute("SELECT key, value FROM epa.meta WHERE key LIKE 'src:%'").fetchall()}
+
+
+def set_meta(conn, key: str, value: str) -> None:
+    conn.execute("INSERT INTO epa.meta VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", (key, value))
+
+
+def download() -> bool:
+    live = published()
+    with db.connect() as conn:
+        held = held_dates(conn)
+    return any([fetch_zip(z, live[z][0]) for z in newer(live, held)])
+
+
+def stage(conn, table: str) -> int:
+    """The file's rows in a TEMP table t_<table>, shaped like the live one."""
     rel, cols = TABLES[table]
-    new = f"epa.{table}_new"
-    conn.execute(f"DROP TABLE IF EXISTS {new}")
-    defs = ", ".join(f"{c} {t}" for _, c, t in cols)
     extra = ", name_norm text" if table == "case_defendants" else ""
-    conn.execute(f"CREATE TABLE {new} ({defs}{extra})")
+    conn.execute(f"DROP TABLE IF EXISTS t_{table}")
+    conn.execute(f"CREATE TEMP TABLE t_{table} ({', '.join(f'{c} {t}' for _, c, t in cols)}{extra})")
     names = [c for _, c, _ in cols] + (["name_norm"] if extra else [])
-    n = 0
+
+    def rows(rd):
+        for row in rd:
+            vals = [conv(row.get(src), t) for src, _, t in cols]
+            if extra:
+                vals.append(norm((row.get("DEFENDANT_NAME") or "").replace("\x00", "")))
+            yield vals
+
     with open(DIR / rel, newline="", encoding="utf-8", errors="replace") as f, conn.cursor() as cur:
-        rd = csv.DictReader(f)
-        with cur.copy(f"COPY {new} ({', '.join(names)}) FROM STDIN") as cp:
-            for row in rd:
-                vals = [conv(row.get(src), t) for src, _, t in cols]
-                if extra:
-                    vals.append(norm((row.get("DEFENDANT_NAME") or "").replace("\x00", "")))
-                cp.write_row(vals)
-                n += 1
-    if table == "facilities":
-        conn.execute(f"CREATE INDEX ON {new} USING gin (lower(name) gin_trgm_ops)")
-    for ix in INDEXES.get(table, []):
-        conn.execute(f"CREATE INDEX ON {new} {ix if ix.startswith('(') else '(' + ix + ')'}")
-    conn.execute(f"ALTER TABLE {new} SET (autovacuum_enabled = true)")
-    conn.commit()
-    with conn.transaction():
-        conn.execute(f"DROP TABLE IF EXISTS epa.{table}")
-        conn.execute(f"ALTER TABLE {new} RENAME TO {table}")
+        n = db.copy_rows(cur, f"t_{table}", names, rows(csv.DictReader(f)))
+    conn.execute(f"CREATE INDEX ON t_{table} ({KEYS[table]})")
+    conn.execute(f"ANALYZE t_{table}")
     return n
 
 
-def load(only: list[str] | None = None) -> None:
-    conn = db.connect()
-    conn.execute("CREATE SCHEMA IF NOT EXISTS epa")
+def sync(conn, table: str, src: str, key: str) -> tuple[int, int]:
+    """Make `table` hold the rows of `src`: every key whose set of rows differs is deleted and inserted again, BATCH keys a
+    transaction. Returns (rows removed, rows written)."""
+    cols = [r[0] for r in conn.execute("""SELECT attname FROM pg_attribute WHERE attrelid = %s::regclass AND attnum > 0
+                                          AND NOT attisdropped ORDER BY attnum""", (src,)).fetchall()]
+    names = ", ".join(cols)
+    sums = lambda t: f"SELECT coalesce({key}, '') AS k, md5(string_agg(h, '' ORDER BY h)) AS s FROM (SELECT {key}, md5(ROW({names})::text) AS h FROM {t}) x GROUP BY 1"
+    conn.execute(f"""CREATE TEMP TABLE sync_keys AS SELECT coalesce(n.k, o.k) AS k FROM ({sums(src)}) n FULL JOIN ({sums(table)}) o ON o.k = n.k
+                     WHERE n.s IS DISTINCT FROM o.s""")
+    keys = [r[0] for r in conn.execute("SELECT k FROM sync_keys").fetchall()]
+    conn.execute("DROP TABLE sync_keys")
     conn.commit()
-    for t in (only or TABLES):
-        print(t, load_table(conn, t), flush=True)
-    # FRS registry rows not in the exporter (name, address, coordinates) are not needed: the exporter covers FRS
-    conn.execute("CREATE TABLE IF NOT EXISTS epa.meta (key text PRIMARY KEY, value text)")
-    stamp = max(p.stat().st_mtime for p in (DIR / z for z in ZIPS) if p.exists())
-    conn.execute("INSERT INTO epa.meta VALUES ('data_date', %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-                 (date.fromtimestamp(stamp).isoformat(),))
-    conn.execute("INSERT INTO epa.meta VALUES ('loaded', %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-                 (date.today().isoformat(),))
-    conn.commit()
+    gone = put = 0
+    for i in range(0, len(keys), BATCH):
+        some = keys[i:i + BATCH]
+        where = f"({key} = ANY(%(k)s) OR (%(blank)s AND ({key} IS NULL OR {key} = '')))"
+        args = {"k": [k for k in some if k], "blank": "" in some}
+        gone += conn.execute(f"DELETE FROM {table} WHERE {where}", args).rowcount
+        put += conn.execute(f"INSERT INTO {table} ({names}) SELECT {names} FROM {src} WHERE {where}", args).rowcount
+        conn.commit()
+    return gone, put
+
+
+def apply_table(conn, table: str) -> int:
+    """Write the staged t_<table> into epa.<table>. Returns rows written or removed."""
+    live, src, key = f"epa.{table}", f"t_{table}", KEYS[table]
+    if not conn.execute("SELECT to_regclass(%s) IS NOT NULL", (live,)).fetchone()[0]:       # the first build
+        n = conn.execute(f"CREATE TABLE {live} AS SELECT * FROM {src}").rowcount
+        if table == "facilities":
+            conn.execute(f"CREATE INDEX ON {live} USING gin (lower(name) gin_trgm_ops)")
+        for ix in INDEXES.get(table, []):
+            conn.execute(f"CREATE INDEX ON {live} {ix if ix.startswith('(') else '(' + ix + ')'}")
+        conn.commit()
+        print(f"{table}: {n:,} rows (first build)", flush=True)
+        return n
+    now, held = (conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in (src, live))
+    if not now or now < 0.9 * held:
+        raise RuntimeError(f"epa.{table}: the new file has {now:,} rows, {held:,} are loaded; nothing changed")
+    gone, put = sync(conn, live, src, key)
+    print(f"{table}: {now:,} rows, {put:,} written, {gone:,} removed or replaced", flush=True)
+    return gone + put
+
+
+def load(only: list[str] | None = None) -> int:
+    """Stage and write the tables named (default: all). Refuses files older than what is loaded."""
+    tables = only or list(TABLES)
+    total = 0
+    with db.connect() as conn:
+        conn.execute("SET lock_timeout = '10s'")
+        conn.execute("SET statement_timeout = '30min'")
+        held = held_dates(conn)
+        conn.commit()
+        dates = {}
+        for z, ts in GROUPS.items():
+            if not set(ts) & set(tables):
+                continue
+            meta = DIR / f"{z}.date"
+            have = meta.read_text() if meta.exists() else ""
+            if not have or (not fetch.FROM_ARCHIVE and z in held and _when(have) < _when(held[z])):
+                raise RuntimeError(f"epa: the {z} files here are from {have or 'an unknown date'}, the database holds {held.get(z)}: run download first")
+            dates[z] = have
+        for t in [t for ts in GROUPS.values() for t in ts if t in tables]:
+            stage(conn, t)
+            # CASE_ENFORCEMENTS carries no state: filled before comparing, so it does not read as a difference
+            if t == "case_facilities" and "cases" in tables:
+                conn.execute(STATE_SQL.format(cases="t_cases", facilities="t_case_facilities"))
+                total += apply_table(conn, "cases")
+            if t != "cases" or "case_facilities" not in tables:
+                total += apply_table(conn, t)
+                conn.commit()
+        for z, d in dates.items():
+            set_meta(conn, f"src:{z}", d)
+        if dates:
+            set_meta(conn, "data_date", max(_when(d) for d in dates.values()).date().isoformat())
+        conn.commit()
+    return total
+
+
+STATE_SQL = """UPDATE {cases} c SET state = s.st FROM (SELECT activity_id, mode() WITHIN GROUP (ORDER BY state) AS st
+    FROM {facilities} WHERE state ~ '^[A-Z][A-Z]$' GROUP BY activity_id) s
+    WHERE s.activity_id = c.activity_id AND coalesce(c.state, '') = ''"""
 
 
 def summarize() -> None:
-    conn = db.connect()
-    # CASE_ENFORCEMENTS carries no state: a case's state is the most common state of its facilities
-    conn.execute("""UPDATE epa.cases c SET state = s.st FROM (SELECT activity_id, mode() WITHIN GROUP (ORDER BY state) AS st
-                    FROM epa.case_facilities WHERE state ~ '^[A-Z][A-Z]$' GROUP BY activity_id) s
-                    WHERE s.activity_id = c.activity_id AND coalesce(c.state, '') = ''""")
-    conn.execute("CREATE INDEX IF NOT EXISTS epa_cases_state ON epa.cases (state)")
-    conn.commit()
-    new = "epa.defendant_totals_new"
-    conn.execute(f"DROP TABLE IF EXISTS {new}")
-    conn.execute(f"""
-        CREATE TABLE {new} AS
-        SELECT d.name_norm, (array_agg(d.name ORDER BY length(d.name)))[1] AS name, count(DISTINCT d.activity_id) AS cases,
-               min(c.fiscal_year) AS first_year, max(c.fiscal_year) AS last_year,
-               sum(c.penalty_assessed) AS penalties, sum(c.cost_recovery) AS cost_recovery,
-               sum(c.compliance_action) AS compliance_action
-        FROM epa.case_defendants d JOIN epa.cases c USING (activity_id)
-        WHERE d.name_norm <> '' GROUP BY d.name_norm""")
-    conn.execute(f"CREATE INDEX ON {new} (name_norm)")
-    conn.execute(f"CREATE INDEX ON {new} USING gin (name_norm gin_trgm_ops)")
-    conn.execute(f"CREATE INDEX ON {new} (penalties DESC NULLS LAST)")
-    conn.commit()
-    with conn.transaction():
-        conn.execute("DROP TABLE IF EXISTS epa.defendant_totals")
-        conn.execute(f"ALTER TABLE {new} RENAME TO defendant_totals")
-    for k, sql in (("n_facilities", "SELECT count(*) FROM epa.facilities"), ("n_inspections", "SELECT count(*) FROM epa.inspections")):
-        conn.execute("INSERT INTO epa.meta VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-                     (k, str(conn.execute(sql).fetchone()[0])))
-    conn.commit()
-    print("defendant_totals", conn.execute("SELECT count(*) FROM epa.defendant_totals").fetchone()[0])
+    """epa.defendant_totals (written as differences) and the counts in epa.meta."""
+    with db.connect() as conn:
+        conn.execute("SET lock_timeout = '10s'")
+        conn.execute("SET statement_timeout = '30min'")
+        sql = """SELECT d.name_norm, (array_agg(d.name ORDER BY length(d.name), d.name))[1] AS name, count(DISTINCT d.activity_id) AS cases,
+                        min(c.fiscal_year) AS first_year, max(c.fiscal_year) AS last_year,
+                        sum(c.penalty_assessed) AS penalties, sum(c.cost_recovery) AS cost_recovery,
+                        sum(c.compliance_action) AS compliance_action
+                 FROM epa.case_defendants d JOIN epa.cases c USING (activity_id)
+                 WHERE d.name_norm <> '' GROUP BY d.name_norm"""
+        if conn.execute("SELECT to_regclass('epa.defendant_totals') IS NULL").fetchone()[0]:
+            conn.execute(f"CREATE TABLE epa.defendant_totals AS {sql}")
+            conn.execute("CREATE INDEX ON epa.defendant_totals (name_norm)")
+            conn.execute("CREATE INDEX ON epa.defendant_totals USING gin (name_norm gin_trgm_ops)")
+            conn.execute("CREATE INDEX ON epa.defendant_totals (penalties DESC NULLS LAST)")
+        else:
+            conn.execute(f"CREATE TEMP TABLE t_totals AS {sql}")
+            sync(conn, "epa.defendant_totals", "t_totals", "name_norm")
+        for k, sql in (("n_facilities", "SELECT count(*) FROM epa.facilities"), ("n_inspections", "SELECT count(*) FROM epa.inspections")):
+            set_meta(conn, k, str(conn.execute(sql).fetchone()[0]))
+        conn.commit()
+        print("defendant_totals", conn.execute("SELECT count(*) FROM epa.defendant_totals").fetchone()[0])
+
+
+def update() -> int:
+    """The nightly command. 0: rows written, 9: nothing new."""
+    lock = db.only_one("epa")
+    if lock is None:
+        print("epa: another loader is running")
+        return 3
+    try:
+        live = published()
+        with db.connect() as conn:
+            held = held_dates(conn)
+        todo = newer(live, held)
+        ready = [z for z in todo if fetch_zip(z, live[z][0])]
+        tables = [t for z in ready for t in GROUPS[z]]
+        n = load(tables) if tables else 0
+        if n:
+            summarize()
+        with db.connect() as conn:
+            if "frs_downloads" in ready:
+                set_meta(conn, "src:frs_downloads", (DIR / "frs_downloads.date").read_text())
+            if len(ready) == len(todo):
+                # 'loaded': the day what we hold was last seen to be current (app/freshness reads it)
+                set_meta(conn, "loaded", date.today().isoformat())
+        print(f"epa: {n:,} rows written or removed" if ready else "epa: nothing newer at EPA" if not todo else "epa: download deferred")
+        return 0 if n else 9
+    finally:
+        lock.close()
 
 
 def status() -> None:
@@ -230,9 +359,7 @@ if __name__ == "__main__":
         load(sys.argv[2:] or None)
     elif cmd == "summarize":
         summarize()
-    elif cmd == "nightly":
-        if download():
-            load()
-            summarize()
+    elif cmd in ("nightly", "update"):
+        sys.exit(update())
     else:
         status()

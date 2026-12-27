@@ -16,6 +16,10 @@ Tables: fred.series (metadata plus geo_level, state/county FIPS, geoid, the cens
 as unemployment_rate), fred.observations (series_id, date, value), fred.loads (one row per series: the last date
 loaded; reruns fetch only observations after it, so the nightly refresh is cheap), fred.meta.
 
+Nightly (owner, 2026-12-27): `loader.fred update` (or `refresh`) reads FRED's fred/series/updates list since the last check and
+fetches only the series we hold that FRED changed, writing only observations that differ. Exit 9: nothing new. New series
+(a county FRED starts to publish) are picked up by `loader.fred run`.
+
 The API needs FRED_API_KEY (.env). `run --wait-for-key` polls for it every ten minutes; until it is there the
 national, state and FIPS-pattern county series load from FRED's public CSV endpoint (fredgraph.csv), which needs no key.
 Every request goes through loader.fetch (declared User-Agent, host pacing), every raw response is kept under /bulk/fred, and the client stays under
@@ -231,7 +235,7 @@ class Client:
         if start:
             q["cosd"] = start
         cache = RAW / "csv" / series_id[:2] / f"{series_id}.csv"
-        data = self.fetch(CSV_URL, cache, params=q)
+        data = self.fetch(CSV_URL, cache, max_age=0, params=q)
         text = data.decode("utf-8", "replace")
         if not re.match(r"^(DATE|observation_date)\b", text.lstrip("﻿")):
             raise NotFound(series_id + " (no CSV)")
@@ -359,19 +363,26 @@ def _ts(s: str | None):
         return None
 
 
-def store_observations(conn, sid: str, obs: list[tuple[str, float | None]], source: str) -> int:
+def store_observations(conn, sid: str, obs: list[tuple[str, float | None]], source: str, start: str | None = None) -> int:
+    """Returns the rows written or removed. start: the first date asked for (the API's answer is complete from there)."""
     rows = [(sid, d, v) for d, v in obs if d >= OBS_START]
+    n = 0
     if rows:
-        conn.cursor().executemany("INSERT INTO fred.observations (series_id, date, value) VALUES (%s, %s, %s) "
-                                  "ON CONFLICT (series_id, date) DO UPDATE SET value = EXCLUDED.value", rows)
+        cur = conn.cursor()
+        cur.executemany("INSERT INTO fred.observations AS o (series_id, date, value) VALUES (%s, %s, %s) "
+                        "ON CONFLICT (series_id, date) DO UPDATE SET value = EXCLUDED.value WHERE o.value IS DISTINCT FROM EXCLUDED.value", rows)
+        n = cur.rowcount
+        if source == "api":
+            n += conn.execute("DELETE FROM fred.observations WHERE series_id = %s AND date >= %s AND NOT (date = ANY(%s::date[]))",
+                              (sid, start or OBS_START, [r[1] for r in rows])).rowcount
     last = max((d for d, v in obs if v is not None), default=None)
     conn.execute("""INSERT INTO fred.loads (series_id, last_date, fetched_at, n_obs, status, error, source)
-                    VALUES (%s, %s, now(), %s, 'ok', NULL, %s)
+                    VALUES (%(s)s, %(last)s, now(), (SELECT count(*) FROM fred.observations WHERE series_id = %(s)s), 'ok', NULL, %(src)s)
                     ON CONFLICT (series_id) DO UPDATE SET last_date = greatest(EXCLUDED.last_date, fred.loads.last_date),
-                        fetched_at = now(), n_obs = coalesce(fred.loads.n_obs, 0) + EXCLUDED.n_obs, status = 'ok',
-                        error = NULL, source = EXCLUDED.source""", (sid, last, len(rows), source))
+                        fetched_at = now(), n_obs = EXCLUDED.n_obs, status = 'ok',
+                        error = NULL, source = EXCLUDED.source""", {"s": sid, "last": last, "src": source})
     conn.commit()
-    return len(rows)
+    return n
 
 
 def mark_missing(conn, sid: str, err: str) -> None:
@@ -424,7 +435,7 @@ class Loader:
                 source = "csv"
             else:
                 cache = RAW / "obs" / sid[:2] / f"{sid}__{start or 'all'}.json"
-                obj = self.client.api("series/observations", cache=cache, series_id=sid, observation_start=start or OBS_START)
+                obj = self.client.api("series/observations", cache=cache, max_age=0, series_id=sid, observation_start=start or OBS_START)
                 obs = parse_observations(obj)
                 source = "api"
         except NotFound as e:
@@ -433,7 +444,7 @@ class Loader:
             self.missing += 1
             return False
         upsert_series(self.conn, sid, meta, geo)
-        n = store_observations(self.conn, sid, obs, source)
+        n = store_observations(self.conn, sid, obs, source, start)
         self.state[sid] = {"status": "ok", "last_date": max((d for d, v in obs if v is not None), default=None),
                            "fetched_at": dt.datetime.now(dt.timezone.utc)}
         self.done += 1
@@ -452,12 +463,12 @@ def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:80]
 
 
-def search_all(client: Client, search_text: str, **params) -> list[dict]:
+def search_all(client: Client, search_text: str, max_age: float = SEARCH_MAX_AGE, **params) -> list[dict]:
     """Every page of a series/search (cached six days)."""
     out, offset = [], 0
     while True:
         cache = RAW / "search" / f"{_slug(search_text)}-{offset}.json"
-        obj = client.api("series/search", cache=cache, max_age=SEARCH_MAX_AGE, search_text=search_text, limit=PAGE,
+        obj = client.api("series/search", cache=cache, max_age=max_age, search_text=search_text, limit=PAGE,
                          offset=offset, order_by="series_id", **params)
         rows = obj.get("seriess", [])
         out.extend(rows)
@@ -471,12 +482,12 @@ def search_all(client: Client, search_text: str, **params) -> list[dict]:
             return out
 
 
-def tags_all(client: Client, tag_names: str) -> list[dict]:
+def tags_all(client: Client, tag_names: str, max_age: float = SEARCH_MAX_AGE) -> list[dict]:
     """Every page of a tags/series listing (cached six days)."""
     out, offset = [], 0
     while True:
         cache = RAW / "tags" / f"{_slug(tag_names)}-{offset}.json"
-        obj = client.api("tags/series", cache=cache, max_age=SEARCH_MAX_AGE, tag_names=tag_names, limit=PAGE, offset=offset,
+        obj = client.api("tags/series", cache=cache, max_age=max_age, tag_names=tag_names, limit=PAGE, offset=offset,
                          order_by="series_id")
         rows = obj.get("seriess", [])
         out.extend(rows)
@@ -646,10 +657,8 @@ def fill_metadata(conn, client: Client, limit: int = 5000) -> int:
     return n
 
 
-SUMMARY_SQL = """
-DROP TABLE IF EXISTS fred.area_latest_new;
-CREATE TABLE fred.area_latest_new AS
-WITH s AS (SELECT id, gisjoin, geo_level, kind, frequency_short FROM fred.series WHERE gisjoin IS NOT NULL AND kind IS NOT NULL),
+AREA_SQL = """
+WITH s AS (SELECT id, gisjoin, geo_level, kind, frequency_short FROM fred.series WHERE gisjoin IS NOT NULL AND kind IS NOT NULL {only}),
 latest AS (SELECT DISTINCT ON (o.series_id) o.series_id, o.date, o.value
            FROM fred.observations o JOIN s ON s.id = o.series_id WHERE o.value IS NOT NULL ORDER BY o.series_id, o.date DESC)
 SELECT s.gisjoin, s.geo_level, s.kind, s.id AS series_id, s.frequency_short AS frequency, l.date, l.value,
@@ -660,31 +669,19 @@ SELECT s.gisjoin, s.geo_level, s.kind, s.id AS series_id, s.frequency_short AS f
 FROM s JOIN latest l ON l.series_id = s.id
 LEFT JOIN LATERAL (SELECT value FROM fred.observations o WHERE o.series_id = s.id AND o.date = (l.date - interval '1 year')::date AND o.value IS NOT NULL) y1 ON true
 LEFT JOIN LATERAL (SELECT value FROM fred.observations o WHERE o.series_id = s.id AND o.date = (l.date - interval '5 years')::date AND o.value IS NOT NULL) y5 ON true
-LEFT JOIN LATERAL (SELECT value FROM fred.observations o WHERE o.series_id = s.id AND o.date = (l.date - interval '10 years')::date AND o.value IS NOT NULL) y10 ON true;
-CREATE INDEX ON fred.area_latest_new (gisjoin, kind);
-CREATE INDEX ON fred.area_latest_new (geo_level, kind);
-DO $$ BEGIN IF to_regclass('fred.area_latest') IS NOT NULL THEN
-  TRUNCATE fred.area_latest; INSERT INTO fred.area_latest SELECT * FROM fred.area_latest_new; DROP TABLE fred.area_latest_new;
-ELSE ALTER TABLE fred.area_latest_new RENAME TO area_latest; END IF; END $$;
-"""
+LEFT JOIN LATERAL (SELECT value FROM fred.observations o WHERE o.series_id = s.id AND o.date = (l.date - interval '10 years')::date AND o.value IS NOT NULL) y10 ON true"""
 
-TREND_SQL = """
--- Nonprofit revenue placed in each county by tax year (census_links: organizations by ZIP), for the income-vs-charity board.
-DROP TABLE IF EXISTS fred.county_nonprofit_years_new;
-CREATE TABLE fred.county_nonprofit_years_new AS
+# Nonprofit revenue placed in each county by tax year (census_links: organizations by ZIP), for the income-vs-charity board.
+YEARS_SQL = """
 SELECT l.county_gj AS gisjoin, f.tax_year, sum(f.total_revenue)::numeric AS revenue, count(*) AS filings
 FROM filings f JOIN census_links l ON l.kind = 'org' AND l.key = f.ein
 WHERE NOT f.superseded AND f.tax_year BETWEEN 2008 AND 2035 AND f.total_revenue > 0 AND l.county_gj IS NOT NULL
-GROUP BY 1, 2;
-CREATE INDEX ON fred.county_nonprofit_years_new (gisjoin, tax_year);
-DO $$ BEGIN IF to_regclass('fred.county_nonprofit_years') IS NOT NULL THEN
-  TRUNCATE fred.county_nonprofit_years; INSERT INTO fred.county_nonprofit_years SELECT * FROM fred.county_nonprofit_years_new; DROP TABLE fred.county_nonprofit_years_new;
-ELSE ALTER TABLE fred.county_nonprofit_years_new RENAME TO county_nonprofit_years; END IF; END $$;
--- Five-year change in real per capita personal income against real nonprofit revenue per resident, county by county.
--- year_b = the latest per capita income year minus one (returns for the latest year are still arriving), year_a = five
--- years before; both dollar figures in year_b dollars (fred.real_dollars, CPI-U annual averages).
-DROP TABLE IF EXISTS fred.county_trend_new;
-CREATE TABLE fred.county_trend_new AS
+GROUP BY 1, 2"""
+
+# Five-year change in real per capita personal income against real nonprofit revenue per resident, county by county.
+# year_b = the latest per capita income year minus one (returns for the latest year are still arriving), year_a = five
+# years before; both dollar figures in year_b dollars (fred.real_dollars, CPI-U annual averages).
+TREND_SQL = """
 WITH yb AS (SELECT (extract(year FROM max(o.date)) - 1)::int AS year_b
             FROM fred.observations o JOIN fred.series s ON s.id = o.series_id
             WHERE s.kind = 'per_capita_income' AND s.geo_level = 'county' AND o.value IS NOT NULL),
@@ -705,31 +702,52 @@ JOIN fred.county_nonprofit_years rb ON rb.gisjoin = a.gisjoin AND rb.tax_year = 
 JOIN fred.county_nonprofit_years ra ON ra.gisjoin = a.gisjoin AND ra.tax_year = yb.year_b - 5
 LEFT JOIN pop popb ON popb.gisjoin = a.gisjoin AND popb.year = yb.year_b
 LEFT JOIN pop popa ON popa.gisjoin = a.gisjoin AND popa.year = yb.year_b - 5
-WHERE a.level = 'county';
-CREATE INDEX ON fred.county_trend_new (gisjoin);
-DO $$ BEGIN IF to_regclass('fred.county_trend') IS NOT NULL THEN
-  TRUNCATE fred.county_trend; INSERT INTO fred.county_trend SELECT * FROM fred.county_trend_new; DROP TABLE fred.county_trend_new;
-ELSE ALTER TABLE fred.county_trend_new RENAME TO county_trend; END IF; END $$;
-"""
+WHERE a.level = 'county'"""
 
 
-def summarize(conn, boards: bool = True) -> None:
-    """The derived tables the pages and boards read, then the FRED leaderboards."""
-    offpeak.wait("fred summary", log)
+def _sync(conn, table: str, keys: tuple, sql: str, indexes=(), params=None, within: str = "") -> int:
+    """Make `table` (or its rows matching `within`) equal to `sql`, writing only the rows that differ. Returns rows written or removed."""
+    if not conn.execute("SELECT to_regclass(%s) IS NOT NULL", (table,)).fetchone()[0]:
+        n = conn.execute(f"CREATE TABLE {table} AS {sql}", params).rowcount
+        for cols in indexes:
+            conn.execute(f"CREATE INDEX ON {table} ({cols})")
+        return n
+    with conn.transaction():
+        conn.execute("DROP TABLE IF EXISTS t_sync")
+        conn.execute(f"CREATE TEMP TABLE t_sync AS {sql}", params)
+        match = lambda a: " AND ".join(f"x.{k} = {a}.{k}" for k in keys)
+        scope = f"SELECT * FROM {table}" + (f" WHERE {within}" if within else "")
+        gone = conn.execute(f"DELETE FROM {table} x USING ({scope} EXCEPT SELECT * FROM t_sync) g WHERE {match('g')}", params if within else None).rowcount
+        put = conn.execute(f"INSERT INTO {table} SELECT * FROM t_sync n WHERE NOT EXISTS (SELECT 1 FROM {table} x WHERE {match('n')})").rowcount
+        conn.execute("DROP TABLE t_sync")
+    return gone + put
+
+
+def summarize(conn, boards: bool = True, series_ids: list | None = None, trend: bool = True) -> None:
+    """The derived tables the pages and boards read, then the FRED leaderboards. series_ids: only those series' latest
+    values are worked out again. trend=False leaves the county income-vs-nonprofit tables as they are."""
     t = time.time()
-    conn.execute(SUMMARY_SQL)
+    if series_ids is None:
+        offpeak.wait("fred summary", log)
+        n = _sync(conn, "fred.area_latest", ("series_id",), AREA_SQL.format(only=""), ("gisjoin, kind", "geo_level, kind"))
+    else:
+        n = _sync(conn, "fred.area_latest", ("series_id",), AREA_SQL.format(only="AND id = ANY(%(ids)s)"), params={"ids": series_ids},
+                  within="series_id = ANY(%(ids)s)")
     conn.commit()
-    n = conn.execute("SELECT count(*) FROM fred.area_latest").fetchone()[0]
-    log(f"fred.area_latest: {n:,} rows ({time.time() - t:.0f}s)")
-    t = time.time()
-    conn.execute(TREND_SQL)
-    conn.commit()
-    n = conn.execute("SELECT count(*) FROM fred.county_trend").fetchone()[0]
-    log(f"fred.county_trend: {n:,} counties ({time.time() - t:.0f}s)")
+    log(f"fred.area_latest: {n:,} rows written ({time.time() - t:.0f}s)")
+    changed = n
+    if trend:
+        t = time.time()
+        a = _sync(conn, "fred.county_nonprofit_years", ("gisjoin", "tax_year"), YEARS_SQL, ("gisjoin, tax_year",))
+        b = _sync(conn, "fred.county_trend", ("gisjoin",), TREND_SQL, ("gisjoin",))
+        conn.commit()
+        changed += a + b
+        log(f"fred county trend: {a + b:,} rows written ({time.time() - t:.0f}s)")
     counts = {r[0]: r[1] for r in conn.execute("SELECT geo_level, count(*) FROM fred.series GROUP BY 1")}
     obs = conn.execute("SELECT count(*), max(date) FROM fred.observations").fetchone()
     set_meta(conn, "summary", {"series": counts, "observations": obs[0], "last_date": str(obs[1]), "at": dt.datetime.now().isoformat()})
-    if boards:
+    conn.commit()
+    if boards and changed:
         from loader import boards as lb
 
         class _Status:
@@ -741,6 +759,113 @@ def summarize(conn, boards: bool = True) -> None:
 
         lb.refresh(_Status(), only=BOARD_SLUGS)
         log("fred boards refreshed")
+
+
+# --- nightly: only the series FRED changed ---------------------------------------------------------------------------------
+
+MARK = "updates_since"      # fred.meta: when FRED's list of updates was last read through (the last successful check)
+
+
+def updates_since(client: Client, since: dt.datetime) -> tuple[dict, dt.datetime | None, bool]:
+    """fred/series/updates, newest first, back to `since`: {id: series}, the oldest update seen, and whether the list went
+    back that far (FRED keeps about two weeks)."""
+    out, offset, oldest = {}, 0, None
+    while True:
+        d = client.api("series/updates", limit=PAGE, offset=offset)
+        for x in d.get("seriess", []):
+            t = _ts(x.get("last_updated"))
+            if t:
+                if t <= since:
+                    return out, t, True
+                oldest = t
+            out.setdefault(x["id"], x)
+        offset += PAGE
+        if not d.get("seriess") or offset >= d.get("count", 0):
+            return out, oldest, False
+
+
+def lookup(client: Client, ids: set) -> dict:
+    """Metadata of series last checked before FRED's update list begins: from the county and metro searches (1,000 a
+    request), the rest one request each."""
+    out = {}
+    if len(ids) > 200:
+        for text in [*COUNTY_SEARCH.values(), "Resident Population in County", "Civilian Labor Force in County"]:
+            out.update({x["id"]: x for x in search_all(client, text, max_age=6 * 3600) if x["id"] in ids})
+        for level in DISCOVER:
+            out.update({x["id"]: x for x in tags_all(client, DISCOVER[level]["unemployment_rate"][0], max_age=6 * 3600) if x["id"] in ids})
+    rest = sorted(ids - set(out))
+    log(f"catch-up: {len(out):,} series found by search, {len(rest):,} asked one by one")
+    for sid in rest:
+        m = series_meta(client, sid, max_age=6 * 3600)
+        if m:
+            out[sid] = m
+    return out
+
+
+def changed_series(held: dict, found: dict, first: bool) -> list:
+    """held: {id: (series.last_updated, loads.fetched_at)}; found: {id: FRED's series}. The ids FRED has updated since."""
+    out = []
+    for sid, x in found.items():
+        if sid not in held:
+            continue
+        have = [v for v in held[sid] if v]
+        t = _ts(x.get("last_updated"))
+        if not have or (t and t > (min(have) if first else have[0])):
+            out.append(sid)
+    return sorted(out)
+
+
+def update(conn, client: Client, boards: bool = True) -> int:
+    """The nightly command. 0: something was written, 9: nothing new."""
+    lock = db.only_one("fred")
+    if lock is None:
+        log("fred: another loader is running")
+        return 3
+    try:
+        held, geos = {}, {}
+        for r in conn.execute("""SELECT s.id, s.last_updated, l.fetched_at, s.geo_level, s.state_fips, s.county_fips, s.geoid, s.gisjoin, s.kind
+                                 FROM fred.series s JOIN fred.loads l ON l.series_id = s.id WHERE l.status = 'ok'"""):
+            held[r[0]] = (r[1], r[2])
+            geos[r[0]] = dict(zip(("geo_level", "state_fips", "county_fips", "geoid", "gisjoin", "kind"), r[3:]))
+        if not held:
+            raise RuntimeError("fred: no series loaded yet: run `loader.fred run` first")
+        row = conn.execute("SELECT value FROM fred.meta WHERE key = %s", (MARK,)).fetchone()
+        mark = dt.datetime.fromisoformat(row[0]) if row else None
+        read_at = dt.datetime.now(dt.timezone.utc)
+        since = mark - dt.timedelta(days=1) if mark else min(v[1] for v in held.values())
+        feed, oldest, reached = updates_since(client, since)
+        found = {sid: x for sid, x in feed.items() if sid in held}
+        if not reached:
+            floor = oldest or read_at
+            found.update(lookup(client, {sid for sid, v in held.items() if sid not in found and v[1] < (mark or floor)
+                                         and v[1] < floor}))
+        todo = changed_series(held, found, first=mark is None)
+        log(f"fred update: {len(feed):,} series updated at FRED since {since:%Y-%m-%d %H:%M}; {len(todo):,} of ours changed")
+        ld = Loader(conn, client)
+        written, touched = 0, []
+        for sid in todo:
+            before = ld.rows
+            ld.fetch(sid, found[sid], geos[sid])
+            if ld.rows > before:
+                touched.append(sid)
+            written += ld.rows - before
+            ld.progress("update")
+        # every series we hold is now checked as of read_at (app/freshness reads fetched_at)
+        conn.execute("UPDATE fred.loads SET fetched_at = %s WHERE status = 'ok' AND fetched_at < %s", (read_at, read_at))
+        conn.commit()
+        sunday = read_at.weekday() == 6         # nonprofit filings, the other half of the county trend, change on their own
+        if touched or sunday:
+            trend = sunday or any(geos[i]["geo_level"] == "county" and geos[i]["kind"] in ("per_capita_income", "population") for i in touched)
+            summarize(conn, boards=boards, series_ids=touched, trend=trend)
+        set_meta(conn, MARK, read_at.isoformat())
+        conn.commit()
+        if todo:
+            archive_raw()
+        log(f"fred update done: {len(todo):,} series fetched, {len(touched):,} changed, {written:,} observations written, "
+            f"{ld.missing} gone, {client.requests} requests")
+        return 0 if written else 9
+    finally:
+        lock.close()
 
 
 def status(conn) -> None:
@@ -776,7 +901,9 @@ def main(argv=None) -> int:
     r.add_argument("--full", action="store_true", help="refetch every observation, not just the recent years")
     r.add_argument("--retry-missing", action="store_true", help="try series marked missing again")
     r.add_argument("--no-boards", action="store_true")
-    sub.add_parser("refresh", help="new observations for every series (weekly from scripts/nightly.sh), then summarize")
+    for name in ("update", "refresh"):
+        u = sub.add_parser(name, help="only the series FRED changed since the last check (nightly)")
+        u.add_argument("--no-boards", action="store_true")
     sub.add_parser("summarize", help="rebuild the derived tables and the FRED boards")
     sub.add_parser("metadata", help="fill titles and units for series loaded without the key")
     sub.add_parser("status")
@@ -784,7 +911,9 @@ def main(argv=None) -> int:
 
     RAW.mkdir(parents=True, exist_ok=True)
     conn = db.connect()
+    conn.execute("SET lock_timeout = '10s'")
     ensure_schema(conn)
+    conn.autocommit = True          # no transaction stays open while FRED is being asked (2026-12-27)
     if args.command == "status":
         status(conn)
         return 0
@@ -798,7 +927,12 @@ def main(argv=None) -> int:
             return 2
         fill_metadata(conn, Client(key))
         return 0
-    phases = PHASES if args.command == "refresh" else [x for x in args.phases.split(",") if x]
+    if args.command in ("update", "refresh"):
+        if not key:
+            log("no FRED_API_KEY")
+            return 2
+        return update(conn, Client(key), boards=not args.no_boards)
+    phases = [x for x in args.phases.split(",") if x]
     only_kinds = set(args.kinds.split(",")) if getattr(args, "kinds", None) else None
     full = getattr(args, "full", False)
     client = Client(key)

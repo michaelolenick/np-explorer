@@ -54,14 +54,17 @@ def test_orangebook_download_and_deferred(tmp_path, monkeypatch):
 def test_sbir_semantics(tmp_path, monkeypatch):
     from loader import sbir
     monkeypatch.setattr(sbir, "RAW", tmp_path)
+    monkeypatch.setattr(sbir, "published", lambda: "Tue, 01 Dec 2026 10:00:00 GMT")
     monkeypatch.setattr(sbir, "FILE", tmp_path / "award_data_no_abstract.csv")
     _stub(monkeypatch, "deferred")
     assert sbir.download(status=lambda *_: None) is False
-    _stub(monkeypatch, "unchanged")
-    assert sbir.download(status=lambda *_: None) is False
     _stub(monkeypatch, "downloaded", lambda d: d.write_text("x"))
     assert sbir.download(status=lambda *_: None) is True
-    assert (tmp_path / "award_data_no_abstract.stamp").exists()
+    stamp = tmp_path / "award_data_no_abstract.stamp"
+    assert stamp.exists()
+    stamp.write_text(sbir.published())            # the copy here is the published one: not fetched again
+    calls = _stub(monkeypatch, "downloaded", lambda d: d.write_text("y"))
+    assert sbir.download(status=lambda *_: None) is False and not calls
 
 
 def test_fara_and_maib(tmp_path, monkeypatch, capsys):
