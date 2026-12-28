@@ -72,9 +72,9 @@ def still_broken(body: str, since: dt.datetime, checks: list) -> str:
     name = lambda b: (re.match(r"- STUCK[^:]*: Nightly load: ([^:\n]+):", b) or [None, None])[1]      # noqa: E731
     names = [n for n in map(name, blocks) if n]
     fine = set(watch_loads.put_right(names, since)) if names else set()
-    now_bad = {c.key for c in checks if not c.ok}
-    other_ok = not any(k.startswith("load other") for k in now_bad)
-    return "\n".join(b for b in blocks if not (name(b) in fine or (other_ok and re.match(r"- STUCK[^:]*: Nightly loads: other errors", b))))
+    tonight = " ".join(c.detail for c in checks if not c.ok and c.key.startswith("load other"))
+    other = lambda b: re.match(r"- STUCK[^:]*: Nightly loads: other errors: (.{0,40})", b)      # noqa: E731 - an error that did not come back is over
+    return "\n".join(b for b in blocks if not (name(b) in fine or (other(b) and other(b)[1] not in tonight)))
 
 
 def failed_tonight(checks: list, said: list[str]) -> list[str]:

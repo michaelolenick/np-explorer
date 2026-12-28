@@ -51,6 +51,7 @@ def test_other_loads_by_the_register():
     assert h.put_right(["fcc uls"], NIGHT, Conn([{"step": "fcc uls", "checked": ok, "failed": bad}], {})) == {"fcc uls": ok}
     assert h.put_right(["fcc uls"], NIGHT, Conn([{"step": "fcc uls", "checked": bad, "failed": ok}], {})) == {}
     assert h.put_right(["fcc uls"], NIGHT, Conn([], {})) == {}
+    assert h.put_right(["nhtsa"], NIGHT, Conn([{"step": "nhtsa", "checked": None, "failed": bad, "down_tried": ok}], {})) == {"nhtsa": ok}
 
 
 def test_the_site_check_and_the_text_drop_what_was_rerun(tmp_path, monkeypatch):
@@ -68,3 +69,5 @@ def test_the_site_check_and_the_text_drop_what_was_rerun(tmp_path, monkeypatch):
     body = "\n".join(["9 STUCK", "", line.format("device boards"), line.format("sam boards"), other])
     left = d.still_broken(body, NIGHT, list(checks.values()))
     assert "sam boards" in left and "device boards" not in left and "other errors" not in left
+    same = h.Check("load other x", "Nightly loads: other errors", False, "x failed   [data] again", kind="data")
+    assert "other errors" in d.still_broken(body, NIGHT, [same])

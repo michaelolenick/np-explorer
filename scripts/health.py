@@ -478,7 +478,7 @@ def put_right(names, since: dt.datetime, conn=None) -> dict[str, dt.datetime]:
         except Exception as e:  # noqa: BLE001 - cannot tell: the failure stays in the report
             print(f"could not check for reruns: {type(e).__name__}")
             return {}
-    reg = {r["step"]: r for r in conn.execute("SELECT step, checked, failed FROM dataset_updates WHERE step = ANY(%s)", (list(names),)).fetchall()}
+    reg = {r["step"]: r for r in conn.execute("SELECT step, checked, failed, down_tried FROM dataset_updates WHERE step = ANY(%s)", (list(names),)).fetchall()}
     boards, out = board_steps(), {}
     for name in names:
         r = reg.get(name) or {"checked": None, "failed": None}
@@ -487,7 +487,7 @@ def put_right(names, since: dt.datetime, conn=None) -> dict[str, dt.datetime]:
             b = conn.execute("SELECT count(*) AS n, min(refreshed_at) AS oldest FROM board_meta WHERE slug = ANY(%s)", (boards[name],)).fetchone()
             when = b["oldest"] if b["n"] == len(boards[name]) else None
         else:
-            when = r["checked"]
+            when = max(filter(None, (r["checked"], r.get("down_tried"))), default=None)     # a source that is down is not a failure: it has its own line
         if when and when > after:
             out[name] = when
     return out
@@ -537,7 +537,7 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
     for name, bad in named.items():
         claimed.update(bad)
         out.append(Check(f"load {name}", f"Nightly load: {name}", name in again,
-                         f"failed in the nightly run; worked again {again[name].astimezone(CENTRAL):%b %-d %H:%M} Central" if name in again
+                         f"failed in the nightly run; worked again, or found its source down, {again[name].astimezone(CENTRAL):%b %-d %H:%M} Central" if name in again
                          else "; ".join(bad[-3:])[:600], kind="data", urgent=True))
     up = [line for line in run if line.startswith("raw archive upload failed: ")]
     claimed.update(up)
