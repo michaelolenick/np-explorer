@@ -418,11 +418,11 @@ def data_loads(conn, start: datetime, until: datetime) -> dict:
         overdue = [f"the update register could not be read ({type(e).__name__})"]
     try:                                         # owner, 2026-12-27: name what waited, for how long, and what failed twice in a row
         from loader import turn
-        waited, repeats = turn.waits(conn), datasets.repeats(conn)
+        waited, repeats, down = turn.waits(conn), datasets.repeats(conn), datasets.down_lines(conn)
     except Exception as e:  # noqa: BLE001
         conn.rollback()
-        waited, repeats = [], [f"the load queue could not be read ({type(e).__name__})"]
-    return {"safety": safety, "overdue": overdue, "waited": waited, "repeats": repeats, "loads": [dict(r) for r in rows], "errors": [dict(r) for r in errors], "totals_estimated": totals,
+        waited, down, repeats = [], [], [f"the load queue could not be read ({type(e).__name__})"]
+    return {"safety": safety, "overdue": overdue, "waited": waited, "repeats": repeats, "down": down, "loads": [dict(r) for r in rows], "errors": [dict(r) for r in errors], "totals_estimated": totals,
             "suppressed": suppressed,
             "nightly_succeeded": ok, "nightly_last_line": last_line}
 
@@ -977,9 +977,12 @@ def render(m: dict, comp: dict, text: str | None, status: str, notes: list[str])
     late = (m.get("data") or {}).get("overdue") or []
     if late:
         head[1:1] = [f"DATA NOT UP TO DATE ({len(late)}):", *(f"  {x}" for x in late), ""]
+    down = (m.get("data") or {}).get("down") or []
+    if down:                                      # owner, 2026-12-28: an outage at the source is not a failure
+        head += ["", f"SOURCES DOWN ({len(down)}):", *(f"  {x}" for x in down)]
     again = (m.get("data") or {}).get("repeats") or []
     if again:
-        head[1:1] = [f"REPEAT FAILURES ({len(again)}):", *(f"  {x}" for x in again), ""]
+        head[1:1] = [f"REPEAT ({len(again)}):", *(f"  {x}" for x in again), ""]
     safety = (m.get("data") or {}).get("safety")
     if safety:
         head[1:1] = [f"BACKUPS AND SECURITY ({len(safety)}):", *(f"  {x}" for x in safety), ""]

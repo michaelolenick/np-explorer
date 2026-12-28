@@ -28,6 +28,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from loader import db, fetch, rawarchive
+from loader.source import SourceDown
 
 RAW = Path("/bulk/usasub")
 API = "https://api.usaspending.gov/api/v2/"
@@ -170,13 +171,13 @@ def request_window(a: date, b: date, date_type: str = "action_date") -> Path | N
         if s.get("status") == "finished":
             break
         if s.get("status") == "failed":
-            raise RuntimeError(f"download failed: {s.get('message')}")
+            raise SourceDown(f"download failed: {s.get('message')}")
     else:
-        raise RuntimeError("download timed out")
+        raise SourceDown("download timed out")
     try:
         res = fetch.download(j["file_url"], dest, source=SOURCE, name=dest.name, heavy=True, force=True, timeout=3600)
     except fetch.FetchError as e:
-        raise RuntimeError(f"download failed: {e}")
+        raise SourceDown(f"download failed: {e}")
     if res.deferred:
         print(f"usasub: {a}..{b} zip deferred to a later run (quiet hours are far away)")
         return None

@@ -25,6 +25,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from loader import db, fetch, rawarchive
+from loader.source import SourceDown
 
 SOURCE = "sec_bulk"
 BASE = "https://www.sec.gov/files/structureddata/data/"
@@ -44,7 +45,7 @@ def _get(url: str, crawl: bool = True) -> bytes | None:
     if r.status_code == 404:
         return None
     if r.status_code >= 400:
-        raise RuntimeError(f"SEC kept failing: {url} (HTTP {r.status_code})")
+        raise SourceDown(f"SEC kept failing: {url} (HTTP {r.status_code})")
     return r.content
 
 

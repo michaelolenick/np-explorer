@@ -26,6 +26,7 @@ from itertools import islice
 from pathlib import Path
 
 from loader import db, fetch
+from loader.source import SourceDown
 
 DIR = Path("/bulk/gleif")
 API = "https://goldencopy.gleif.org/api/v2/golden-copies/publishes/{}/latest"
@@ -86,7 +87,7 @@ def merge(conn, table: str, cols: list[str], keys: list[str], records, full: boo
     conn.execute("ANALYZE stage")
     have = conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
     if full and n < 0.9 * have:
-        raise RuntimeError(f"gleif: the full file for {table} has {n:,} rows, the table {have:,}: not applied")
+        raise SourceDown(f"gleif: the full file for {table} has {n:,} rows, the table {have:,}: not applied")
     match = " AND ".join(f"s.{k} = t.{k}" for k in keys)
     rest = [c for c in cols if c not in keys]
     note = (lambda sql: f"WITH x AS ({sql} RETURNING t.{keys[0]} AS k), y AS (INSERT INTO {changed_into} SELECT k FROM x) SELECT count(*) FROM x") \
@@ -165,7 +166,7 @@ def apply(conn, kind: str, info: dict, which: str) -> dict | None:
     zpath = DIR / f"{kind}.{which}.csv.zip"
     conn.commit()                                                             # never hold a transaction open while downloading
     # force: never read a copy left on this server from an earlier publish
-    r = fetch.download(url, zpath, source="gleif", heavy=which == "full" and kind == "lei2", status=print, force=True)
+    r = fetch.download(url, zpath, source="gleif", heavy=which == "full" and kind == "lei2", varies=which != "full", status=print, force=True)
     if r.deferred or r.path is None:
         return None
     conn.execute("SET statement_timeout = '30min'")

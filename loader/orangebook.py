@@ -25,6 +25,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from loader import db, fetch
+from loader.source import SourceDown
 
 RAW = Path("/bulk/orangebook")
 URL = "https://www.fda.gov/media/76860/download"
@@ -107,7 +108,7 @@ def _when(stamp: str) -> dt.datetime:
 def published() -> str:
     lm = fetch.head(URL).get("last-modified")
     if not lm:
-        raise RuntimeError("orangebook: the FDA gives no Last-Modified for the data file")
+        raise SourceDown("orangebook: the FDA gives no Last-Modified for the data file")
     return lm
 
 

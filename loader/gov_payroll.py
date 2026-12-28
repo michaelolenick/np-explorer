@@ -48,6 +48,7 @@ from typing import Callable
 
 from app.names import normalize_name
 from loader import db, fetch
+from loader.source import Problems, SourceDown
 
 RAW = Path("/bulk/gov_payroll")     # downloaded files and API pages, per source key (also kept in the raw archive, source "gov_payroll")
 HOURS = 2080
@@ -936,7 +937,7 @@ def update_part(conn, src: Source, part: str, one: Source, status=print) -> int:
                         (sid, part, part[:500])).fetchone()[0]
     conn.commit()
     if not n or n < 0.8 * held:
-        raise RuntimeError(f"the new file has {n:,} rows, {held:,} are loaded; nothing changed")
+        raise SourceDown(f"the new file has {n:,} rows, {held:,} are loaded; nothing changed")
     if not version:
         version = content_hash(conn)
         if version == last:
@@ -951,7 +952,7 @@ def update_part(conn, src: Source, part: str, one: Source, status=print) -> int:
 
 
 def update(keys: list[str] | None = None, status=print) -> int:
-    """Exit code: 0 rows changed, 9 nothing new, 1 a source failed (the others still ran)."""
+    """Exit code: 0 rows changed, 9 nothing new, 75 a source is down, 1 something failed (the others still ran)."""
     global FRESH
     FRESH = True
     lock = db.only_one("gov_payroll")
@@ -965,7 +966,7 @@ def update(keys: list[str] | None = None, status=print) -> int:
     conn.execute("SET lock_timeout = 0")
     conn.execute("SET statement_timeout = '30min'")
     conn.commit()
-    changed, failed = 0, []
+    changed, bad = 0, Problems("gov payroll", status)
     for src in SOURCES:
         if keys and src.key not in keys:
             continue
@@ -977,8 +978,7 @@ def update(keys: list[str] | None = None, status=print) -> int:
                 status(f"{src.key}: download deferred to the quiet hours")
             except Exception as e:  # noqa: BLE001 - one publisher down (503) must not stop the rest
                 conn.rollback()
-                failed.append(src.key)
-                status(f"{src.key}: FAILED {type(e).__name__}: {str(e)[:200]}")
+                bad.add(src.key, e)
     # copy the changed sources into the site's tables (also any left over from a run that stopped)
     done = conn.execute("SELECT coalesce(max(id), 0) FROM unipay.gov_payroll_checks WHERE source_key = '_finish' AND ok").fetchone()[0]
     pending = [r[0] for r in conn.execute("""SELECT DISTINCT source_key FROM unipay.gov_payroll_checks
@@ -991,8 +991,8 @@ def update(keys: list[str] | None = None, status=print) -> int:
         conn.commit()
     conn.close()
     lock.close()
-    status(f"gov_payroll: {changed:,} rows changed, {len(set(failed))} sources failed {sorted(set(failed))}")
-    return 1 if failed else (0 if changed else 9)
+    status(f"gov_payroll: {changed:,} rows changed, {len(bad.down)} sources down, {len(bad.failed)} failed")
+    return bad.code(changed)
 
 
 def main(argv=None) -> int:

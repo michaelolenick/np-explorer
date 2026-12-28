@@ -50,6 +50,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from loader import rawarchive
+from loader.source import SourceDown
 
 STATE_DIR = Path(os.environ.get("FURP_FETCH_DIR", str(Path.home() / ".cache" / "furp-fetch")))
 BIG_MB = float(os.environ.get("FURP_FETCH_BIG_MB", "100"))
@@ -381,8 +382,9 @@ def _offpeak(label: str, size: int | None, status) -> str:
 
 
 def download(url: str, dest, *, source: str, headers=None, force: bool = False, archive: bool = True, name: str | None = None,
-             heavy: bool = False, timeout: int = 600, status=print) -> Result:
-    """Fetch one bulk file to dest if the source has a newer copy than the one we hold; archive it before the caller parses it."""
+             heavy: bool = False, timeout: int = 600, varies: bool = False, status=print) -> Result:
+    """Fetch one bulk file to dest if the source has a newer copy than the one we hold; archive it before the caller parses it.
+    An empty, damaged or suddenly tiny file is refused (SourceDown) and the last good copy stays; varies=True: a change file, any size is normal."""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     # --from-archive: never touch the network
@@ -409,7 +411,7 @@ def download(url: str, dest, *, source: str, headers=None, force: bool = False, 
             cond["If-Modified-Since"] = formatdate(dest.stat().st_mtime, usegmt=True)
     cfg = host_cfg(host)
     if cfg.get("curl"):
-        return _download_curl(url, dest, source, cond, prev, force, archive, name, status)
+        return _download_curl(url, dest, source, cond, prev, force, archive, name, status, varies)
     part = dest.with_name(dest.name + ".part")
     got = None
     for _round in (0, 1):
@@ -452,7 +454,26 @@ def download(url: str, dest, *, source: str, headers=None, force: bool = False, 
         break
     if not got:
         raise FetchError(f"{url}: could not download")
+    refuse_bad(part, got[1], prev, dest, url, varies)
     return _finish(part, dest, got[0], got[1], prev, url, source, got[2], got[3], got[4], status, archive)   # the archive upload happens outside the host lock
+
+
+MIN_SHARE = 0.5          # of the last good copy; no whole-file source has ever gone under 0.8 (checked 2026-12-28)
+
+
+def refuse_bad(part: Path, n: int, prev, dest: Path, url: str, varies: bool = False) -> None:
+    """Owner, 2026-12-28: never put an empty or cut-off file over a good one. FURP_ACCEPT_SMALL=1 takes one that really did shrink."""
+    last = (prev or {}).get("size") or 0
+    bad = None
+    if n == 0:
+        bad = "an empty file"
+    elif dest.suffix.lower() in (".zip", ".csv", ".xlsx", ".txt") and part.open("rb").read(200).lstrip().lower().startswith((b"<!doctype html", b"<html")):
+        bad = "a web page (an error message?)"
+    elif not varies and last >= 100_000 and n < MIN_SHARE * last and os.environ.get("FURP_ACCEPT_SMALL") != "1":
+        bad = f"a file of {n:,} bytes, the last good one had {last:,}"
+    if bad:
+        part.unlink(missing_ok=True)
+        raise SourceDown(f"{urlparse(url).netloc} sent {bad} for {os.path.basename(urlparse(url).path) or dest.name}; the last good copy stays")
 
 
 def _is_current(dest: Path, prev) -> bool:
@@ -498,7 +519,7 @@ def _finish(part: Path, dest: Path, sha: str, n: int, prev, url, source, etag, l
     return Result(dest, "downloaded", url, sha256=sha, etag=etag, last_modified=lm, size=n, archived=rec is not None)
 
 
-def _download_curl(url, dest, source, cond, prev, force, archive, name, status) -> Result:
+def _download_curl(url, dest, source, cond, prev, force, archive, name, status, varies=False) -> Result:
     """Same contract through curl (hosts that refuse python clients). Takes the host lock for the whole transfer."""
     host = urlparse(url).netloc.lower()
     part = dest.with_name(dest.name + ".part")
@@ -527,6 +548,7 @@ def _download_curl(url, dest, source, cond, prev, force, archive, name, status) 
     if out.returncode != 0 or not code.startswith("2"):
         part.unlink(missing_ok=True)
         raise FetchError(f"{url}: curl exit {out.returncode}, HTTP {code} {out.stderr.strip()[:200]}")
+    refuse_bad(part, part.stat().st_size, prev, dest, url, varies)
     sha = rawarchive.sha256_file(part)
     fname = name or _filename(url, heads, dest)
     return _finish(part, dest, sha, part.stat().st_size, prev, url, source, heads.get("etag", ""), heads.get("last-modified", ""), fname,

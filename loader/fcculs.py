@@ -146,7 +146,7 @@ def read_zip(g, path):
 def fetch_file(url, name, status=print, archive=True):
     # force: the name is reused every week and dev and prod share the fetch history, so never trust a local copy
     (RAW / "daily").mkdir(parents=True, exist_ok=True)
-    r = fetch.download(url, RAW / name, source="fcculs", force=True, archive=archive, heavy=not name.startswith("daily/"), status=status)
+    r = fetch.download(url, RAW / name, source="fcculs", force=True, archive=archive, heavy=not name.startswith("daily/"), varies=name.startswith("daily/"), status=status)
     if r.deferred or r.path is None:
         raise RuntimeError(f"fcc: {url} not downloaded ({r.status})")
     return r.path

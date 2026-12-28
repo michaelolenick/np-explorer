@@ -25,6 +25,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from loader import db, fetch
+from loader.source import SourceDown
 
 DIR = Path("/bulk/echo")
 BASE = "https://echo.epa.gov/files/echodownloads/"
@@ -128,7 +129,7 @@ def published() -> dict:
     for z in ZIPS:
         h = fetch.head(BASE + z + ".zip")
         if not h.get("last-modified") or int(h.get("content-length") or 0) < 1000:
-            raise RuntimeError(f"epa: {z}.zip: EPA gives no date or an empty file")
+            raise SourceDown(f"epa: {z}.zip: EPA gives no date or an empty file")
         out[z] = (h["last-modified"], int(h["content-length"]))
     return out
 
@@ -238,7 +239,7 @@ def apply_table(conn, table: str) -> int:
         return n
     now, held = (conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in (src, live))
     if not now or now < 0.9 * held:
-        raise RuntimeError(f"epa.{table}: the new file has {now:,} rows, {held:,} are loaded; nothing changed")
+        raise SourceDown(f"epa.{table}: the new file has {now:,} rows, {held:,} are loaded; nothing changed")
     gone, put = sync(conn, live, src, key)
     print(f"{table}: {now:,} rows, {put:,} written, {gone:,} removed or replaced", flush=True)
     return gone + put

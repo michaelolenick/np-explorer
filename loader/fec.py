@@ -25,6 +25,7 @@ from pathlib import Path
 
 from app.names import normalize_name
 from loader import db, fetch
+from loader.source import SourceDown
 
 BASE = "https://www.fec.gov/files/bulk-downloads"
 RAW = Path("/data/raw/fec")
@@ -199,7 +200,7 @@ def merge_indiv(conn, cycle: int, path: Path, status=print) -> tuple[int, int, i
         flush(chunk)
     gone = held[~seen]
     if len(held) and len(gone) > 0.05 * len(held):       # a cut-off file must not empty the table
-        raise RuntimeError(f"fec {cycle}: the file lacks {len(gone):,} of the {len(held):,} rows loaded; nothing removed")
+        raise SourceDown(f"fec {cycle}: the file lacks {len(gone):,} of the {len(held):,} rows loaded; nothing removed")
     for i in range(0, len(gone), 50_000):
         conn.execute(f"DELETE FROM {part} WHERE cycle = %s AND sub_id = ANY(%s)", (cycle, gone[i:i + 50_000].tolist()))
         conn.commit()

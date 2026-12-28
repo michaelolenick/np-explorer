@@ -127,7 +127,7 @@ def changed_docs(held: dict, get=None) -> list[dict]:
     while True:
         d = get(f"{API}search.json?filter_organisations={ORG}&count=100&start={start}&order=-public_timestamp")
         if "results" not in d:
-            raise RuntimeError("GOV.UK search did not answer")
+            raise SourceDown("GOV.UK search did not answer")
         rs = d["results"]
         older = True
         for r in rs:
@@ -262,6 +262,7 @@ import threading                                           # noqa: E402
 from concurrent.futures import ThreadPoolExecutor, as_completed   # noqa: E402
 
 from loader import ntee                                    # noqa: E402
+from loader.source import SourceDown
 
 MODEL = os.environ.get("MAIB_MODEL", "claude-haiku-5-5")
 HARD_STOP = float(os.environ.get("MAIB_HARD_STOP", "30"))

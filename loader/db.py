@@ -5,6 +5,7 @@ from __future__ import annotations
 import psycopg
 
 from app.config import DATABASE_URL
+from loader.source import SourceDown
 
 
 def connect(autocommit: bool = False) -> psycopg.Connection:
@@ -66,6 +67,8 @@ def merge_table(conn: psycopg.Connection, name: str, key: str) -> tuple[int, int
     cols = columns(f"{name}_new")
     rest = [c for c in cols if c not in keys]
     match = " AND ".join(f"n.{k} = t.{k}" for k in keys)
+    if conn.execute(f"SELECT NOT EXISTS (SELECT 1 FROM {name}_new) AND EXISTS (SELECT 1 FROM {name})").fetchone()[0]:
+        raise RuntimeError(f"{name}: the new table is empty; the rows held stay")              # owner, 2026-12-28
     conn.execute(f"ANALYZE {name}_new")
     gone = conn.execute(f"DELETE FROM {name} t WHERE NOT EXISTS (SELECT 1 FROM {name}_new n WHERE {match})").rowcount
     put = conn.execute(f"""
@@ -88,7 +91,7 @@ def write_differences(conn, table: str, cols: list[str], rows, ignore: tuple[str
         copy_rows(cur, "wd_now", cols, rows)
     now, held = (conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("wd_now", table))
     if not now or now < least * held:
-        raise RuntimeError(f"{table}: the new file has {now:,} rows, {held:,} are loaded; nothing changed")
+        raise SourceDown(f"{table}: the new file has {now:,} rows, {held:,} are loaded; nothing changed")
     key = f"md5(ROW({', '.join(x for x in cols if x not in ignore)})::text)"
     numbered = f"SELECT ctid AS row_id, {key} AS h, row_number() OVER (PARTITION BY {key}) AS k FROM "
     conn.execute(f"CREATE TEMP TABLE wd_old_keys AS {numbered}{table}")
@@ -143,6 +146,8 @@ def swap_table(conn: psycopg.Connection, name: str) -> None:
     otherwise `name`_new is renamed (with its indexes)."""
     exists = conn.execute("SELECT to_regclass(%s) IS NOT NULL", (name,)).fetchone()[0]
     if exists:
+        if conn.execute(f"SELECT NOT EXISTS (SELECT 1 FROM {name}_new) AND EXISTS (SELECT 1 FROM {name})").fetchone()[0]:
+            raise RuntimeError(f"{name}: the new table is empty; the rows held stay")          # owner, 2026-12-28
         # Columns the new build added are added to the live table first; rows are copied by column name, so a
         # column added in the middle of the new table doesn't shift the rest (2026-10-22).
         cols = conn.execute("""SELECT a.attname, format_type(a.atttypid, a.atttypmod) FROM pg_attribute a

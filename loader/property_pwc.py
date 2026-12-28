@@ -17,6 +17,7 @@ from pathlib import Path
 from loader import db
 from loader import fetch as polite   # this module has its own fetch(client, after), so the helper is imported under another name
 from loader.property_common import DDL, kind_of, norm
+from loader.source import SourceDown
 
 BASE = "https://gisweb.pwcva.gov/arcgis/rest/services/OpenData/OpenData/MapServer/0"
 PAGES = Path("/bulk/property/pwc/pages")
@@ -38,7 +39,7 @@ def fetch(client, after):
         r.raise_for_status()
         feats = r.json()["features"]
     except Exception as e:  # noqa: BLE001
-        raise RuntimeError(f"PWC fetch failed: {e}")
+        raise SourceDown(f"PWC fetch failed: {e}")
     f.write_bytes(json.dumps(feats).encode())
     return feats
 

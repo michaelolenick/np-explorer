@@ -104,11 +104,11 @@ def fec() -> None:
     """Reload every cycle the FEC has posted a newer file for, then relink every cycle loaded since the last link
     build (or all of them, the first time) and rebuild the summary tables and boards."""
     from loader import fec, fec_links
+    problem = None
     try:
         fec.refresh(status=log)
-    except Exception as e:                        # noqa: BLE001 - relink whatever did load; retried tomorrow
-        FAILED.append("campaign finance")
-        log(f"fec refresh failed: {e}")
+    except Exception as e:                        # noqa: BLE001 - relink whatever did load; retried later
+        problem = e
     else:
         mark("fec-checked")
     built = marked_at("fec-links")
@@ -117,11 +117,15 @@ def fec() -> None:
                                                AND finished > %s ORDER BY 1""",
                                             (built or dt.datetime.min.replace(tzinfo=dt.timezone.utc),)).fetchall()]
     if built and not newer:
+        if problem:
+            raise problem                         # step() says whether the FEC was down or we failed
         return
     fec_links.build_all(status=log, cycles=newer if built else None)
     analyze("fec_person_links", "fec_committee_totals", "fec_donor_totals", "fec_org_committees")
     refresh_group("politics")
     mark("fec-links")
+    if problem:
+        raise problem
 
 
 def start_lobbying_crawl() -> None:
@@ -151,6 +155,7 @@ def lobbying() -> None:
 
 
 FAILED: list[str] = []
+RETRY = "--retry" in sys.argv
 
 
 def step(name: str, fn, *args, **kw):
@@ -160,14 +165,19 @@ def step(name: str, fn, *args, **kw):
     try:
         out = fn(*args, **kw)
     except Exception as e:                        # noqa: BLE001
-        FAILED.append(name)
-        why = f"{type(e).__name__}: {str(e).splitlines()[0][:300] if str(e) else ''}"
-        log(f"{name} failed: {why}")
+        from loader import source
+        if source.is_down(e):                     # not a failure (owner, 2026-12-28): the data stays, `offhours.py --retry` tries again
+            out, why = source.EXIT, source.words(e)
+            log(f"{name}: source down, data unchanged, will retry: {why}")
+        else:
+            FAILED.append(name)
+            why = f"{type(e).__name__}: {str(e).splitlines()[0][:300] if str(e) else ''}"
+            log(f"{name} failed: {why}")
     try:                                          # the update register (loader/datasets.py)
         from loader import datasets
         with db.connect() as conn:
             if out != 3:                          # 3 = another run is on it; 9 = checked, nothing new
-                datasets.record(conn, name, 1 if len(FAILED) > before else 9 if out == 9 else 0, why)
+                datasets.record(conn, name, 1 if len(FAILED) > before else out if out in (9, 75) else 0, why, RETRY)
     except Exception as e:                        # noqa: BLE001
         log(f"update register: {type(e).__name__}")
     return out
@@ -180,8 +190,21 @@ def recalls() -> None:
     mark("recalls-checked")
 
 
+def retry() -> int:
+    """Every three hours (deploy/cron/np-source-retry): only the loads of this script whose source was down, for a day."""
+    from loader import datasets
+    with db.connect() as conn:
+        due = {s for s, _, _, now in datasets.down(conn) if now}
+    for name, fn in (("food recalls", recalls), ("campaign finance", fec), ("lobbying", lobbying), ("federal awards", usaspending)):
+        if name in due:
+            log(f"{name}: trying the source again")
+            step(name, fn)
+    return 1 if FAILED else 0
+
+
 def main() -> int:
-    step("lobbying crawl", start_lobbying_crawl)  # any time of day
+    if not RETRY:
+        step("lobbying crawl", start_lobbying_crawl)  # any time of day
     # One run at a time: if last night's run is still going, this one leaves it to finish. Held until exit; the
     # lobbying crawl started above does not inherit it.
     lock = open(LOCK_FILE, "w")
@@ -190,6 +213,8 @@ def main() -> int:
     except BlockingIOError:
         log(f"an earlier off-hours run is still going (lock held on {LOCK_FILE}); exiting")
         return 0
+    if RETRY:
+        return retry()
     log("off-hours loads: start")
     # Recipient pages (app/fedspend.recipient) need this index; built once, off-hours (60 GB table).
     def uei_index() -> None:

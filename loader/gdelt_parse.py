@@ -43,6 +43,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from loader import fetch as polite
+from loader.source import SourceDown
 
 BASE = "http://data.gdeltproject.org/gdeltv2/"
 FIRST_DAY = dt.date(2015, 2, 18)
@@ -184,7 +185,7 @@ def fetch(url: str, tries: int = 4) -> bytes | None:
         except Exception as e:  # noqa: BLE001
             last = e
         time.sleep(2 * (k + 1))
-    raise RuntimeError(f"download failed: {url}: {last}")
+    raise SourceDown(f"download failed: {url}: {last}")
 
 
 def day_stamps(day: dt.date):

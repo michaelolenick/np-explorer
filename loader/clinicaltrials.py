@@ -28,6 +28,7 @@ import urllib.parse
 from pathlib import Path
 
 from loader import db, fetch
+from loader.source import SourceDown
 
 RAW = Path("/bulk/clinicaltrials")
 PAGES = RAW / "pages"
@@ -443,7 +444,7 @@ def update(status=print, force=False) -> int:
                 if len(have | got) != total and (not last or dt.datetime.now(dt.timezone.utc) - last[3] > dt.timedelta(days=RECONCILE_DAYS)):
                     ids = all_ids()
                     if len(ids) < total * 0.999:
-                        raise RuntimeError(f"clinicaltrials: ID list short ({len(ids):,} of {total:,}), nothing removed")
+                        raise SourceDown(f"clinicaltrials: ID list short ({len(ids):,} of {total:,}), nothing removed")
                     gone = sorted(have - ids - got)
                     if len(gone) > max(500, total // 100):
                         raise RuntimeError(f"clinicaltrials: {len(gone):,} studies would be removed, stopping")

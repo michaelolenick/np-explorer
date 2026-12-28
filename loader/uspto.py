@@ -41,6 +41,7 @@ import time
 from pathlib import Path
 
 from loader import db, fetch
+from loader.source import Problems, SourceDown
 
 API = "https://api.uspto.gov/api/v1/datasets/products"
 DATA = Path(os.environ.get("USPTO_DATA", Path.home() / "data" / "uspto"))
@@ -224,7 +225,7 @@ def download(product: str, name: str, force: bool = False) -> Path | None:
     except fetch.FetchError as e:
         if "HTTP 429" in str(e) or "gave up" in str(e):
             raise QuotaStop(f"download {product}/{name}: still rate-limited after backoff") from None
-        raise RuntimeError(f"download failed: {product}/{name}: {e}") from None
+        raise SourceDown(f"download failed: {product}/{name}: {e}") from None
     if r.deferred:
         log(f"uspto {product}/{name}: deferred to a later run (quiet hours are far away)")
         return None
@@ -235,7 +236,7 @@ def download(product: str, name: str, force: bool = False) -> Path | None:
     out.unlink(missing_ok=True)             # an error page or a damaged file, not the data
     if b"quota" in head:
         raise QuotaStop(f"download {product}/{name}: quota")
-    raise RuntimeError(f"download failed: {product}/{name}")
+    raise SourceDown(f"download failed: {product}/{name}")
 
 
 def usage() -> dict:
@@ -528,7 +529,7 @@ def daily(status=log) -> None:
         status("uspto daily: already running")
         return
     ensure_dirs()
-    since, got, failed = dt.datetime.now(dt.timezone.utc), {}, []
+    since, got, bad = dt.datetime.now(dt.timezone.utc), {}, Problems("uspto", status)
     for what, fn in (("trademark XML", trademarks_xml.refresh), ("patent XML", patents_xml.refresh)):
         try:
             got.update({f"{what} {k}": v for k, v in fn(status=status).items() if isinstance(v, dict)})
@@ -538,13 +539,12 @@ def daily(status=log) -> None:
             status_line(f"daily files stopped: {e}", event="LIMIT HIT")
             raise SystemExit(1)
         except Exception as e:  # noqa: BLE001 - one product failing doesn't stop the other
-            status(f"uspto {what} failed: {type(e).__name__}: {str(e)[:200]}")
-            failed.append(what)
+            bad.add(what, e)
     if any(v.get("files") for v in got.values()):
         ip_firms.derive("daily xml", patents_where=f"p.loaded >= '{since}'", marks_where=f"m.loaded >= '{since}'", status=status)
         boards(status=status)
-    if failed:
-        raise SystemExit(1)
+    if bad:
+        raise SystemExit(bad.code(got))
     status_line("daily files done: " + ", ".join(f"{k} {v['files']} files" for k, v in got.items() if "files" in v))
 
 
@@ -555,7 +555,7 @@ def refresh(status=log) -> None:
     has a newer release than the one loaded, then rebuild links and the patent and trademark boards."""
     from loader import patents, trademarks
     ensure_dirs()
-    changed, failed = False, []
+    changed, bad = False, Problems("uspto", status)
     for product, files, loader_fn in (("PVGPATDIS", patents.PV_FILES, patents.load_patents),
                                       ("ECORSEXC", patents.ASSIGN_FILES, patents.load_assignments),
                                       ("TRCFECO2", trademarks.CASE_FILES, trademarks.load_marks),
@@ -576,8 +576,7 @@ def refresh(status=log) -> None:
             schedule_resume(7, str(e))
             return
         except Exception as e:  # noqa: BLE001 - one product failing doesn't stop the rest
-            status(f"uspto {product} failed: {type(e).__name__}: {str(e)[:200]}")
-            failed.append(product)
+            bad.add(product, e)
     if changed:
         start_ticker("weekly refresh: summaries, indexes, links, boards")
         patents.summaries(status=status)
@@ -591,9 +590,9 @@ def refresh(status=log) -> None:
         ip_firms.haiku_check(status=status)           # only names not checked before
     else:                                             # the marks the daily files brought in this week
         trademarks.links(status=status)
-    if failed:          # not "done": nightly.sh logs "uspto refresh failed" and the site check sees it
-        status_line(f"weekly refresh: {len(failed)} of 4 products failed ({', '.join(failed)})", event="ERROR")
-        raise SystemExit(1)
+    if bad:             # not "done": nightly.sh logs it and the report names it
+        status_line(f"weekly refresh: not read: {', '.join([*bad.failed, *bad.down])}", event="ERROR")
+        raise SystemExit(bad.code(changed))
     status_line("weekly refresh done" + ("" if changed else ": no new USPTO releases"))
 
 

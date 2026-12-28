@@ -503,7 +503,7 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
     # Errors no load claims (a traceback with no "... failed" line): reported, not retried.
     # A loader's own progress/summary line ({"built": 0, "cached": 25, "failed": 0}) is a count, not an error: "failed": 0 is a pass,
     # and "built: 0, cached: all" means nothing was new (owner, 2026-11-28: the major-companies preload tripped this every night).
-    other = [line for line in run if re.search(r"\bfailed\b|^Traceback|Error:", line) and line not in claimed
+    other = [line for line in run if re.search(r"\bfailed\b|^Traceback|Error:", line) and line not in claimed and "source down" not in line
              and "render_static failed" not in line and "backing off before retry" not in line and not COUNT_LINE.match(line)]
     # counted by the error itself, so a different error the next night is night 1, not "night 6"
     which = " " + re.sub(r"[\W\d]+", " ", other[-1])[:60].strip() if other else ""

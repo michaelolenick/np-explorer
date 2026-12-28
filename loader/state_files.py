@@ -33,6 +33,7 @@ from loader import fetch as polite   # this module has its own fetch(src) comman
 from loader import rawarchive
 from loader.uspto import STATES
 from loader.virginia_registry import clean
+from loader.source import SourceDown
 
 ROOT = Path("/bulk/registry")
 csv.field_size_limit(1 << 30)
@@ -136,7 +137,7 @@ def path(src: str) -> Path:
     return ROOT / src / SOURCES[src][0]
 
 
-class DownloadFailed(RuntimeError):
+class DownloadFailed(SourceDown):
     """A state file could not be downloaded; the message carries curl's exit code and the HTTP status."""
 
 
@@ -219,11 +220,11 @@ def update(src: str, status=print) -> int:
         if src not in BY_HAND or dt.date.today().weekday() == 6:
             fetch(src, status)
     except DownloadFailed as e:
-        # A file the owner dropped in /bulk/registry/<state>/ still loads (if newer); otherwise this state is skipped.
+        # A file the owner dropped in /bulk/registry/<state>/ still loads (if newer); otherwise the state is down.
         if src in BY_HAND:
             status(f"{src}: the state's site still turns away automatic downloads; only a file placed in {path(src).parent} is loaded")
         else:
-            status(f"business registry {src}: {e}; skipped unless a newer file is on disk")
+            raise
     p = path(src)
     if not p.exists():
         return 0

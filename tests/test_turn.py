@@ -87,9 +87,10 @@ def test_the_report_lines():
     from loader import datasets
     waited = turn.waits(Rows([("fcc boards", dt.timedelta(minutes=64), False), ("sam boards", dt.timedelta(minutes=12), True)]))
     assert waited == ["fcc boards: waited 1 h 4 min, then ran", "sam boards: still waiting, 12 min so far"]
-    assert datasets.repeats(Rows([("nhtsa", 2, "HTTP 503")])) == ["nhtsa: failed 2 times in a row: HTTP 503"]
+    assert datasets.repeats(type("C", (), {"execute": lambda s, q, a=None: Rows([] if "downs" in q else [("nhtsa", 2, "HTTP 503")])})()) == [
+        "nhtsa: failed 2 times in a row: HTTP 503"]
     src = Path(report.__file__).read_text()
-    assert "LOADS THAT WAITED THEIR TURN" in src and "REPEAT FAILURES" in src
+    assert "LOADS THAT WAITED THEIR TURN" in src and "REPEAT (" in src
 
 
 def test_no_loader_lock_is_taken_outside_the_queue():

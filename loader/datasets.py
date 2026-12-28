@@ -2,23 +2,29 @@
 job last succeeded (owner, 2026-12-27: "keep every FURP dataset up to date with small incremental updates").
 
 A job's success is recorded by the job runner itself (scripts/nightly.sh src, scripts/offhours.py step), not inferred from its log: exit 0 = new
-data loaded, 9 = checked, nothing new, anything else = failed. A dataset is overdue when its last success is older than its schedule allows, or when
+data loaded, 9 = checked, nothing new, 75 = the source is down and nothing changed (loader/source.py), anything else = failed. A dataset is overdue when its last success is older than its schedule allows, or when
 its newest record is older than the source's own pace allows (patents once sat two months behind a job that "succeeded" every week).
 app/report.py names every overdue dataset in the 8:11 report; scripts/stale_watch.py emails about old records.
 
   python -m loader.datasets                       the whole register, as a table
   python -m loader.datasets overdue               only what is late
-  python -m loader.datasets record NAME RC [WHY]  what the job runner calls
+  python -m loader.datasets record NAME RC [WHY]  what the job runner calls (NP_RETRY=1: a retry, not another night)
+  python -m loader.datasets down                  the steps whose source is down and is to be tried again now
 """
 from __future__ import annotations
 
 import datetime as dt
+import os
 import sys
 from typing import NamedTuple
 
-from loader import db
+from loader import db, source
 
-DDL = """CREATE TABLE IF NOT EXISTS dataset_updates (step text PRIMARY KEY, checked timestamptz, changed timestamptz, failed timestamptz, error text, fails int NOT NULL DEFAULT 0)"""
+DDL = """CREATE TABLE IF NOT EXISTS dataset_updates (step text PRIMARY KEY, checked timestamptz, changed timestamptz, failed timestamptz, error text, fails int NOT NULL DEFAULT 0);
+ALTER TABLE dataset_updates ADD COLUMN IF NOT EXISTS down_since timestamptz, ADD COLUMN IF NOT EXISTS down_at timestamptz,
+    ADD COLUMN IF NOT EXISTS down_tried timestamptz, ADD COLUMN IF NOT EXISTS downs int NOT NULL DEFAULT 0"""
+RETRY_HOURS = 24                                  # how long an outage is tried again after the night that found it
+NO_RETRY = {"fsis recalls"}                       # one request a night, agreed with FSIS
 DAILY, WEEKLY, MONTHLY = 2, 9, 35                 # days since the last success before it is late
 
 
@@ -117,8 +123,16 @@ FIXED = [("German companies", "OffeneRegister.de, a 2017 to 2019 snapshot the so
          ("Court dockets", "loaded as files arrive, every 10 minutes")]
 
 
-def record(conn, step: str, rc: int, why: str = "") -> None:
+def record(conn, step: str, rc: int, why: str = "", retry: bool = False) -> None:
     db.setup(conn, DDL)
+    if rc == source.EXIT:                         # nights are counted, not tries: only two nights in a row make it a REPEAT
+        conn.execute("""INSERT INTO dataset_updates (step, down_since, down_at, down_tried, downs, error) VALUES (%(s)s, now(), now(), now(), 1, %(w)s)
+                        ON CONFLICT (step) DO UPDATE SET down_since = coalesce(dataset_updates.down_since, now()), down_tried = now(), error = excluded.error, fails = 0,
+                        downs = dataset_updates.downs + CASE WHEN dataset_updates.downs = 0 OR (NOT %(r)s AND dataset_updates.down_at < now() - interval '12 hours') THEN 1 ELSE 0 END,
+                        down_at = CASE WHEN dataset_updates.downs = 0 OR NOT %(r)s THEN now() ELSE dataset_updates.down_at END""", {"s": step, "w": why[:300], "r": retry})
+        conn.commit()
+        return
+    conn.execute("UPDATE dataset_updates SET down_since = NULL, down_at = NULL, down_tried = NULL, downs = 0 WHERE step = %s AND downs > 0", (step,))
     if rc in (0, 9):
         conn.execute("""INSERT INTO dataset_updates (step, checked, changed) VALUES (%s, now(), CASE WHEN %s THEN now() END) ON CONFLICT (step) DO UPDATE SET
                         checked = now(), changed = coalesce(excluded.changed, dataset_updates.changed), error = NULL, fails = 0""", (step, rc == 0))
@@ -174,17 +188,32 @@ def overdue(conn, now: dt.datetime | None = None) -> list[str]:
     return [f"{r['name']}: {r['late']}" for r in state(conn, now) if r["late"]]
 
 
+def down(conn) -> list[tuple[str, int, str, bool]]:
+    """(step, nights in a row, why, still to be tried again now) for every source that is down."""
+    rows = conn.execute("""SELECT step, downs, coalesce(error, ''), down_at > now() - make_interval(hours => %s) AND down_tried < now() - interval '2 hours'
+                           FROM dataset_updates WHERE downs > 0 ORDER BY step""", (RETRY_HOURS,)).fetchall()
+    return [tuple(r.values()) if isinstance(r, dict) else tuple(r) for r in rows]
+
+
+def down_lines(conn) -> list[str]:
+    """The first night of each outage, for the 8:11 report; from the second on it is a repeat."""
+    return [f"{s}: source down, data unchanged, will retry ({why})" for s, n, why, _ in down(conn) if n < 2]
+
+
 def repeats(conn) -> list[str]:
     """Every load that failed two or more nights in a row (tries of the same night count once)."""
     rows = conn.execute("SELECT step, fails, error FROM dataset_updates WHERE fails >= 2 ORDER BY fails DESC, step").fetchall()
-    return [f"{s}: failed {n} times in a row: {e}" for s, n, e in (tuple(r.values()) if isinstance(r, dict) else r for r in rows)]
+    return [f"{s}: source down {n} nights in a row, data unchanged, still retrying ({why})" for s, n, why, _ in down(conn) if n >= 2] + \
+           [f"{s}: failed {n} times in a row: {e}" for s, n, e in (tuple(r.values()) if isinstance(r, dict) else r for r in rows)]
 
 
 def main() -> int:
     a = sys.argv[1:]
     with db.connect() as conn:
         if a[:1] == ["record"]:
-            record(conn, a[1], int(a[2]), " ".join(a[3:]))
+            record(conn, a[1], int(a[2]), " ".join(a[3:]), os.environ.get("NP_RETRY") == "1")
+        elif a[:1] == ["down"]:
+            print("\n".join(s for s, _, _, now in down(conn) if now and s not in NO_RETRY))
         elif a[:1] == ["overdue"]:
             print("\n".join(overdue(conn)) or "every dataset is on schedule")
         else:

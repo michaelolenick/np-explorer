@@ -26,6 +26,7 @@ import backup as B  # noqa: E402
 SUB = "e013c0a8-28c9-4add-bad0-c6cb5a38f295"
 GROUP = f"/subscriptions/{SUB}/resourceGroups/furp-restore-test/providers/Microsoft.DBforPostgreSQL/flexibleServers"
 SKU, STORAGE = "Standard_E16ds_v4", 2048
+ALIKE = 0.9               # app/boards.py LOOKALIKE_SIMILARITY, as loader/boards.py sets it: without it one board ran for seven hours
 FAST = "-c statement_timeout=0 -c lock_timeout=0 -c synchronous_commit=off -c maintenance_work_mem=2GB -c max_parallel_maintenance_workers=4 -c check_function_bodies=off"
 
 
@@ -150,7 +151,7 @@ def load(env: dict, m: dict, box) -> dict:
     left = views
     while left:                                  # a leaderboard built on another waits for the next round
         with cf.ThreadPoolExecutor(4) as pool:
-            res = list(pool.map(lambda v: (v, psql(env, f"REFRESH MATERIALIZED VIEW {v};", stop=False)[1]), left))
+            res = list(pool.map(lambda v: (v, psql(env, f"SET pg_trgm.similarity_threshold = {ALIKE}; REFRESH MATERIALIZED VIEW {v};", stop=False)[1]), left))
         now = [v for v, e in res if e]
         if len(now) == len(left):
             out["errors"] += [f"{v}: {e[0][:200]}" for v, e in res if e]

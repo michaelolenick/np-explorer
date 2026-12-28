@@ -30,6 +30,7 @@ import zipfile
 from pathlib import Path
 
 from loader import db
+from loader.source import SourceDown
 
 TIGER = Path(os.environ.get("TIGER_DIR", "/bulk/tiger"))   # the 1 TiB data disk
 GAZ = TIGER / "gazetteer" / "2026"
@@ -251,7 +252,7 @@ def update(status=print) -> int:
     held = int(last[0].split("|")[0]) if last else YEAR
     version = version_of(held + 1) or version_of(held)
     if not version:
-        raise RuntimeError("geo: Census did not answer for the loaded year")
+        raise SourceDown("geo: Census did not answer for the loaded year")
     changed = 0
     if last and version != last[0]:
         y = int(version.split("|")[0])

@@ -27,6 +27,7 @@ import sys
 from datetime import date, datetime, timedelta
 
 from loader import db, fetch
+from loader.source import SourceDown
 
 URL = "https://elibrary.ferc.gov/eLibrarywebapi/api/Search/AdvancedSearch"
 START = date(2012, 1, 1)
@@ -82,7 +83,7 @@ def call(start: str, end: str, per: int, page: int) -> dict:
         r.raise_for_status()
         return r.json()
     except Exception as e:  # network or 5xx after the retries
-        raise RuntimeError(f"FERC request failed for {start}: {e}")
+        raise SourceDown(f"FERC request failed for {start}: {e}")
 
 
 def day_hits(day: date) -> list[dict]:

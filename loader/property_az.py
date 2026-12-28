@@ -18,6 +18,7 @@ from pathlib import Path
 
 from loader import db, fetch
 from loader.property_common import DDL, kind_of, norm
+from loader.source import SourceDown
 
 ITEM = "f3484c72a938497286adc4e5de7e9963"
 URL = f"https://www.arcgis.com/sharing/rest/content/items/{ITEM}/data"
@@ -112,7 +113,7 @@ def write(conn, fh) -> int:
         n = db.copy_rows(cur, "_tr", COLS, rows(fh))
     held = conn.execute("SELECT count(*) FROM property.transfers WHERE source = %s", (SOURCE,)).fetchone()[0]
     if not n:
-        raise RuntimeError("property_az: the file is empty")
+        raise SourceDown("property_az: the file is empty")
     conn.execute(f"CREATE TEMP TABLE _tn AS SELECT DISTINCT ON (source, parcel_id, deed_no, sale_date) {cols} FROM _tr")
     conn.execute("CREATE INDEX ON _tn (county, parcel_id)")
     conn.execute("ANALYZE _tn")

@@ -44,6 +44,7 @@ from pathlib import Path
 from loader import db, fetch, rawarchive
 from loader.recalls import core
 from loader.sec_bulk import filing_url
+from loader.source import SourceDown
 
 SOURCE = "s1"
 INDEX = "https://www.sec.gov/Archives/edgar/full-index/{year}/QTR{q}/master.gz"
@@ -102,7 +103,7 @@ def _get(url: str, dest: Path | None = None, heavy: bool = False, status=print) 
     if r.status_code == 404:
         return None
     if r.status_code >= 400:
-        raise RuntimeError(f"SEC kept failing: {url} (HTTP {r.status_code})")
+        raise SourceDown(f"SEC kept failing: {url} (HTTP {r.status_code})")
     return r.content
 
 

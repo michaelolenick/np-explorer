@@ -20,6 +20,7 @@ import time
 from datetime import date
 
 from loader import db, fetch
+from loader.source import SourceDown
 
 API = "https://lda.gov/api/v1/filings/"
 FIRST_YEAR = 1999
@@ -79,13 +80,13 @@ def _get(url: str, status=print) -> dict:
         try:
             r = fetch.get(url, headers=headers, timeout=60, crawl=False)
         except fetch.FetchError as e:
-            raise RuntimeError(f"LDA API kept failing: {url} ({e})") from None
+            raise SourceDown(f"LDA API kept failing: {url} ({e})") from None
         except OSError:
             time.sleep(30 * (attempt + 1))
             continue
         r.raise_for_status()
         return r.json()
-    raise RuntimeError(f"LDA API kept failing: {url}")
+    raise SourceDown(f"LDA API kept failing: {url}")
 
 
 def crawl(years: list[int] | None = None, status=print, max_hours: float | None = None,

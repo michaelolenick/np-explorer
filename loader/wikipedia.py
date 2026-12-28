@@ -38,6 +38,7 @@ from urllib.parse import quote, urlencode, urlparse
 from app.names import normalize_name, normalize_org
 from loader import db
 from loader.recalls import core as org_core
+from loader.source import SourceDown
 
 EXTRACT = os.environ.get("WIKI_EXTRACT", "/bulk/wikipedia/extract")
 DUMP_DATE = os.environ.get("WIKI_DUMP_DATE", "2026-11-11")
@@ -1111,7 +1112,7 @@ def update(plan: bool = False, get=None) -> int:
         seen.update(_api_pages(titles[i:i + TITLES_PER_ASK], "ids|timestamp", get))
     seen = {t: v for t, v in seen.items() if t in held}
     if len(seen) < 0.8 * len(titles):
-        raise RuntimeError(f"update: the API answered for {len(seen):,} of {len(titles):,} pages; nothing changed")
+        raise SourceDown(f"update: the API answered for {len(seen):,} of {len(titles):,} pages; nothing changed")
     todo = changed_pages(held, seen)
     same = [t for t in seen if t not in set(todo) and held[t][1] != seen[t][0]]
     with conn.cursor() as cur:

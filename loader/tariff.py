@@ -34,6 +34,7 @@ from pathlib import Path
 from app import config  # noqa: F401  (reads .env)
 from loader import db, fetch, rawarchive
 from loader.recalls import core
+from loader.source import Problems, SourceDown
 
 RAW = Path("/bulk/tariff")
 
@@ -233,7 +234,7 @@ def current(conn, status=print, verified: tuple[Path, str, dt.date] | None = Non
         out_rows.append((i, x.get("htsno") or None, digits(x.get("htsno")) or None, indent, desc, path[:2000], ", ".join(x.get("units") or []) or None,
                          x.get("general") or None, x.get("special") or None, x.get("other") or None, foot[:2000] or None, ch99 or None))
     if len(out_rows) < 30000:
-        raise ValueError(f"current HTS has only {len(out_rows)} lines")
+        raise SourceDown(f"current HTS has only {len(out_rows)} lines")
     conn.execute("TRUNCATE tariff.hts")
     n = copy(conn, "tariff.hts", "seq, htsno, code, indent, description, path, units, general, special, column2, footnotes, ch99", out_rows)
     if verified:
@@ -419,7 +420,7 @@ def load_month(conn, month: dt.date, path: Path, status=print, released: str = "
         comms = [(ln[0:10], ln[10:160].strip(), ln[210:213].strip() or None)
                  for ln in z.read(names["CONCORD.TXT"]).decode("latin-1").splitlines() if ln[0:10].isdigit()]
     if len(agg) < 20000:
-        raise ValueError(f"{month}: only {len(agg)} code/country rows")
+        raise SourceDown(f"{month}: only {len(agg)} code/country rows")
     conn.execute("DELETE FROM tariff.imports WHERE month = %s", (month,))
     n = copy(conn, "tariff.imports", "month, hts10, cty, con_val, dut_val, duty, gen_val",
              ((month, k[0].decode(), k[1].decode(), *v) for k, v in agg.items()))
@@ -434,7 +435,9 @@ def load_month(conn, month: dt.date, path: Path, status=print, released: str = "
     status(f"tariff: imports {month:%Y-%m} {n} rows")
 
 
-def imports(start: str = "2017-01", status=print) -> None:
+def imports(start: str = "2017-01", status=print) -> int:
+    """Exit code: 0 done, 75 Census is down, 1 something failed."""
+    bad = Problems("tariff imports", status)
     out = RAW / "imdb"
     out.mkdir(parents=True, exist_ok=True)
     first = dt.date.fromisoformat(start + "-01")
@@ -456,7 +459,8 @@ def imports(start: str = "2017-01", status=print) -> None:
                 path.unlink()                    # the archive keeps it
             except Exception as e:  # noqa: BLE001
                 conn.rollback()
-                status(f"tariff: imports {month:%Y-%m} failed: {type(e).__name__}: {str(e)[:200]}")
+                bad.add(f"{month:%Y-%m}", e)
+    return bad.code(True)
 
 
 # ------------------------------------------------------------------------------------------------ 3. Section 232 / 301
@@ -892,9 +896,11 @@ def main(argv=None) -> None:
     a = p.parse_args(argv)
     say = lambda *x: print(f"{dt.datetime.now():%H:%M:%S}", *x, flush=True)  # noqa: E731
     for c in a.cmd:
-        {"hts": lambda: hts(say), "imports": lambda: imports(a.start, say), "actions": lambda: actions(say),
+        rc = {"hts": lambda: hts(say), "imports": lambda: imports(a.start, say), "actions": lambda: actions(say),
          "exclusions": lambda: exclusions(say), "link": lambda: link(say), "status": status_cmd, "portal": lambda: portal(say), "notes": lambda: notes(a.file, say),
          "hts-file": lambda: hts_file(a.file, a.release, a.downloaded, say)}[c]()
+        if c == "imports" and rc:
+            raise SystemExit(rc)
 
 
 if __name__ == "__main__":

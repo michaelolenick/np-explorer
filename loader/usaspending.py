@@ -34,6 +34,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from loader import db, fetch, rawarchive
+from loader.source import SourceDown
 
 ARCHIVE = "https://files.usaspending.gov/award_data_archive/"
 LISTING = "https://api.usaspending.gov/api/v2/bulk_download/list_monthly_files/"
@@ -433,7 +434,7 @@ def compare_year(fy: int, kind: str, name: str, status=print, check=None) -> dic
         rows = _build_new(conn, "usa_stage")
         held = conn.execute("SELECT count(*) FROM usa_awards WHERE kind = %s AND fiscal_year = %s", (kind, fy)).fetchone()[0]
         if not rows or rows < 0.8 * held:
-            raise RuntimeError(f"{name}: {rows:,} award rows, {held:,} held: the file looks cut off, nothing written")
+            raise SourceDown(f"{name}: {rows:,} award rows, {held:,} held: the file looks cut off, nothing written")
         conn.commit()
         status(f"usaspending FY{fy} {kind}: {n:,} transactions, {rows:,} award rows (held {held:,}) after {time.time() - t0:.0f}s")
         if check:
@@ -447,7 +448,7 @@ def compare_year(fy: int, kind: str, name: str, status=print, check=None) -> dic
         conn.commit()
         removed = conn.execute("SELECT count(*) FROM gone").fetchone()[0]
         if removed > 0.05 * max(held, 1000):
-            raise RuntimeError(f"{name}: {removed:,} of {held:,} rows would be removed; not removing, check the file")
+            raise SourceDown(f"{name}: {removed:,} of {held:,} rows would be removed; not removing, check the file")
         conn.execute("INSERT INTO usa_dirty SELECT recipient_name, zip5, recipient_uei, award_key FROM gone")
         for t in ("usa_officers", "usa_awards"):
             conn.execute(f"DELETE FROM {t} x USING gone g WHERE x.award_key = g.award_key AND x.fiscal_year = g.fiscal_year")

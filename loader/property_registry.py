@@ -29,6 +29,7 @@ from pathlib import Path
 from loader import db
 from loader import fetch as polite   # this module has its own fetch(client, host, rid, offset), so the helper is imported under another name
 from loader.property_common import DDL, ENTITY_DDL, addr_norm, kind_of, norm
+from loader.source import Problems, SourceDown
 
 RAW = Path("/bulk/property/registry")
 PAGE = 50000
@@ -101,7 +102,7 @@ def fetch(client, host, rid, offset, state=None):
         r.raise_for_status()
         rows = r.json()
     except Exception as e:  # noqa: BLE001
-        raise RuntimeError(f"fetch failed: {e}")
+        raise SourceDown(f"fetch failed: {e}")
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_bytes(json.dumps(rows).encode())
     return rows
@@ -325,7 +326,7 @@ def update_state(conn, state: str) -> int:
 
 
 def update() -> int:
-    """Exit code: 0 something changed, 9 nothing new, 1 a source failed."""
+    """Exit code: 0 something changed, 9 nothing new, 75 a source is down, 1 something failed."""
     from loader import property_az, property_cluster, property_link, property_pwc
     lock = db.only_one("property")
     if lock is None:
@@ -337,7 +338,7 @@ def update() -> int:
         conn.execute(s)
     conn.execute("SET lock_timeout = 0")
     conn.execute("SET statement_timeout = '30min'")
-    changed, failed, az = 0, False, 0
+    changed, bad, az = 0, Problems("property", lambda s: print(s, flush=True)), 0
     for name, part in [(s, lambda s=s: update_state(conn, s)) for s in SRC] + [("maricopa_sales", lambda: property_az.update(conn)),
                                                                               ("pwc_parcels", lambda: property_pwc.update(conn))]:
         try:
@@ -347,8 +348,7 @@ def update() -> int:
         except Exception as e:  # noqa: BLE001 - the other sources still run
             conn.rollback()
             conn.execute("DROP TABLE IF EXISTS _e, _r, _k, _tr, _tn, _p")
-            failed = True
-            print(f"property: {name} FAILED {type(e).__name__}: {e}", flush=True)
+            bad.add(name, e)
     try:
         if az:
             property_link.run()
@@ -362,11 +362,10 @@ def update() -> int:
             mark(conn, "cluster", 0, None)
     except Exception as e:  # noqa: BLE001
         conn.rollback()
-        failed = True
-        print(f"property: links/clusters FAILED {type(e).__name__}: {e}", flush=True)
+        bad.add("links/clusters", e)
     conn.close()
     lock.close()
-    return 1 if failed else (0 if changed else 9)
+    return bad.code(changed)
 
 
 def status():

@@ -48,6 +48,7 @@ from pathlib import Path
 from app.names import normalize_name
 from loader import db, fetch
 from loader.openpayments import apply_rows
+from loader.source import SourceDown
 
 RAW = Path("/bulk/form5500")
 BASE = "https://www.askebsa.dol.gov/FOIA%20Files/{year}/Latest/{name}"
@@ -428,7 +429,7 @@ def changed_files(files, held: dict, ask=published) -> list[tuple[str, str, int,
         lm = ask(name, year)
         if lm is None:
             if name in held:
-                raise RuntimeError(f"form5500: {name} is loaded but DOL did not answer for it")
+                raise SourceDown(f"form5500: {name} is loaded but DOL did not answer for it")
             continue
         modified, loaded = held.get(name, (None, None))
         if modified and lm < modified:
@@ -454,7 +455,7 @@ def apply_main(conn, form: str, year: int, path: Path, status=print) -> int:
     n = stage(conn, form, year, path)
     held = conn.execute("SELECT count(*) FROM form5500_filings WHERE form = %s AND year = %s", (form, year)).fetchone()[0]
     if n < 0.8 * held:
-        raise RuntimeError(f"{path.name}: {n:,} rows, {held:,} loaded; nothing changed")
+        raise SourceDown(f"{path.name}: {n:,} rows, {held:,} loaded; nothing changed")
     conn.execute("DROP TABLE IF EXISTS f5_k, f5_on, f5_d, f5_pi")
     conn.execute("CREATE TEMP TABLE f5_k AS SELECT DISTINCT ON (ack_id) * FROM f5_f ORDER BY ack_id")
     conn.execute("CREATE INDEX ON f5_k (ack_id)")
@@ -538,7 +539,7 @@ def apply_detail(conn, kind: str, year: int, path: Path, other: Path | None, sta
     n = conn.execute("SELECT count(*) FROM f5_s").fetchone()[0]
     held = conn.execute(f"SELECT count(*) FROM {table} WHERE {where}", args).fetchone()[0]
     if n < 0.8 * held:
-        raise RuntimeError(f"{path.name}: {n:,} rows, {held:,} loaded; nothing changed")
+        raise SourceDown(f"{path.name}: {n:,} rows, {held:,} loaded; nothing changed")
     added, removed = apply_rows(conn, table, "f5_s", cols, where, args)
     conn.execute("""INSERT INTO form5500_detail_files (file, kind, year, bytes, rows, loaded) VALUES (%s, %s, %s, %s, %s, now())
                     ON CONFLICT (file) DO UPDATE SET bytes = excluded.bytes, loaded = now()""", (path.name, kind, year, path.stat().st_size, n))

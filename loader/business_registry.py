@@ -42,6 +42,7 @@ from collections import Counter
 from pathlib import Path
 
 from loader import db, fetch
+from loader.source import Problems, SourceDown
 
 UA = fetch.user_agent()   # only the interactive lookup() below sends its own requests with it
 RAW = Path("/bulk/registry")   # <source>/pages/*.json: the Socrata pages as served, also bundled into the raw archive (source "business_registry")
@@ -76,7 +77,7 @@ def _get_raw(url: str) -> bytes:
         r.raise_for_status()
         return r.content
     except Exception as e:  # noqa: BLE001
-        raise RuntimeError(f"no answer: {url[:120]}: {e}")
+        raise SourceDown(f"no answer: {url[:120]}: {e}")
 
 
 def _get_json(url: str):
@@ -709,20 +710,19 @@ def links(status=print) -> dict:
 
 
 def run(status=print) -> int:
-    """The nightly run. 0: something changed. 9: nothing did. 1: a source failed."""
+    """The nightly run. 0: something changed. 9: nothing did. 75: a source is down. 1: something failed."""
     lock = db.only_one("business_registry")
     if lock is None:
         status("business registry: already running")
         return 9
-    wrote, failed = 0, []
+    wrote, bad = 0, Problems("business registry", status)
 
     def step(label, fn):
         nonlocal wrote
         try:
             wrote += fn() or 0
         except Exception as e:  # noqa: BLE001 - one state failing doesn't stop the rest
-            failed.append(label)
-            status(f"business registry {label} failed: {type(e).__name__}: {str(e)[:200]}")
+            bad.add(label, e)
 
     with lock:
         ensure_runs(lock)
@@ -740,10 +740,10 @@ def run(status=print) -> int:
         last = run_row(lock, "links")
         if wrote and (not last.get("loaded") or dt.datetime.now(dt.timezone.utc) - last["loaded"] >= dt.timedelta(days=6)):
             step("links", lambda: links(status) and 0)
-            if "links" not in failed:
+            if "links" not in bad.failed and "links" not in bad.down:
                 note_run(lock, "links", mark=None, wrote=1)
-    status(f"business registry: {wrote:,} rows written" + (f"; failed: {', '.join(failed)}" if failed else ""))
-    return 1 if failed else 0 if wrote else 9
+    status(f"business registry: {wrote:,} rows written" + (f"; not read: {', '.join([*bad.failed, *bad.down])}" if bad else ""))
+    return bad.code(wrote)
 
 
 if __name__ == "__main__":

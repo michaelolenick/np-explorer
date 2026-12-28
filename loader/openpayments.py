@@ -48,6 +48,7 @@ from pathlib import Path
 
 from app.names import normalize_name
 from loader import db, fetch
+from loader.source import SourceDown
 
 RAW = Path("/bulk/openpayments")
 FIRST_YEAR = 2019
@@ -552,7 +553,7 @@ def apply_file(conn, kind: str, year: int, path: Path, status=print) -> int:
     n = load_file(conn, kind, year, status, path=path, tables=("op_st", "op_st_r", "op_st_p"))
     held = conn.execute("SELECT count(*) FROM op_payments WHERE kind = %s AND program_year = %s", (kind, year)).fetchone()[0]
     if n < 0.8 * held or not n:
-        raise RuntimeError(f"{name}: the new file has {n:,} rows, {held:,} are loaded; nothing changed")
+        raise SourceDown(f"{name}: the new file has {n:,} rows, {held:,} are loaded; nothing changed")
     conn.execute("CREATE UNIQUE INDEX ON op_st (record_id)")
     conn.execute("ANALYZE op_st")
     # what differs: new or changed records

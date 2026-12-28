@@ -48,6 +48,7 @@ import zipfile
 from pathlib import Path
 
 from loader import db, fetch, offpeak, rawarchive
+from loader.source import SourceDown
 
 TIGER = Path(os.environ.get("TIGER_DIR", "/bulk/tiger"))
 CENSUS_DIR = Path(os.environ.get("CENSUS_DIR", "/bulk/census"))
@@ -245,7 +246,7 @@ def _download(url: str, dest: Path, status=_status) -> Path:
         status(f"census: {url}: not the file expected (rejected?); retrying in {pause}s")
         time.sleep(pause)
     else:
-        raise RuntimeError(f"census: could not download {url}")
+        raise SourceDown(f"census: could not download {url}")
     rawarchive.archive_file("census", dest, url=url, name=dest.name, dest_name=dest.name, etag=r.etag, last_modified=r.last_modified,
                             sha256=r.sha256 or None, status=status)
     status(f"census: {dest} ({dest.stat().st_size / 1e6:.1f} MB)")

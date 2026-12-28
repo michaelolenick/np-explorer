@@ -29,6 +29,7 @@ from pathlib import Path
 import openpyxl
 
 from loader import db, fetch
+from loader.source import Problems
 
 RAW = Path("/bulk/puc")   # the California workbook is kept here (and in the raw archive)
 # state -> (commission, home page, docket search page, how it is read, status, note)
@@ -302,9 +303,9 @@ def ensure(conn) -> None:
     conn.commit()
 
 
-def run(states: list[str], full: bool = True) -> list[str]:
-    """The states that failed: any makes the command exit 1, so the nightly log and the owner's text say so."""
-    conn, bad = db.connect(), []
+def run(states: list[str], full: bool = True) -> Problems:
+    """The states that are down or failed (exit 75 or 1), so the nightly log and the report say so."""
+    conn, bad = db.connect(), Problems("puc", lambda s: print(s, file=sys.stderr, flush=True))
     ensure(conn)
     for st in states:
         try:
@@ -313,8 +314,7 @@ def run(states: list[str], full: bool = True) -> list[str]:
             print(st.upper(), "dockets", n, flush=True)
         except Exception as e:  # noqa: BLE001 - one state failing must not stop the others
             conn.rollback()
-            bad.append(st.upper())
-            print(f"{st.upper()} error: {type(e).__name__}: {str(e)[:300]}", file=sys.stderr, flush=True)
+            bad.add(st.upper(), e)
     return bad
 
 
@@ -329,6 +329,6 @@ def status() -> None:
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
     if cmd in ("run", "nightly"):
-        sys.exit(1 if run([s.lower() for s in sys.argv[2:]] or list(LOADERS), cmd == "run") else 0)
+        sys.exit(run([s.lower() for s in sys.argv[2:]] or list(LOADERS), cmd == "run").code(True))
     else:
         status()

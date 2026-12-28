@@ -28,6 +28,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from loader import db, fetch
+from loader.source import Problems, SourceDown
 
 RAW = Path("/bulk/nhtsa")
 BASE = "https://static.nhtsa.gov/odi/ffdd/"
@@ -125,7 +126,7 @@ def published() -> dict:
     for f in FILES:
         h = fetch.head(BASE + f + ".zip")
         if not h.get("last-modified"):
-            raise RuntimeError(f"nhtsa: {f}.zip: no Last-Modified from the server")
+            raise SourceDown(f"nhtsa: {f}.zip: no Last-Modified from the server")
         out[f] = (h["last-modified"], int(h.get("content-length") or 0))
     return out
 
@@ -273,7 +274,7 @@ def _diff(conn, table: str, key: str, cols: str, rows, least=0.95) -> tuple[int,
     conn.execute("ANALYZE tmp_nh")
     now, held = (conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("tmp_nh", table))
     if not now or now < least * held:
-        raise RuntimeError(f"{table}: the new file has {now:,} rows, {held:,} are loaded; nothing changed")
+        raise SourceDown(f"{table}: the new file has {now:,} rows, {held:,} are loaded; nothing changed")
     rest = [c for c in names if c != key]
     differs = f"({', '.join('t.' + c for c in rest)}) IS DISTINCT FROM ({', '.join('n.' + c for c in rest)})"
     gone = _batches(conn, f"SELECT t.{key} FROM {table} t WHERE NOT EXISTS (SELECT 1 FROM tmp_nh n WHERE n.{key} = t.{key})",
@@ -399,7 +400,7 @@ def summarize(status=print) -> None:
 
 
 def update(status=print) -> int:
-    """The nightly command. 0: rows written, 9: nothing new. A file NHTSA is serving empty is a failure, after the others load."""
+    """The nightly command. 0: rows written, 9: nothing new. 75: NHTSA is serving an empty file (after the others load)."""
     lock = db.only_one("nhtsa")
     if lock is None:
         status("nhtsa: another loader is running")
@@ -416,7 +417,10 @@ def update(status=print) -> int:
         if n:
             summarize(status)
         if broken:
-            raise RuntimeError(f"nhtsa: NHTSA is serving an empty file for {', '.join(broken)}; the data held stays as it was")
+            down = Problems("nhtsa", status)
+            for g in broken:
+                down.add(g, SourceDown("NHTSA is serving an empty file"))
+            return down.code(n)
         with db.connect() as conn:       # a successful look, new data or not
             _mark(conn, "check", n, max(live.values(), key=lambda v: _when(v[0]))[0])
         status(f"nhtsa: {n:,} rows added, changed or removed" if ready else "nhtsa: no newer files")

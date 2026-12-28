@@ -26,6 +26,7 @@ import datetime as dt
 from zoneinfo import ZoneInfo
 
 from loader import db, fetch
+from loader.source import SourceDown
 
 KEY = os.environ.get("REGULATIONS_API_KEY", "")
 BASE = "https://api.regulations.gov/v4/"
@@ -92,7 +93,7 @@ def api(path: str, params: dict) -> dict:
         except Exception as e:  # noqa: BLE001
             last = type(e).__name__
             time.sleep(10 * (i + 1))
-    raise RuntimeError(f"{path}: {last}")
+    raise SourceDown(f"{path}: {last}")
 
 
 def when(v: str | None) -> dt.datetime | None:

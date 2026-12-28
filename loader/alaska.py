@@ -24,6 +24,7 @@ import sys
 from pathlib import Path
 
 from loader import db, rawarchive
+from loader.source import SourceDown
 
 PAGE = "https://www.commerce.alaska.gov/cbp/main/dbDownload/"
 ROOT = Path("/bulk/registry/ak")
@@ -166,7 +167,7 @@ def load(kind: str, status=print) -> int:
                 out[e["num"]] = tuple(e[c] for c in COLS)
         held = conn.execute("SELECT count(*) FROM alaska.licenses WHERE kind = %s", (kind,)).fetchone()[0]
         if len(out) < 0.8 * held:
-            raise RuntimeError(f"alaska {kind} licenses: the file has {len(out):,} rows, {held:,} are loaded; nothing changed")
+            raise SourceDown(f"alaska {kind} licenses: the file has {len(out):,} rows, {held:,} are loaded; nothing changed")
         conn.execute("CREATE TEMP TABLE akl (LIKE alaska.licenses INCLUDING DEFAULTS)")
         with conn.cursor() as cur:
             db.copy_rows(cur, "akl", COLS, out.values())

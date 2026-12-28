@@ -46,3 +46,14 @@ can never change or delete one, and every copy is kept at least 35 days.
 
 Why: owner, 2026-12-27. Until then the only database backups were Azure's own 7 days, and production was signed in to Azure as the account owner, so
 whoever took over that server could have deleted the database and its backups together.
+
+## A source outage is not a failure
+
+When a source returns an error, an empty file, or a file far smaller than the last good one, the data FURP holds stays exactly as it is. Never load an
+empty or cut-off file over good data.
+
+- Log it and try again by itself: every three hours for a day (loader/source.py, scripts/retry_sources.sh). FSIS keeps its one request a night.
+- The report says "source down, data unchanged, will retry", never "failed". It becomes a REPEAT only when the same source is down two nights in a row.
+- A new loader raises SourceDown when what it got cannot be trusted, and compares the size or row count with what is held before writing anything.
+
+Why: owner, 2026-12-28: NHTSA served empty files and Pennsylvania's payroll site returned HTTP 500, and both were reported as FURP failures.
