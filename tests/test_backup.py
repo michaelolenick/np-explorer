@@ -71,3 +71,9 @@ def test_a_cut_off_dump_is_never_saved():
     except RuntimeError as e:
         assert "broke" in str(e) and not hasattr(box, "saved")
     assert B.stream(box, "x", ["seq", "1", "1000"], dict(os.environ), True)["rows"] == 1000
+
+
+def test_a_restore_can_find_the_functions_that_computed_columns_use():
+    import restore_test as R
+    out = R.readable("\\restrict abc\nSELECT pg_catalog.set_config('search_path', '', false);\nCREATE TABLE public.a (b int);\n")
+    assert "'search_path', 'public'" in out and "restrict" not in out and "CREATE TABLE public.a" in out

@@ -98,6 +98,13 @@ def statements(sql: str) -> list[tuple[str, str]]:
     return list(zip(parts[1::2], parts[2::2]))
 
 
+def readable(sql: str) -> str:
+    """pg_dump empties the search path, and then np_soundex_tokens() cannot find np_soundex(): on the first test organizations and contractors,
+    which have a column computed with it, were never created. Every name in the file is written in full, so public changes nothing else."""
+    sql = re.sub(r"^\\(un)?restrict.*\n", "", sql, flags=re.M)
+    return sql.replace("SELECT pg_catalog.set_config('search_path', '', false);", "SELECT pg_catalog.set_config('search_path', 'public', false);")
+
+
 def load(env: dict, m: dict, box) -> dict:
     out, t0 = {"errors": []}, time.time()
 
@@ -108,7 +115,7 @@ def load(env: dict, m: dict, box) -> dict:
     psql(env, "CREATE DATABASE restored TEMPLATE template0;")
     env = {**env, "PGDATABASE": "restored"}
     sql = {p: subprocess.run(["zstd", "-dc"], input=box.download_blob(m["schema"][p]["blob"]).readall(), capture_output=True, check=True).stdout.decode() for p in m["schema"]}
-    out["errors"] += psql(env, re.sub(r"^\\(un)?restrict.*\n", "", sql["pre-data"], flags=re.M), stop=False)[1]
+    out["errors"] += psql(env, readable(sql["pre-data"]), stop=False)[1]
     lap("tables_created_min")
 
     def one(t):
@@ -126,7 +133,7 @@ def load(env: dict, m: dict, box) -> dict:
     lap("data_min")
     psql(env, m["sequences"], stop=False)
     post = statements(sql["post-data"])
-    first = "SET search_path = ''; SET maintenance_work_mem = '2GB';\n"
+    first = "SET search_path = public; SET maintenance_work_mem = '2GB';\n"
 
     def build(kinds: tuple, workers: int) -> None:
         with cf.ThreadPoolExecutor(workers) as pool:
@@ -149,7 +156,7 @@ def load(env: dict, m: dict, box) -> dict:
             out["errors"] += [f"{v}: {e[0][:200]}" for v, e in res if e]
             break
         left = now
-    out["leaderboards"], out["leaderboards_right"] = len(views), len(views) - len(left)
+    out["leaderboards"], out["leaderboards_right"] = len(re.findall(r"^CREATE MATERIALIZED VIEW ", sql["pre-data"], flags=re.M)), len(views) - len(left)
     post[:] = later
     build(("INDEX",), 4)
     out["errors"] += [x for k, s in later if k != "INDEX" for x in psql(env, first + s, stop=False)[1]]
