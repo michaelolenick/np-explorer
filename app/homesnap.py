@@ -298,6 +298,9 @@ def main_cli(argv: list[str]) -> int:
         print(json.dumps(status()))
         return 0
     if cmd == "tick":
+        from app import thewire
+        if thewire.refresh() == "changed":      # The Wire's stories on the front page, read every 15 minutes
+            mark_dirty()
         why = is_due()
         if not why:
             return 0

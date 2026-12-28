@@ -51,6 +51,8 @@ templates.env.filters.update(FILTERS)
 cite.install(templates.env)
 from app import homecounts as _homecounts  # noqa: E402
 templates.env.globals["home_counts"] = _homecounts.get
+from app import thewire as _thewire  # noqa: E402
+templates.env.globals["wire_stories"] = _thewire.stories      # The Wire's newest stories on the front page (app/thewire.py)
 from app.freshness.boards import NOTICE as _NOTICE, notice as _board_notice  # noqa: E402
 templates.env.globals.update(board_notice=_board_notice, notice_text=_NOTICE)     # every leaderboard: data date and notice
 # Five example questions under the home page's search box (each runs when clicked).
@@ -1822,6 +1824,7 @@ from app import press as press_mod  # noqa: E402  (press-release repository: app
 app.include_router(press_mod.router)
 from app import police as police_mod  # noqa: E402  (police press releases: app/police.py)
 app.include_router(police_mod.router)
+app.include_router(_thewire.router)                      # /the-wire
 app.include_router(sellers_mod.router)                    # /sellers, /sellers/issuer/<cik>, /sellers/holder?key=
 app.include_router(property_mod.router)                   # /property, /property/buyers, /property/networks, /property/llc/<name>
 app.include_router(maib_mod.router)                       # /maib, /maib/occurrences, /maib/occurrence/<id>

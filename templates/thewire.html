@@ -1,0 +1,11 @@
+{% set page_path = "/the-wire" %}
+{% set page_title = "Stories from FURP records" %}
+{% set page_description = "News stories published through The Wire by newsX that were built on FURP records, newest first." %}
+{% set nav_section = "/more" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>The Wire: stories from FURP records</h1>
+<p>{{ page_description }}</p>
+{% if stories %}<ul>{% for s in stories %}<li><a href="{{ s.url }}" rel="noopener">{{ s.title }}</a>{% if s.publication or s.day %}<br><span class="muted">{{ s.publication }}{% if s.publication and s.day %} · {% endif %}{% if s.day %}{{ s.day.strftime("%B %-d, %Y") }}{% endif %}</span>{% endif %}</li>{% endfor %}</ul>
+{% else %}<p>No stories right now.</p>{% endif %}
+{% endblock %}

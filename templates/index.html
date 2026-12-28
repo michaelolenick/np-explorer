@@ -39,6 +39,17 @@
 <p class="hx-asof">Counts of records in FURP{% if hc.at %} as of {{ hc.at }}{% endif %}. <a href="/data">What&rsquo;s in it</a></p>
 {%- endif %}
 
+{%- set wire = wire_stories(5) %}
+{%- if wire %}
+<section class="hx-wire">
+<div class="hx-bar"><h2>Stories from The Wire</h2><a href="/the-wire">All stories</a></div>
+<ul>
+{%- for s in wire %}
+<li><a href="{{ s.url }}" rel="noopener">{{ s.title }}</a>{% if s.publication or s.day %} <span>{{ s.publication }}{% if s.publication and s.day %}, {% endif %}{% if s.day %}{{ s.day.strftime("%b %-d") }}{% endif %}</span>{% endif %}</li>
+{%- endfor %}
+</ul>
+</section>
+{%- endif %}
 <div class="hx-bar" id="browse">
 <h2>Browse everything</h2>
 <span class="hx-key"><span class="hx-badge hx-new">NEW</span> just added <span class="hx-badge hx-loading">LOADING</span> still filling in</span>

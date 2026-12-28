@@ -60,6 +60,8 @@ def main() -> None:
     env.globals["record_short"] = record_count.short
     from app import homecounts
     env.globals["home_counts"] = homecounts.get      # the front page numbers
+    from app import thewire
+    env.globals["wire_stories"] = thewire.stories
     env.globals["ideas_token"] = contact.issue_token   # the daily-finds signup box (templates/_ideas_signup.html)
 
     # Render into a temp dir, then swap it in so nginx never serves a half-written site.

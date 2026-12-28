@@ -16,6 +16,10 @@ from __future__ import annotations
 
 PUBLIC = b"public, max-age=300, s-maxage=86400"
 PRIVATE = b"private, no-store"
+# Pages that must be fresh within 15 minutes (owner, 2026-12-28). "private" keeps them out of Cloudflare, which would rewrite the browser
+# time of anything it stores to 4 hours; both are cheap to build.
+SHORT = b"private, max-age=900"
+SHORT_PATHS = ("/police/feed.json", "/the-wire")
 # The front page snapshot (app/homesnap.py marks its response with this header): a short edge TTL, then stale-while-revalidate.
 HOME_MARK = b"x-np-home-snapshot"
 HOME = b"public, max-age=60, s-maxage=300, stale-while-revalidate=600, stale-if-error=86400"
@@ -78,6 +82,8 @@ class EdgeCache:
                 stripped = [(k, v) for k, v in base
                             if not (k == b"set-cookie" and v.split(b"=", 1)[0].strip().decode("latin-1") in PASSIVE_COOKIES)]
                 if status in (200, 301, 308) and not any(k == b"set-cookie" for k, _ in stripped):
+                    if path in SHORT_PATHS:
+                        return await send({**message, "headers": stripped + [(b"cache-control", SHORT), (b"x-accel-expires", b"0")]})
                     return await send({**message, "headers": stripped + [(b"cache-control", PUBLIC), (b"x-accel-expires", b"900")]})
             keep = own if b"no-store" in own else PRIVATE          # a page that already says no-store keeps its own header
             await send({**message, "headers": base + [(b"cache-control", keep)]})

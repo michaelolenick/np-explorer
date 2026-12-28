@@ -95,6 +95,7 @@ PAGES = [
     ("/epa", "Environmental enforcement", ["<table", "/epa/cases"]),
     ("/press", "Press releases", ["Press releases", "/press/sources"]),
     ("/police", "Police press releases", ["Police press releases", "/police/feed.json"]),
+    ("/the-wire", "Stories from FURP records", ["<h1"]),
     ("/energy", "Utility and energy dockets", ["<table", "/energy/puc"]),
     ("/gleif", "Legal entity identifiers", ["<table", "/gleif/search"]),
     ("/robots.txt", None, ["Sitemap"]),

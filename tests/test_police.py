@@ -39,3 +39,20 @@ def test_page_and_front_page_link(client):
     t = client.get("/police").text
     assert "Police press releases" in t and "/police/feed.json" in t and client.get("/police?country=CH&page=2").status_code == 200
     assert 'href="/police"' in client.get("/?more=1").text
+
+
+def test_feed_reads_past_200_without_gaps_or_repeats(client):
+    whole = [r["id"] for p in (1, 2, 3) for r in client.get(f"/police/feed.json?limit=20&page={p}").json()["releases"]]
+    first = client.get("/police/feed.json?limit=20").json()
+    got, j = [r["id"] for r in first["releases"]], first
+    for _ in range(2):
+        j = client.get(j["next"].removeprefix("https://furp.org")).json()
+        got += [r["id"] for r in j["releases"]]
+    assert len(set(got)) == len(got) == 60 and got == whole
+    cut = first["releases"][-1]["received"]
+    assert all(r["received"] < cut for r in client.get("/police/feed.json?before=" + cut).json()["releases"])       # + not escaped
+    day = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)).isoformat()
+    assert all(r["received"][:10] < day for r in client.get("/police/feed.json?before=" + day).json()["releases"])
+    assert client.get("/police/feed.json?before=nonsense").status_code == 400
+    assert client.get("/police/feed.json?limit=200&page=100").json()["next"] is None
+    assert client.get("/police/feed.json").headers["cache-control"] == "private, max-age=900"
