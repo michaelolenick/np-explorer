@@ -37,6 +37,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -49,6 +50,7 @@ LOGS = Path("/var/log/np-explorer")
 SLOW = 5.0                      # seconds: slower than this is a failure
 PY = str(ROOT / ".venv/bin/python")
 STATE = LOGS / "health-state.json"     # each failing check: first seen, last seen, nights in a row
+CENTRAL = ZoneInfo("America/Chicago")
 STUCK_NIGHTS = 3
 MIN_MEMORY = 5                  # percent of memory available; less is a process failure
 RETRY_TIMEOUT = 3 * 3600        # seconds: one retry of a failed load
@@ -457,6 +459,45 @@ def tracebacks_of_failed(run: list[str]) -> set[str]:
     return out
 
 
+def board_steps(script: Path | None = None) -> dict[str, list[str]]:
+    """{nightly step: the leaderboards it rebuilds}, read from scripts/nightly.sh."""
+    text = (script or ROOT / "scripts" / "nightly.sh").read_text()
+    return {m[1]: m[2].split(",") for m in re.finditer(r'src "([^"]+)" [^;&|\n]*?load\.py boards --only ([\w,-]+)', text)}
+
+
+def put_right(names, since: dt.datetime, conn=None) -> dict[str, dt.datetime]:
+    """{load: when it worked} for the loads that failed after `since` and have worked again: the log only knows the night, so a rerun during the day
+    was reported as still stalled the next morning (owner, 2026-12-28). Boards: every one rebuilt since the failure. Other loads: the update register."""
+    if conn is None:
+        import psycopg
+        from psycopg.rows import dict_row
+        from app.config import DATABASE_URL
+        try:                                    # its own connection: the website's pool is not open in this script
+            with psycopg.connect(DATABASE_URL, row_factory=dict_row, connect_timeout=15) as c:
+                return put_right(names, since, c)
+        except Exception as e:  # noqa: BLE001 - cannot tell: the failure stays in the report
+            print(f"could not check for reruns: {type(e).__name__}")
+            return {}
+    reg = {r["step"]: r for r in conn.execute("SELECT step, checked, failed FROM dataset_updates WHERE step = ANY(%s)", (list(names),)).fetchall()}
+    boards, out = board_steps(), {}
+    for name in names:
+        r = reg.get(name) or {"checked": None, "failed": None}
+        after = max(since, r["failed"] or since)
+        if name in boards:                      # a step that only queued its boards for 19:05 also ends well: the boards themselves are asked
+            b = conn.execute("SELECT count(*) AS n, min(refreshed_at) AS oldest FROM board_meta WHERE slug = ANY(%s)", (boards[name],)).fetchone()
+            when = b["oldest"] if b["n"] == len(boards[name]) else None
+        else:
+            when = r["checked"]
+        if when and when > after:
+            out[name] = when
+    return out
+
+
+def run_start(run: list[str]) -> dt.datetime | None:
+    m = re.search(r"(\d{4}-\d\d-\d\d \d\d:\d\d) UTC", run[0]) if run else None
+    return dt.datetime.strptime(m[1], "%Y-%m-%d %H:%M").replace(tzinfo=dt.timezone.utc) if m else None
+
+
 def check_loads(log_path: Path | None = None) -> list[Check]:
     """Each nightly load: its folders and files exist, and the latest run didn't fail. Failures go to repair_load
     (create what's missing, retry once, then escalate)."""
@@ -491,9 +532,13 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
         m = LOADER_FAILED.match(line)
         if m and line not in claimed and m[1] != "render_static":
             named.setdefault(m[1], []).append(line)
+    began = run_start(run)
+    again = put_right(list(named), began) if named and began and log_path is None else {}      # a log given by hand is read as it is
     for name, bad in named.items():
         claimed.update(bad)
-        out.append(Check(f"load {name}", f"Nightly load: {name}", False, "; ".join(bad[-3:])[:600], kind="data", urgent=True))
+        out.append(Check(f"load {name}", f"Nightly load: {name}", name in again,
+                         f"failed in the nightly run; worked again {again[name].astimezone(CENTRAL):%b %-d %H:%M} Central" if name in again
+                         else "; ".join(bad[-3:])[:600], kind="data", urgent=True))
     up = [line for line in run if line.startswith("raw archive upload failed: ")]
     claimed.update(up)
     claimed.update(line for line in run if line.startswith("raw archive: FAILED"))        # the same uploads, as they happened

@@ -66,6 +66,17 @@ def plain_stuck(body: str, notes: dict, day_of_check: dt.date) -> list[str]:
     return list(dict.fromkeys(out)) + false          # what is really broken comes first
 
 
+def still_broken(body: str, since: dt.datetime, checks: list) -> str:
+    """Last night's site check without the loads that have worked since: it was written at 23:00, before the 01:30 run (owner, 2026-12-28)."""
+    blocks = re.split(r"\n(?=- )", body)
+    name = lambda b: (re.match(r"- STUCK[^:]*: Nightly load: ([^:\n]+):", b) or [None, None])[1]      # noqa: E731
+    names = [n for n in map(name, blocks) if n]
+    fine = set(watch_loads.put_right(names, since)) if names else set()
+    now_bad = {c.key for c in checks if not c.ok}
+    other_ok = not any(k.startswith("load other") for k in now_bad)
+    return "\n".join(b for b in blocks if not (name(b) in fine or (other_ok and re.match(r"- STUCK[^:]*: Nightly loads: other errors", b))))
+
+
 def failed_tonight(checks: list, said: list[str]) -> list[str]:
     """Loads that failed in the run that began at 01:30 today, from its own log: the site check only reads it tonight at 23:00."""
     items = []
@@ -127,8 +138,11 @@ def build() -> str:
         row = conn.execute("""SELECT body, (created AT TIME ZONE 'America/Chicago')::date AS d FROM owner_notices
                               WHERE topic = 'Site check' AND created > now() - interval '26 hours' AND body LIKE '%Checked: %'
                               ORDER BY created DESC LIMIT 1""").fetchone()
-        stuck = plain_stuck(row["body"], json.loads(NOTES.read_text()) if NOTES.exists() else {}, row["d"]) if row else []
-        stuck += failed_tonight(watch_loads.check_loads(), stuck)
+        checks = watch_loads.check_loads()
+        # the failures it lists are from the run of that morning at 01:30
+        since = dt.datetime.combine(row["d"], dt.time(1, 30), report.CHICAGO) if row else None
+        stuck = plain_stuck(still_broken(row["body"], since, checks), json.loads(NOTES.read_text()) if NOTES.exists() else {}, row["d"]) if row else []
+        stuck += failed_tonight(checks, stuck)
         stuck += names_email(conn)
     left = watch.key_remaining()
     p, m = cur["people"], cur["mcp"]
