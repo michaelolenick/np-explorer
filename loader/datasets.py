@@ -160,17 +160,21 @@ def _date(v):
 def state(conn, now: dt.datetime | None = None) -> list[dict]:
     """Every dataset with its last success, newest record and, when it is late, why."""
     now = now or dt.datetime.now(dt.timezone.utc)
-    cur = conn.execute("SELECT step, checked, changed, failed, error FROM dataset_updates")
-    steps = {}
+    cur = conn.execute("SELECT step, checked, changed, failed, error, downs FROM dataset_updates")
+    steps, away = {}, set()
     for r in cur.fetchall():
         r = tuple(r.values()) if isinstance(r, dict) else r
-        steps[r[0]] = r[1:]
+        steps[r[0]] = r[1:5]
+        if any(r[5:]):
+            away.add(r[0])                        # its source is down: the report says so in its own line, not here
     out, seen = [], {}
     for d in DATASETS:
         checked, changed, failed, error = steps.get(d.step, (None,) * 4) if d.step else (seen.setdefault(d.sql, _one(conn, d.sql)), None, None, None)
         newest = _date(_one(conn, d.newest)) if d.newest else None              # typos such as 2095 are left out by each query
         late = []
-        if checked is None:
+        if d.step in away:
+            pass
+        elif checked is None:
             late.append("no successful update recorded")
         elif (now - checked).total_seconds() > d.days * 86400:
             late.append(f"last updated {checked:%b} {checked.day}, due every {'day' if d.days == DAILY else 'week' if d.days == WEEKLY else 'month'}")

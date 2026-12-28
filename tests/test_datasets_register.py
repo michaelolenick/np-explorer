@@ -44,6 +44,11 @@ def test_late_never_run_and_failing_are_named(monkeypatch):
     assert late(monkeypatch, [("cups", ago(5), None, ago(1), "HTTP 503")]) == ["Cups: last updated Dec 22, due every day; last try failed: HTTP 503"]
 
 
+def test_a_source_that_is_down_has_its_own_line(monkeypatch):
+    assert late(monkeypatch, [("cups", None, None, None, "HTTP 500", 1)]) == []
+    assert late(monkeypatch, [("cups", ago(5), None, None, None, 0)]) == ["Cups: last updated Dec 22, due every day"]
+
+
 def test_a_job_that_succeeds_while_its_data_ages_is_named(monkeypatch):
     assert late(monkeypatch, [("cups", ago(1), None, None, None)], newest=dt.date(2026, 10, 20)) == ["Cups: newest record is from Oct 20, 2026"]
 
