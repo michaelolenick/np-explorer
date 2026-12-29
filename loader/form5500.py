@@ -422,9 +422,10 @@ def published(name: str, year: int) -> dt.datetime | None:
     return parsedate_to_datetime(lm) if lm else None
 
 
-def changed_files(files, held: dict, ask=published) -> list[tuple[str, str, int, dt.datetime]]:
-    """held: name -> (modified, loaded). A file loaded after DOL last changed it needs nothing."""
-    todo = []
+def changed_files(files, held: dict, ask=published, status=print) -> list[tuple[str, str, int, dt.datetime]]:
+    """held: name -> (modified, loaded). A file loaded after DOL last changed it needs nothing. One dated before what is held is no new data,
+    not an error (owner, 2026-12-29): where DOL's date was never stored, `modified` is the day it was loaded, always later than DOL's own."""
+    todo, older = [], []
     for name, kind, year in files:
         lm = ask(name, year)
         if lm is None:
@@ -433,9 +434,12 @@ def changed_files(files, held: dict, ask=published) -> list[tuple[str, str, int,
             continue
         modified, loaded = held.get(name, (None, None))
         if modified and lm < modified:
-            raise RuntimeError(f"form5500: {name} at DOL is older than what is loaded")
+            older.append(name)
+            continue
         if (modified and lm > modified) or (not modified and (not loaded or lm > loaded)):
             todo.append((name, kind, year, lm))
+    if older:
+        status(f"form5500: no new data in {len(older)} files (DOL's date is before what is loaded), skipped")
     return todo
 
 
@@ -575,7 +579,7 @@ def update(only: list[str] | None = None, status=print) -> int:
     if only:
         todo = [(n, k, y, published(n, y)) for n, k, y in files if n in only]
     else:
-        todo = changed_files(files, held)
+        todo = changed_files(files, held, status=status)
     # remember the date of files that need nothing
     if not only:
         names = {t[0] for t in todo}

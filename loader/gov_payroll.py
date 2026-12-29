@@ -131,7 +131,8 @@ def _file(url: str, dest: Path, status=print) -> bytes:
 
 def _api(url: str, data: bytes | None = None, timeout: int = 900) -> bytes:
     """One request to a publisher's open-data API (documented endpoint, so robots.txt does not apply) through loader.fetch."""
-    r = fetch.post(url, data=data, headers={"Accept": "*/*"}, timeout=timeout, crawl=False) if data is not None \
+    # A form post says it is one: without the header PennWATCH answers HTTP 500 (2026-12-28).
+    r = fetch.post(url, data=data, headers={"Accept": "*/*", "Content-Type": "application/x-www-form-urlencoded"}, timeout=timeout, crawl=False) if data is not None \
         else fetch.get(url, headers={"Accept": "*/*"}, timeout=timeout, crawl=False)
     r.raise_for_status()
     return r.content

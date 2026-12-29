@@ -27,3 +27,13 @@ def test_socrata_version(monkeypatch):
 
 def test_nevada_is_one_file():
     assert g.BY_KEY["gov_nv"].fetch[0] == "get" and len(g.parts_of(g.BY_KEY["gov_nv"])) == 1
+
+
+def test_a_form_post_names_its_content_type(monkeypatch):
+    from types import SimpleNamespace
+
+    from loader import gov_payroll as gp
+    sent = {}
+    monkeypatch.setattr(gp.fetch, "post", lambda url, **kw: sent.update(kw) or SimpleNamespace(raise_for_status=lambda: None, content=b"{}"))
+    assert gp._api("https://p.gov/all", data=b"start=0") == b"{}"
+    assert sent["headers"]["Content-Type"] == "application/x-www-form-urlencoded"
