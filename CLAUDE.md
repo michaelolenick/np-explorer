@@ -55,7 +55,8 @@ empty or cut-off file over good data.
 - Log it and try again by itself every 12 hours until it answers (loader/source.py, scripts/retry_sources.sh). FSIS keeps its one request a night.
 - Texts cost money: never text about a source that is down, until the same source has been down for more than 3 days. Then once, naming the source and
   how long (in the 7:10 text). A file older than the one held is no new data, not a failure. Real failures (code errors, bad data) text right away (owner, 2026-12-30).
-- The report says "source down, data unchanged, will retry", never "failed". It becomes a REPEAT only when the same source is down two nights in a row.
+- The report says "source down, data unchanged, will retry", never "failed". It is STUCK or a REPEAT only when the same source has been
+  down for 3 days or more (owner, 2026-12-30); before that it is a note.
 - A new loader raises SourceDown when what it got cannot be trusted, and compares the size or row count with what is held before writing anything.
 
 Why: owner, 2026-12-28: NHTSA served empty files and Pennsylvania's payroll site returned HTTP 500, and both were reported as FURP failures.

@@ -211,16 +211,22 @@ def down(conn) -> list[tuple[str, int, str, bool]]:
     return [tuple(r.values()) if isinstance(r, dict) else tuple(r) for r in rows]
 
 
-def long_down(conn, now: dt.datetime | None = None) -> list[tuple[str, str, str]]:
-    """(load, source, what to say) for each source down for more than TEXT_DAYS that the owner has not been texted about."""
+def outs(conn, now: dt.datetime | None = None) -> list[dict]:
+    """Every source that is down now, each by itself: step, source, name (as said to the owner), since, long (TEXT_DAYS or more), texted, why."""
     now, out = now or dt.datetime.now(dt.timezone.utc), []
-    for r in conn.execute("SELECT step, outs FROM dataset_updates WHERE downs > 0 ORDER BY step").fetchall():
-        step, outs = tuple(r.values()) if isinstance(r, dict) else r
-        for name, o in (outs or {}).items():
-            away = now - dt.datetime.fromisoformat(o["since"])
-            if not o["texted"] and away > dt.timedelta(days=TEXT_DAYS):
-                out.append((step, name, f"{step if name == step else f'{step} {name}'}: source down {away.days} days, our data unchanged, still retrying"))
+    for r in conn.execute("SELECT step, outs, coalesce(error, '') FROM dataset_updates WHERE downs > 0 ORDER BY step").fetchall():
+        step, sources, why = tuple(r.values()) if isinstance(r, dict) else r
+        for source_, o in (sources or {}).items():
+            since = dt.datetime.fromisoformat(o["since"])
+            out.append({"step": step, "source": source_, "name": step if source_ == step else f"{step} {source_}", "since": since, "days": (now - since).days,
+                        "long": now - since >= dt.timedelta(days=TEXT_DAYS), "texted": o["texted"], "why": why})
     return out
+
+
+def long_down(conn, now: dt.datetime | None = None) -> list[tuple[str, str, str]]:
+    """(load, source, what to say) for each source down for TEXT_DAYS that the owner has not been texted about."""
+    return [(o["step"], o["source"], f"{o['name']}: source down {o['days']} days, our data unchanged, still retrying")
+            for o in outs(conn, now) if o["long"] and not o["texted"]]
 
 
 def texted(conn, step: str, name: str) -> None:
@@ -228,15 +234,15 @@ def texted(conn, step: str, name: str) -> None:
     conn.commit()
 
 
-def down_lines(conn) -> list[str]:
-    """The first night of each outage, for the 8:11 report; from the second on it is a repeat."""
-    return [f"{s}: source down, data unchanged, will retry ({why})" for s, n, why, _ in down(conn) if n < 2]
+def down_lines(conn, now: dt.datetime | None = None) -> list[str]:
+    """The outages younger than TEXT_DAYS, a note in the 8:11 report; after that each is a repeat (owner, 2026-12-30)."""
+    return [f"{o['name']}: source down, data unchanged, will retry ({o['why']})" for o in outs(conn, now) if not o["long"]]
 
 
-def repeats(conn) -> list[str]:
-    """Every load that failed two or more nights in a row (tries of the same night count once)."""
+def repeats(conn, now: dt.datetime | None = None) -> list[str]:
+    """Every source down for TEXT_DAYS or more, and every load that failed two or more nights in a row (tries of the same night count once)."""
     rows = conn.execute("SELECT step, fails, error FROM dataset_updates WHERE fails >= 2 ORDER BY fails DESC, step").fetchall()
-    return [f"{s}: source down {n} nights in a row, data unchanged, still retrying ({why})" for s, n, why, _ in down(conn) if n >= 2] + \
+    return [f"{o['name']}: source down {o['days']} days, data unchanged, still retrying ({o['why']})" for o in outs(conn, now) if o["long"]] + \
            [f"{s}: failed {n} times in a row: {e}" for s, n, e in (tuple(r.values()) if isinstance(r, dict) else r for r in rows)]
 
 

@@ -52,6 +52,7 @@ PY = str(ROOT / ".venv/bin/python")
 STATE = LOGS / "health-state.json"     # each failing check: first seen, last seen, nights in a row
 CENTRAL = ZoneInfo("America/Chicago")
 STUCK_NIGHTS = 3
+SOURCE = "source "                 # the key of a check about a source that is down: STUCK after 3 days, never before, never texted from here
 MIN_MEMORY = 5                  # percent of memory available; less is a process failure
 RETRY_TIMEOUT = 3 * 3600        # seconds: one retry of a failed load
 NIGHTLY_MARK = "=== nightly run "   # scripts/nightly.sh writes it first: the latest run is what follows
@@ -567,9 +568,28 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
     return out
 
 
+def check_sources(conn=None) -> list[Check]:
+    """A source that is down is a problem only from its third day on (owner, 2026-12-30); until then it is a note in the 8:11 report."""
+    from loader import datasets, db
+    try:
+        if conn is None:
+            with db.connect() as c:
+                return check_sources(c)
+        out = []
+        for o in datasets.outs(conn):
+            c = Check(SOURCE + o["name"], f"Source down: {o['name']}", not o["long"],
+                      f"down {o['days']} days, our data unchanged, tried again every {datasets.RETRY_HOURS} hours ({o['why']})", kind="data")
+            c.since = o["since"].date().isoformat()
+            out.append(c)
+        return out
+    except Exception as e:  # noqa: BLE001 - the database check reports a database that is away
+        print(f"could not read the sources that are down: {type(e).__name__}")
+        return []
+
+
 def run_checks() -> list[Check]:
     with httpx.Client(headers={"User-Agent": "furp-health-check"}) as client:
-        return check_pages(client) + check_memory() + check_fallback() + check_home_snapshot() + check_db() + check_server()
+        return check_pages(client) + check_memory() + check_fallback() + check_home_snapshot() + check_db() + check_server() + check_sources()
 
 
 # --- repairs ------------------------------------------------------------------------------------------------
@@ -642,6 +662,8 @@ def clear_failure(key: str) -> None:
 def describe(c: Check) -> str:
     """What the repair for this check would do (for --dry-run and the report)."""
     if not c.repair:
+        if c.key.startswith(SOURCE):
+            return "none needed here: it is tried again by itself until the source answers"
         if c.kind in ("content", "perf"):
             return (f"none: a {'speed' if c.kind == 'perf' else 'content'} problem; a restart would not fix it, "
                     "so it needs a code or data fix")
@@ -806,7 +828,7 @@ def report(first: list[Check], repairs: dict, second: list[Check], history: dict
     failed = [c for c in first if not c.ok]
     new = [c for c in second if not c.ok and c.key not in {f.key for f in failed}]
     still = [c for c in failed if not after.get(c.key, c).ok]
-    stuck = [c for c in still + new if history.get(c.key, {}).get("nights", 0) >= STUCK_NIGHTS or c.urgent]
+    stuck = [c for c in still + new if history.get(c.key, {}).get("nights", 0) >= STUCK_NIGHTS or c.urgent or c.key.startswith(SOURCE)]
     # STUCK first, oldest first, then the rest in check order.
     failed.sort(key=lambda c: (c not in stuck, history.get(c.key, {}).get("first", "9999")))
     if not failed and not new:
@@ -816,14 +838,15 @@ def report(first: list[Check], repairs: dict, second: list[Check], history: dict
                    + (f"{len(plan(failed))} repairs planned (dry run)" if dry_run else
                       f"{len(failed) - len(still)} fixed, {len(still) + len(new)} still open"))
     if stuck:
-        since = min(history.get(c.key, {}).get("first") or dt.date.today().isoformat() for c in stuck)
+        since = min(getattr(c, "since", None) or history.get(c.key, {}).get("first") or dt.date.today().isoformat() for c in stuck)
         subject = f"{len(stuck)} STUCK since {since}, " + subject
     lines = [("DRY RUN: nothing repaired, emailed or recorded. " if dry_run else "") + subject, ""]
     for c in failed:
         a = after.get(c.key, c)
         fix = repairs.get(rkey(c))
         h = history.get(c.key)
-        tag = (f"STUCK, failing {h['nights']} nights in a row since {h['first']}: " if c in stuck and h else
+        tag = (f"STUCK since {c.since}: " if c.key.startswith(SOURCE) else
+               f"STUCK, failing {h['nights']} nights in a row since {h['first']}: " if c in stuck and h else
                "STUCK (urgent, from the first night): " if c in stuck else
                f"(failing {h['nights']} nights in a row since {h['first']}) " if h and h["nights"] > 1 else "")
         lines.append(f"- {tag}{c.what}: {c.detail or 'failed'}  [{c.kind}]")

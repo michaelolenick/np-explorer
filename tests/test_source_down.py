@@ -1,4 +1,4 @@
-"""A source outage is not a failure: the data stays, it is tried again, and only two nights in a row make it a REPEAT (owner, 2026-12-28)."""
+"""A source outage is not a failure: the data stays, it is tried again, and only three days make it STUCK or a REPEAT (owner, 2026-12-28 and 30)."""
 import datetime as dt
 import subprocess
 import zipfile
@@ -85,10 +85,30 @@ class Down:
         return list(self.rows) if "downs" in self.q else []
 
 
-def test_one_night_is_a_note_two_are_a_repeat():
-    one, two = Down(("nhtsa", 1, "empty file", True)), Down(("nhtsa", 2, "empty file", True))
-    assert datasets.down_lines(one) == ["nhtsa: source down, data unchanged, will retry (empty file)"] and datasets.repeats(one) == []
-    assert datasets.down_lines(two) == [] and datasets.repeats(two) == ["nhtsa: source down 2 nights in a row, data unchanged, still retrying (empty file)"]
+def test_a_note_until_the_third_day_then_a_repeat():
+    """Owner, 2026-12-30: "don't mark a source-down as STUCK until it's been down 3+ days"."""
+    conn = Down(("gov payroll", {"gov_pa": {"since": _ago(2.9), "texted": False}, "gov_tx": {"since": _ago(3), "texted": True}}, "HTTP 500"))
+    assert datasets.down_lines(conn, NOW) == ["gov payroll gov_pa: source down, data unchanged, will retry (HTTP 500)"]
+    assert datasets.repeats(conn, NOW) == ["gov payroll gov_tx: source down 3 days, data unchanged, still retrying (HTTP 500)"]
+
+
+def test_the_site_check_says_stuck_only_from_the_third_day():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("health_sk", ROOT / "scripts/health.py")
+    h = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(h)
+    ago = lambda d: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=d)).isoformat()      # noqa: E731
+    row = lambda d: Down(("gov payroll", {"gov_pa": {"since": ago(d), "texted": True}}, "HTTP 500"))      # noqa: E731
+    young, old = h.check_sources(row(1)), h.check_sources(row(4))
+    subject, text = h.report(young, {}, young)
+    assert "STUCK" not in subject + text and "all 1 checks passed" in subject
+    subject, text = h.report(old, {}, old, h.update_state({}, old, dt.date.today()))
+    assert subject.startswith("1 STUCK since " + ago(4)[:10]) and "Source down: gov payroll gov_pa: down 4 days" in text
+    assert not old[0].urgent and h.plan(old) == []                                    # no text and no repair from here
+    s = importlib.util.spec_from_file_location("daily_sk", ROOT / "scripts/daily_text.py")
+    d = importlib.util.module_from_spec(s)
+    s.loader.exec_module(d)
+    assert d.plain_stuck(text, {}, dt.date.today()) == []                             # the 7:10 text says it once, by itself
 
 
 def test_every_load_can_be_found_again_and_fsis_is_never_retried():
@@ -120,7 +140,7 @@ def test_each_source_has_its_own_count_of_days():
 
 def test_a_text_only_after_three_days_and_once():
     outs = {"gov_pa": {"since": _ago(4.5), "texted": False}, "gov_tx": {"since": _ago(9), "texted": True}, "gov_ny": {"since": _ago(2.9), "texted": False}}
-    conn = Down(("gov payroll", outs), ("sbir", {"sbir": {"since": _ago(3.1), "texted": False}}))
+    conn = Down(("gov payroll", outs, ""), ("sbir", {"sbir": {"since": _ago(3.1), "texted": False}}, ""))
     assert [said for _, _, said in datasets.long_down(conn, NOW)] == [
         "gov payroll gov_pa: source down 4 days, our data unchanged, still retrying", "sbir: source down 3 days, our data unchanged, still retrying"]
 
