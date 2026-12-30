@@ -34,7 +34,7 @@ def fresh(monkeypatch):
 
 
 def beacon(**kw):
-    d = {"i": "0123456789abcdef", "p": "/org/123?x=1", "r": "news.example.com", "a": "s", "t": 6000}
+    d = {"i": "0123456789abcdef", "p": "/org/123?x=1", "r": "news.example.com", "a": "w", "t": 6000}
     d.update(kw)
     return d
 
@@ -50,7 +50,7 @@ def test_counts_a_real_beacon(monkeypatch):
 def test_rejects_too_soon_no_interaction_bots_and_repeats(monkeypatch):
     fresh(monkeypatch)
     assert not humans.accept("8.8.8.8", UA, HDR, beacon(t=1200))                       # left before 3 seconds
-    assert not humans.accept("8.8.8.8", UA, HDR, beacon(a="v", t=2000))
+    assert not humans.accept("8.8.8.8", UA, HDR, beacon(a="m", t=2000))
     assert not humans.accept("8.8.8.8", "curl/8.0", HDR, beacon(a="v"))
     assert not humans.accept("8.8.8.8", UA, HDR, beacon(a="x"))                        # no recognised interaction
     assert not humans.accept("8.8.8.8", UA, HDR, beacon(a=None))
@@ -189,10 +189,43 @@ def test_cookies_give_a_stable_client_id_and_a_sliding_session(monkeypatch):
     assert set(p0) == {"page_location", "page_title", "page_referrer", "engagement_time_msec", "session_id"} and len(sent[0]["events"]) == 1
 
 
-def test_a_page_seen_for_three_seconds_counts_without_a_click(monkeypatch):
-    """Owner, 2026-12-27: an org page read without a scroll or click never reached Google Analytics."""
+def test_a_person_has_to_do_something(monkeypatch):
+    """Owner, 2026-12-30: 18,169 one-page visits from China passed "JavaScript ran, visible 3 seconds" on December 29."""
     from pathlib import Path
     fresh(monkeypatch)
-    assert humans.accept("8.8.8.8", UA, HDR, beacon(a="v", t=3001))
+    assert not humans.accept("8.8.8.8", UA, HDR, beacon(a="v", t=9000))                    # only visible
+    assert not humans.accept("8.8.8.8", UA, HDR, beacon(a="s", t=9000))                    # a script can scroll
+    assert all(humans.accept("8.8.8.8", UA, HDR, beacon(a=a, i=f"{n:016x}", t=3001)) for n, a in enumerate("mwtck"))
     js = (Path(__file__).resolve().parent.parent / "static" / "m.js").read_text()
-    assert "wait = 3000" in js and "visibilityState" in js and "scroll" not in js and "click" not in js
+    assert "wait = 3000" in js and "visibilityState" in js and "isTrusted" in js and 'a: "v"' not in js
+
+
+def day(views, suspect=None):
+    return {"countries": views, "top_countries": None, "suspect": suspect}
+
+
+def test_a_country_at_ten_times_its_average_is_suspect():
+    week = [day([["US", 400], ["CN", 40]]) for _ in range(7)]
+    assert humans.spikes({"US": 900, "CN": 401}, week) == {"CN": 40.0}
+    assert humans.spikes({"US": 900, "CN": 400, "FO": 99}, week) == {}                      # exactly ten times, and a handful from a small country
+    assert humans.spikes({"FO": 100}, week) == {"FO": 0.0}
+    assert humans.spikes({"CN": 9000}, []) == {}                                           # nothing to compare with
+
+
+def test_a_flood_does_not_become_the_new_normal():
+    flood = [day([["CN", 20000]], {"CN": {"humans": 1, "views": 20000, "usual": 40}}) for _ in range(9)]
+    assert humans.spikes({"CN": 15000}, flood + [day([["CN", 40]])] * 7) == {"CN": 40.0}
+
+
+def test_a_suspect_country_is_taken_out_and_said():
+    class Conn:
+        def execute(self, q, a=None):
+            self.rows = ([{"key": "CN", "n": 20000}, {"key": "US", "n": 500}] if "kind = 'country'" in q else
+                         [{"cc": "CN", "n": 18000}, {"cc": "US", "n": 450}, {"cc": None, "n": 2}] if "hv.seen" in q else [day([["US", 400], ["CN", 40]])] * 7)
+            return self
+
+        def fetchall(self):
+            return self.rows
+    t = humans.tally(Conn(), date(2026, 12, 29))
+    assert (t["humans"], t["views"]) == (452, 500) and t["suspect"] == {"CN": {"humans": 18000, "views": 20000, "usual": 40.0}}
+    assert humans.suspect_lines(t["suspect"]) == ["CN: 18,000 visitors, 20,000 page views, usually 40.0 a day"]

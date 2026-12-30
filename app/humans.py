@@ -37,11 +37,13 @@ router = APIRouter()
 _SITE = (urlsplit(SITE_URL).hostname or "").lower()
 ENABLED = analytics.ENABLED and _SITE in ("furp.org", "www.furp.org")
 FLUSH_EVERY = 10            # seconds
-MIN_MS = 2900               # the page was visible at least 3 s (owner, 2026-12-27; no click or scroll needed), a little slack for timer jitter
+MIN_MS = 2900               # the page was visible at least 3 s (owner, 2026-12-27), a little slack for timer jitter
 MAX_MS = 24 * 3600 * 1000
 PER_VISITOR_PER_MIN = 120   # signals per hash per minute
 MAX_KEYS = 30000            # buffered distinct (day, kind, key) counters per process: a hostile spray of paths cannot grow it
-ACTS = {"v", "s", "c", "k", "t"}     # v = visible; the others come from pages cached before 2026-12-27, which waited for a scroll, click, key or touch
+ACTS = {"m", "w", "t", "c", "k"}     # mouse moved, wheel, touch, click, key: one is required (owner, 2026-12-30). "v" (only visible) let 18,169 bots in on Dec 29.
+#                                      A bare scroll event is not enough: a script can scroll a page. A person's scroll comes with one of these.
+SPIKE, SPIKE_MIN = 10, 100           # a country with more than 10 times its 7-day average (and at least 100 page views) is suspect, not counted
 CID_COOKIE, SID_COOKIE, SESSION_SECONDS = "_fc", "_fs", 1800
 _CID = re.compile(r"^[0-9a-f]{24}$")
 _HEX = re.compile(r"^[0-9a-f]{8,32}$")
@@ -51,6 +53,7 @@ _CC = re.compile(r"^[A-Z0-9]{2}$")
 _lock = threading.Lock()
 _seen: dict[tuple, int] = {}         # (day, hash) -> page views
 _counts: dict[tuple, int] = {}       # (day, kind, key) -> n
+_where: dict[tuple, str] = {}        # (day, hash) -> country
 _pv_ids: dict[str, float] = {}       # page-view ids already counted (per process, a few minutes): a repeated beacon counts once
 _rate: dict[bytes, list] = {}        # hash -> [window start, n]
 _salt: tuple[date, bytes] | None = None
@@ -149,6 +152,7 @@ def accept(ip: str | None, ua: str, headers, data: dict, now: float | None = Non
                 _pv_ids.clear()
         _pv_ids[pid] = now
         _seen[(day, h)] = _seen.get((day, h), 0) + 1
+        _where[(day, h)] = cc
         for kind, key in (("page", page), ("country", cc), ("ref", ref)):
             k = (day, kind, key)
             if k in _counts or len(_counts) < MAX_KEYS:
@@ -249,17 +253,18 @@ def _flusher() -> None:
 
 
 def flush() -> int:
-    global _seen, _counts
+    global _seen, _counts, _where
     with _lock:
-        seen, counts, _seen, _counts = _seen, _counts, {}, {}
+        seen, counts, where, _seen, _counts, _where = _seen, _counts, _where, {}, {}, {}
     if not seen and not counts:
         return 0
     from app.db import pool
     with pool.connection() as conn, conn.transaction():
         cur = conn.cursor()
         # In key order: workers flushing overlapping keys in different orders could deadlock.
-        cur.executemany("INSERT INTO hv.seen (day, h, pv) VALUES (%s, %s, %s) ON CONFLICT (day, h) DO UPDATE SET pv = hv.seen.pv + EXCLUDED.pv",
-                        [(d, h, n) for (d, h), n in sorted(seen.items())])
+        cur.executemany("INSERT INTO hv.seen (day, h, pv, cc) VALUES (%s, %s, %s, %s) "
+                        "ON CONFLICT (day, h) DO UPDATE SET pv = hv.seen.pv + EXCLUDED.pv, cc = coalesce(hv.seen.cc, EXCLUDED.cc)",
+                        [(d, h, n, where.get((d, h))) for (d, h), n in sorted(seen.items())])
         cur.executemany("INSERT INTO hv.counts (day, kind, key, n) VALUES (%s, %s, %s, %s) "
                         "ON CONFLICT (day, kind, key) DO UPDATE SET n = hv.counts.n + EXCLUDED.n",
                         [(d, k, key, n) for (d, k, key), n in sorted(counts.items())])
@@ -293,6 +298,31 @@ async def beacon(request: Request):
 
 # --- the daily rollup -----------------------------------------------------------------------------------------------------
 
+def spikes(views: dict[str, int], before: list[dict]) -> dict[str, float]:
+    """{country: its usual page views a day} for each country with more than SPIKE times its average over its last 7 days that were not suspect
+    themselves (a flood must not become the new normal). before: earlier hv.daily rows, newest first."""
+    out = {}
+    for cc, n in views.items():
+        past = [dict(r["countries"] or r["top_countries"] or []).get(cc, 0) for r in before if cc not in (r["suspect"] or {})][:7]
+        if past and n >= SPIKE_MIN and n > SPIKE * sum(past) / len(past):
+            out[cc] = round(sum(past) / len(past), 1)
+    return out
+
+
+def tally(conn, d: date) -> dict:
+    """One day from the raw rows: people and page views, with suspect countries taken out and listed."""
+    views = {r["key"]: r["n"] for r in conn.execute("SELECT key, n FROM hv.counts WHERE day = %s AND kind = 'country' ORDER BY n DESC, key", (d,)).fetchall()}
+    people = {r["cc"]: r["n"] for r in conn.execute("SELECT cc, count(*) AS n FROM hv.seen WHERE day = %s GROUP BY 1", (d,)).fetchall()}
+    before = conn.execute("SELECT countries, top_countries, suspect FROM hv.daily WHERE day < %s AND humans IS NOT NULL ORDER BY day DESC LIMIT 60", (d,)).fetchall()
+    suspect = {cc: {"humans": people.get(cc, 0), "views": views[cc], "usual": usual} for cc, usual in spikes(views, before).items()}
+    return {"humans": sum(n for cc, n in people.items() if cc not in suspect), "views": sum(n for cc, n in views.items() if cc not in suspect),
+            "countries": [[cc, n] for cc, n in views.items()], "suspect": suspect}
+
+
+def suspect_lines(suspect: dict | None) -> list[str]:
+    return [f"{cc}: {s['humans']:,} visitors, {s['views']:,} page views, usually {s['usual']:,} a day" for cc, s in (suspect or {}).items()]
+
+
 def rollup(conn, upto: date | None = None) -> list[date]:
     """Turn every finished day's raw rows into one hv.daily row, then delete the raw rows and that day's salt (so the hashes can
     never be matched to an IP again). Returns the days rolled up."""
@@ -301,19 +331,20 @@ def rollup(conn, upto: date | None = None) -> list[date]:
         "SELECT day FROM (SELECT day FROM hv.salt UNION SELECT day FROM hv.seen UNION SELECT day FROM hv.counts) x WHERE day < %s ORDER BY day", (upto,)).fetchall()]
     for d in days:
         with conn.transaction():
-            humans = conn.execute("SELECT count(*) AS n FROM hv.seen WHERE day = %s", (d,)).fetchone()["n"]
-            pv = conn.execute("SELECT coalesce(sum(n), 0)::bigint AS n FROM hv.counts WHERE day = %s AND kind = 'page'", (d,)).fetchone()["n"]
+            t = tally(conn, d)
 
             def top(kind, k):
                 return [[r["key"], r["n"]] for r in conn.execute(
                     "SELECT key, n FROM hv.counts WHERE day = %s AND kind = %s ORDER BY n DESC, key LIMIT %s", (d, kind, k)).fetchall()]
-            conn.execute("""INSERT INTO hv.daily (day, humans, pageviews, top_pages, top_countries, top_referrers, rolled_at)
-                            VALUES (%s, %s, %s, %s, %s, %s, now())
+            conn.execute("""INSERT INTO hv.daily (day, humans, pageviews, top_pages, top_countries, top_referrers, countries, suspect, rolled_at)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())
                             ON CONFLICT (day) DO UPDATE SET humans = EXCLUDED.humans, pageviews = EXCLUDED.pageviews, top_pages = EXCLUDED.top_pages,
-                              top_countries = EXCLUDED.top_countries, top_referrers = EXCLUDED.top_referrers, rolled_at = now()""",
-                         (d, humans, pv, json.dumps(top("page", 20)), json.dumps(top("country", 10)), json.dumps(top("ref", 20))))
-            for t in ("seen", "counts", "salt"):
-                conn.execute(f"DELETE FROM hv.{t} WHERE day = %s", (d,))
+                              top_countries = EXCLUDED.top_countries, top_referrers = EXCLUDED.top_referrers,
+                              countries = EXCLUDED.countries, suspect = EXCLUDED.suspect, rolled_at = now()""",
+                         (d, t["humans"], t["views"], json.dumps(top("page", 20)), json.dumps([c for c in t["countries"] if c[0] not in t["suspect"]][:10]),
+                          json.dumps(top("ref", 20)), json.dumps(t["countries"]), json.dumps(t["suspect"])))
+            for table in ("seen", "counts", "salt"):
+                conn.execute(f"DELETE FROM hv.{table} WHERE day = %s", (d,))
     return days
 
 
@@ -386,15 +417,15 @@ def cloudflare_pull(conn, days_total: int = 7, adaptive_days: int = 7, sleep=tim
 
 def live_today(conn) -> dict:
     """Today's count so far (UTC), from the raw rows. Buffered beacons not yet written are missing: up to ~10 s per worker."""
-    d = today()
-    humans = conn.execute("SELECT count(*) AS n FROM hv.seen WHERE day = %s", (d,)).fetchone()["n"]
-    pv = conn.execute("SELECT coalesce(sum(n), 0)::bigint AS n FROM hv.counts WHERE day = %s AND kind = 'page'", (d,)).fetchone()["n"]
-    return {"day": d, "humans": humans, "pageviews": pv}
+    t = tally(conn, today())
+    return {"day": today(), "humans": t["humans"], "pageviews": t["views"], "suspect": suspect_lines(t["suspect"])}
 
 
 def admin_data(conn, days: int = 30) -> dict:
     rows = conn.execute("SELECT * FROM hv.daily WHERE day >= %s ORDER BY day DESC", (today() - timedelta(days=days),)).fetchall()
     latest = next((r for r in rows if r["humans"] is not None), None)
+    for r in rows:
+        r["suspect_lines"] = suspect_lines(r["suspect"])
     return {"rows": rows, "latest": latest, "today": live_today(conn)}
 
 
@@ -417,10 +448,14 @@ def email_text(conn, link: str = "https://furp.org/admin#visitors") -> tuple[str
         ratio = f" ({100 * r['humans'] / r['cf_uniques']:.1f}% of Cloudflare's {r['cf_uniques']:,} unique IPs)" if r["cf_uniques"] else ""
     trend = ", ".join(f"{x['day']:%m-%d} {x['humans']:,}" for x in reversed(rows))
     summary = f"{r['humans']:,} verified human visitors on {day:%b %d}"
+    held = suspect_lines(r.get("suspect"))
+    if held:
+        summary += f" ({', '.join(r['suspect'])} spike left out)"
+    odd = "".join(f"\n  SUSPECT, not counted (over {SPIKE} times its 7-day average): {x}" for x in held)
     body = f"""{summary}.
 
 SUMMARY for {day:%A %Y-%m-%d} (UTC day)
-  Verified humans (JavaScript ran, page visible 3+ s): {_fmt(r['humans'])}{ratio}
+  Verified humans (page visible 3+ s, and a mouse move, scroll, touch, click or key): {_fmt(r['humans'])}{ratio}{odd}
   Human page views: {_fmt(r['pageviews'])}
   Cloudflare likely-human visits (proxy, Free plan has no bot score): {_fmt(r['cf_likely_human'])}
   Cloudflare unique IPs, all traffic: {_fmt(r['cf_uniques'])}   requests: {_fmt(r['cf_requests'])}
