@@ -105,7 +105,7 @@ def search_counts(conn, start, end) -> tuple[int, int]:
     return bad, total
 
 
-def urgent(bad: int, total: int, left: float | None, stuck: list[str], jumps: int) -> list[str]:
+def urgent(bad: int, total: int, left: float | None, stuck: list[str], jumps: list[str]) -> list[str]:
     out = []
     if total and bad / total > watch.SHARE:
         out.append(f"search failing ({bad}/{total})")
@@ -114,9 +114,7 @@ def urgent(bad: int, total: int, left: float | None, stuck: list[str], jumps: in
     elif left <= watch.NEAR_DOLLARS:
         out.append(f"OpenRouter key has ${max(left, 0):.2f} left")
     out += stuck
-    if jumps:
-        out.append(f"{jumps} sudden traffic jump(s)")
-    return out
+    return out + jumps
 
 
 def message(day: dt.date, items: list[str], people: str) -> str:
@@ -157,7 +155,7 @@ def build() -> str:
         f"New: {p['accounts']} accounts, {p['email_signups']} email. MCP: {m['users']} users, {m['calls']} calls.",
         f"Requests {cur['log']['requests']:,} ({traffic_report.change(cur['log']['requests'], prev['log']['requests'])}). "
         f"Search errors {bad}/{total}. Key " + ("?" if left is None else f"${left:.2f}") + " left.", *([who] if who else [])])
-    return message(day, urgent(bad, total, left, stuck, len(traffic_report.jumps(cur, prev, base))), usage)
+    return message(day, urgent(bad, total, left, stuck, traffic_report.jumps(cur, base, text=True)), usage)
 
 
 def main() -> int:

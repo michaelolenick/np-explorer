@@ -1,6 +1,5 @@
 """The owner's morning email (2026-12-23): "FURP Traffic Report: Wednesday, December 23, 2026". People and bots counted
-separately, each against the day before and the week before the Cloudflare bot challenge went off (Dec 16-22), with any
-sudden jump at the top. It replaced the daily usage report; queued notices and alerts ride along underneath so nothing
+separately, each against the day before and the average of the 7 days before it, with any spike or drop at the top. It replaced the daily usage report; queued notices and alerts ride along underneath so nothing
 is lost and there is one email.
 
 People come from the site's own visit records; bots from the web server's log (what reaches our server: pages Cloudflare
@@ -21,9 +20,10 @@ from app import analytics, report, traffic_who
 log = logging.getLogger("np.traffic")
 
 TO = "mfolenick@gmail.com"
-BASE_FIRST, BASE_DAYS = date(2026, 12, 16), 7                      # before the challenge went off (Dec 23, 2026)
-BASELINE_FILE = Path.home() / "furp-config" / "traffic_baseline.json"
-JUMP = 1.5                                                        # a day this much above the day before, or the baseline
+BASE_DAYS = 7                                                     # the days before the one reported
+LOG_DAYS_FILE = Path.home() / "furp-config" / "traffic_days.json"
+SPIKE = 2.0                                                       # twice the 7-day average, or half of it (owner, 2026-12-30)
+TEXTED = {"requests": "Requests", "visitors": "People", "page_views": "Page views", "searches": "Searches", "calls": "MCP calls"}
 OURS = ("127.0.0.1", "::1", "20.168.8.141", "20.25.183.168")
 
 SEARCH = re.compile(r"googlebot|google-inspectiontool|bingbot|bingpreview|duckduckbot|applebot(?!-extended)|yandexbot|"
@@ -127,38 +127,55 @@ def day_numbers(conn, day: date, logs: dict) -> dict:
             "crawlers": dict(logs["crawlers"].most_common(8))}
 
 
-def baseline(conn) -> dict:
-    """The average day of Dec 16-22, computed once and kept (the logs rotate away)."""
-    if BASELINE_FILE.exists():
-        return json.loads(BASELINE_FILE.read_text())
-    days = [BASE_FIRST + timedelta(days=i) for i in range(BASE_DAYS)]
-    logs = read_logs(days)
-    nums = [day_numbers(conn, d, logs[d]) for d in days if logs[d]["c"]]
-    hours = sorted(n for d in days for n in logs[d]["hours"].values())
-    avg = lambda group, k: round(sum(n[group][k] for n in nums) / len(nums))      # noqa: E731
+def week_logs(day: date, fresh: dict[date, dict]) -> dict[date, dict]:
+    """The log counts of the 7 days before `day`. Finished days are kept in LOG_DAYS_FILE, so each morning only yesterday is read."""
+    try:
+        kept = json.loads(LOG_DAYS_FILE.read_text())
+    except (OSError, ValueError):
+        kept = {}
+    for d, x in ((d, x) for d, x in fresh.items() if x["c"] and d < datetime.now(report.CHICAGO).date()):      # finished days only
+        kept[d.isoformat()] = {k: dict(x[k]) for k in ("c", "hours", "crawlers")}
+    days = [day - timedelta(days=i) for i in range(1, BASE_DAYS + 1)]
+    missing = [d for d in days if d.isoformat() not in kept]
+    if missing:
+        for d, x in read_logs(missing).items():
+            if x["c"]:                                              # no log for that day: left out of the average
+                kept[d.isoformat()] = {k: dict(x[k]) for k in ("c", "hours", "crawlers")}
+    LOG_DAYS_FILE.parent.mkdir(exist_ok=True)
+    LOG_DAYS_FILE.write_text(json.dumps({k: kept[k] for k in sorted(kept)[-30:]}))
+    return {d: {k: Counter(kept[d.isoformat()][k]) for k in ("c", "hours", "crawlers")} for d in days if kept.get(d.isoformat(), {}).get("c")}
+
+
+def baseline(conn, day: date, fresh: dict[date, dict]) -> dict:
+    """The average of the 7 days before `day` (owner, 2026-12-30: it was a fixed week, December 16 to 22, so every morning was a jump).
+    People are counted again each time: a visit found to be a bot later leaves the average too."""
+    logs = week_logs(day, fresh)
+    nums = [day_numbers(conn, d, x) for d, x in logs.items()]
+    hours = sorted(n for x in logs.values() for n in x["hours"].values()) or [0]
+    avg = lambda group, k: round(sum(n[group][k] for n in nums) / max(1, len(nums)))      # noqa: E731
     out = {g: {k: avg(g, k) for k, _ in rows} for g, rows in (("log", LOG_ROWS), ("people", PEOPLE_ROWS), ("mcp", MCP_ROWS))}
-    out |= {"days": len(nums), "median_hour": hours[len(hours) // 2], "p90_hour": hours[int(len(hours) * 0.9)],
-            "peak_hour": hours[-1]}
-    out["mcp"] = {k: 0 for k, _ in MCP_ROWS}                        # there was no connector then
-    BASELINE_FILE.parent.mkdir(exist_ok=True)
-    BASELINE_FILE.write_text(json.dumps(out))
-    return out
+    return out | {"days": len(nums), "median_hour": hours[len(hours) // 2], "p90_hour": hours[int(len(hours) * 0.9)], "peak_hour": hours[-1]}
 
 
-def jumps(cur: dict, prev: dict, base: dict) -> list[str]:
-    """Big rises only, with a floor so small numbers don't cry wolf."""
+def jumps(cur: dict, base: dict, text: bool = False) -> list[str]:
+    """What is at least twice its 7-day average, or at most half of it, with a floor so small numbers don't cry wolf. text=True: only the
+    totals worth a text message (TEXTED); the breakdown by kind of bot stays in the email."""
+    if not base["days"]:
+        return []
     out = []
-    checks = [("log", LOG_ROWS, 100_000), ("people", PEOPLE_ROWS, 200), ("mcp", MCP_ROWS, 200)]
-    floors = {"accounts": 10, "email_signups": 10, "users": 10}
-    for group, rows, floor in checks:
+    floors = {"accounts": 10, "email_signups": 10, "users": 10, "connections": 10}
+    for group, rows, floor in (("log", LOG_ROWS, 100_000), ("people", PEOPLE_ROWS, 200), ("mcp", MCP_ROWS, 200)):
         for k, label in rows:
-            n = cur[group][k]
-            for name, ref in (("the day before", prev[group][k]), ("the pre-change average", base[group][k])):
-                if n >= JUMP * ref and n - ref >= floors.get(k, floor):
-                    out.append(f"{label}: {n:,}, up from {ref:,} ({name}).")
-                    break
-    if cur["peak_hour"] >= 2 * base["p90_hour"]:
-        out.append(f"Busiest hour: {cur['peak_hour']:,} requests, over twice the usual busy hour ({base['p90_hour']:,}).")
+            n, ref = cur[group][k], base[group][k]
+            if (text and k not in TEXTED) or abs(n - ref) < floors.get(k, floor):
+                continue
+            label = TEXTED[k] if text else label
+            if n >= SPIKE * ref:
+                out.append(f"{label} {n:,}, " + (f"{n / ref:.1f} times the 7-day average ({ref:,})" if ref else "none in the 7 days before"))
+            elif n * SPIKE <= ref:
+                out.append(f"{label} {n:,}, down {100 * (ref - n) / ref:.0f}% from the 7-day average ({ref:,})")
+    if not text and cur["peak_hour"] >= SPIKE * base["p90_hour"]:
+        out.append(f"Busiest hour {cur['peak_hour']:,} requests, over twice the usual busy hour ({base['p90_hour']:,})")
     return out
 
 
@@ -169,7 +186,7 @@ def change(n: int, ref: int) -> str:
 
 
 def table(cur: dict, prev: dict, base: dict, group: str, rows: list) -> str:
-    out = [f"{'':<46}{'Day':>11}{'Day before':>12}{'Change':>8}{'Before*':>11}{'Change':>8}"]
+    out = [f"{'':<46}{'Day':>11}{'Day before':>12}{'Change':>8}{'7-day avg':>11}{'Change':>8}"]
     for k, label in rows:
         n, p, b = cur[group][k], prev[group][k], base[group][k]
         out.append(f"{label:<46}{n:>11,}{p:>12,}{change(n, p):>8}{b:>11,}{change(n, b):>8}")
@@ -177,10 +194,10 @@ def table(cur: dict, prev: dict, base: dict, group: str, rows: list) -> str:
 
 
 def text_of(day: date, cur: dict, prev: dict, base: dict, who: str = "") -> str:
-    up = jumps(cur, prev, base)
-    top = "SUDDEN JUMP:\n" + "\n".join("- " + j for j in up) if up else "No sudden jumps."
+    up = jumps(cur, base)
+    top = "SPIKE OR DROP:\n" + "\n".join(f"- {j}." for j in up) if up else "No spikes or drops."
     hours = (f"Requests an hour: median {cur['median_hour']:,}, busiest {cur['peak_hour']:,}. Day before: {prev['median_hour']:,} "
-             f"and {prev['peak_hour']:,}. Before*: median {base['median_hour']:,}, busy hours (90th percentile) "
+             f"and {prev['peak_hour']:,}. The 7 days before: median {base['median_hour']:,}, busy hours (90th percentile) "
              f"{base['p90_hour']:,}, peak {base['peak_hour']:,}.")
     crawlers = ", ".join(f"{k} {v:,}" for k, v in cur["crawlers"].items()) or "none"
     return "\n\n".join([
@@ -188,7 +205,7 @@ def text_of(day: date, cur: dict, prev: dict, base: dict, who: str = "") -> str:
         "MCP CONNECTOR (signed-in accounts)\n" + table(cur, prev, base, "mcp", MCP_ROWS),
         "ALL TRAFFIC, BY WHO SENT IT\n" + table(cur, prev, base, "log", LOG_ROWS), hours,
         f"Largest crawlers (by the name they give): {crawlers}.",
-        f"* Before = the average day of December 16-22, before the Cloudflare bot challenge went off on December 23.\n"
+        "7-day avg = the average of the 7 days before this one. A spike is at least twice that, a drop at most half.\n"
         "Counted at our own server (not what Cloudflare serves from its cache or blocks). People are counted by the site's "
         "visit records, so a scraper that imitates a browser well can be counted as a person."])
 
@@ -201,7 +218,7 @@ def build(conn, day: date) -> tuple[str, str]:
     logs = read_logs([before, day])
     cur, prev = day_numbers(conn, day, logs[day]), day_numbers(conn, before, logs[before])
     subject = f"FURP Traffic Report: {day:%A}, {day:%B} {day.day}, {day.year}"
-    base = baseline(conn)
+    base = baseline(conn, day, logs)
     who = logs[day]["who"]
     LAST.update(day=day, cur=cur, prev=prev, base=base, who=who.line())
     return subject, text_of(day, cur, prev, base, who.text())

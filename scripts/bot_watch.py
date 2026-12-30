@@ -1,8 +1,7 @@
-"""Tell the owner if traffic jumps after the Cloudflare challenge went off (owner, 2026-12-23: "tell me before
-changing anything"). This only reports: it changes nothing.
+"""Tell the owner at once when an hour has twice the requests of the average hour of the past 7 days (owner, 2026-12-23: "tell me before
+changing anything"; 2026-12-30: against the trailing 7 days, not a fixed week). This only reports: it changes nothing.
 
-    python scripts/bot_watch.py baseline     # once, before the change: requests per hour over the past days
-    python scripts/bot_watch.py              # cron, hourly: compare the last full hour; email if it at least doubled
+    python scripts/bot_watch.py              # cron, hourly: compare the last full hour; at most one text and email a day
 """
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ from pathlib import Path
 LOGS = "/var/log/nginx/access.log"
 STATE = Path.home() / "furp-config" / "bot_watch.json"
 STAMP = re.compile(r"\[(\d\d/\w{3}/\d{4}:\d\d):")
-FACTOR = 2.0
+FACTOR, DAYS = 2.0, 7
 FLOOR = 3000            # requests an hour below which a doubling is noise
 TO = "mfolenick@gmail.com"
 
@@ -38,39 +37,49 @@ def hourly(paths: list[str]) -> collections.Counter:
     return c
 
 
-def baseline() -> None:
-    week = [LOGS + ".1"] + [f"{LOGS}.{i}.gz" for i in range(2, 8)]      # by age: a name sort picks the oldest files
-    counts = hourly([p for p in week if Path(p).exists()])
-    values = sorted(counts.values())
-    high = values[int(len(values) * 0.9)] if values else 0
-    STATE.parent.mkdir(exist_ok=True)
-    STATE.write_text(json.dumps({"hours": len(values), "median": values[len(values) // 2] if values else 0, "p90": high,
-                                 "taken": dt.datetime.now().isoformat(), "alerted": ""}))
-    print(STATE.read_text())
+def when(key: str) -> dt.datetime:
+    return dt.datetime.strptime(key, "%d/%b/%Y:%H")
+
+
+def usual(by_hour: dict[str, int], hour: dt.datetime) -> tuple[float, int]:
+    """(average requests an hour over the 7 days before this hour, how many hours that is)."""
+    past = [n for k, n in by_hour.items() if hour - dt.timedelta(days=DAYS) <= when(k) < hour]
+    return (sum(past) / len(past) if past else 0.0), len(past)
+
+
+def baseline() -> dict[str, int]:
+    """The hours of the past week from the logs: once, or after a gap. After that each run adds its own hour."""
+    week = [LOGS, LOGS + ".1"] + [f"{LOGS}.{i}.gz" for i in range(2, DAYS + 2)]      # by age: a name sort picks the oldest files
+    return dict(hourly([p for p in week if Path(p).exists()]))
 
 
 def check() -> None:
-    if not STATE.exists():
-        return
-    state = json.loads(STATE.read_text())
-    hour = (dt.datetime.now() - dt.timedelta(hours=1)).strftime("%d/%b/%Y:%H")
-    n = hourly([p for p in (LOGS, LOGS + ".1") if Path(p).exists()])[hour]
-    limit = max(FLOOR, FACTOR * state["p90"])
-    print(f"{dt.datetime.now():%F %H:%M} last hour {n} requests, alert above {limit:.0f}")
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    now = dt.datetime.now().replace(minute=0, second=0, microsecond=0)
+    hour = now - dt.timedelta(hours=1)
+    recent = hourly([p for p in (LOGS, LOGS + ".1") if Path(p).exists()])
+    n = recent[hour.strftime("%d/%b/%Y:%H")]
+    by_hour = {**state.get("by_hour", {}), **recent}
+    if usual(by_hour, hour)[1] < 24 * (DAYS - 1):
+        by_hour = {**baseline(), **by_hour}
+    by_hour = {k: v for k, v in by_hour.items() if now - dt.timedelta(days=DAYS + 1) <= when(k) < now}
+    avg, _ = usual(by_hour, hour)
+    limit = max(FLOOR, FACTOR * avg)
+    print(f"{dt.datetime.now():%F %H:%M} last hour {n} requests, 7-day average {avg:.0f}, alert from {limit:.0f}")
+    state = {"by_hour": by_hour, "alerted": state.get("alerted", "")}
     today = dt.date.today().isoformat()
-    if n <= limit or state.get("alerted") == today:
-        return
-    from app import emergency, report
-    emergency.text("traffic", f"traffic jump: {n:,} requests last hour (usual busy hour {state['p90']:,}). Nothing changed.", hours=12)
-    report.REPORT_TO = TO
-    body = (f"Traffic jumped after the Cloudflare bot challenge went off.\n\nLast full hour ({hour}): {n:,} requests.\n"
-            f"Before the change: median {state['median']:,} an hour, busy hours (90th percentile) {state['p90']:,}.\n\n"
-            "Nothing has been changed. Reply to say what you want done.")
-    ok, _ = report.send("FURP: traffic is up since the bot challenge went off", body, f"<pre>{body}</pre>")
-    if ok:
-        state["alerted"] = today
-        STATE.write_text(json.dumps(state))
+    if n >= limit and state["alerted"] != today:
+        from app import emergency, report
+        emergency.text("traffic", f"traffic spike: {n:,} requests last hour, {n / max(avg, 1):.1f} times the 7-day average ({avg:,.0f}). Nothing changed.", hours=12)
+        report.REPORT_TO = TO
+        body = (f"Traffic spike.\n\nLast full hour ({hour:%b} {hour.day}, {hour:%H}:00): {n:,} requests.\n"
+                f"Average hour over the 7 days before: {avg:,.0f}.\n\nNothing has been changed. Reply to say what you want done.")
+        ok, _ = report.send("FURP: traffic spike", body, f"<pre>{body}</pre>")
+        if ok:
+            state["alerted"] = today
+    STATE.parent.mkdir(exist_ok=True)
+    STATE.write_text(json.dumps(state))
 
 
 if __name__ == "__main__":
-    baseline() if sys.argv[1:] == ["baseline"] else check()
+    check()
