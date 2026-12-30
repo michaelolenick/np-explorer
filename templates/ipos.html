@@ -45,7 +45,7 @@
 {% if biggest %}
 <h2>Biggest IPOs by gross proceeds</h2>
 <div class="scroll"><table class="sortable"><thead><tr><th>Priced</th><th>Company</th><th class="n">Price</th><th>Range</th><th class="n">Shares</th><th class="n">Gross proceeds</th><th>Listing</th><th>Lead underwriters</th></tr></thead>
-<tbody>{% for b in biggest %}<tr><td>{{ b.offer_date }}</td><td><a href="{{ ipos.path(b.cik, b.name) }}">{{ b.name }}</a></td><td class="n">${{ "%.2f" | format(b.offer_price) }}</td><td>{% if b.price_low %}${{ "%.2f" | format(b.price_low) }}&ndash;${{ "%.2f" | format(b.price_high) }}{% endif %}</td><td class="n">{{ b.offer_shares | num }}</td><td class="n">{{ b.offer_proceeds | money }}</td><td>{{ b.offer_exchange or "" }}{% if b.offer_ticker %} {{ b.offer_ticker }}{% endif %}</td><td>{{ b.lead_underwriters or "" }}</td></tr>{% endfor %}</tbody></table></div>
+<tbody>{% for b in biggest %}<tr><td>{{ b.offer_date }}</td><td><a href="{{ ipos.path(b.cik, b.name) }}">{{ b.name }}</a></td><td class="n">{{ b.offer_price | price }}</td><td>{% if b.price_low %}{{ b.price_low | price }}&ndash;{{ b.price_high | price }}{% endif %}</td><td class="n">{{ b.offer_shares | num }}</td><td class="n">{{ b.offer_proceeds | money }}</td><td>{{ b.offer_exchange or "" }}{% if b.offer_ticker %} {{ b.offer_ticker }}{% endif %}</td><td>{{ b.lead_underwriters or "" }}</td></tr>{% endfor %}</tbody></table></div>
 <p class="muted">The full list is the <a href="/boards/ipo-biggest">Biggest IPOs</a> leaderboard.</p>
 {% endif %}
 {% if top_underwriters %}

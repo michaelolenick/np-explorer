@@ -27,7 +27,7 @@ from app.cache import ttl_lru
 from app.config import BETA, GA_MEASUREMENT_ID, CORRECTIONS_EMAIL, GITHUB_URL, INFO_EMAIL, ROOT, SITE_URL, SUPPORT_EMAIL
 from app import alliance, plain_words
 from app import event_spending
-from app.fmt import FILTERS, current_year, propublica_filing
+from app.fmt import FILTERS, current_year, money, propublica_filing
 from app.names import normalize_org
 from app.ratelimit import RateLimiter
 
@@ -1200,7 +1200,7 @@ def org_page(request: Request, key: str):
         o = data["org"]
         rev = o.get("latest_total_revenue")
         chat.note(request, "viewed " + o["name"], "org", ein, o["name"], "",
-                  f"{o['name']}: " + (f"revenue ${rev:,.0f}" if rev else "nonprofit profile") + (f", {o.get('state')}" if o.get("state") else ""))
+                  f"{o['name']}: " + (f"revenue {money(rev)}" if rev else "nonprofit profile") + (f", {o.get('state')}" if o.get("state") else ""))
     except Exception:  # noqa: BLE001
         pass
     from app import lead as lead_mod
@@ -1444,7 +1444,7 @@ def contractor_page(request: Request, key: str):
 
 def _usd(n) -> str | None:
     try:
-        return "${:,.0f}".format(float(n)) if n is not None else None
+        return money(float(n)) if n is not None else None
     except (TypeError, ValueError):
         return None
 

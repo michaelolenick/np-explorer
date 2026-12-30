@@ -11,6 +11,7 @@ import pytest
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from app import boards as B
+from app.fmt import FILTERS
 from app import cite, csvfoot, sharecard
 from app.config import ROOT, SITE_URL
 
@@ -55,6 +56,7 @@ def test_citation_url_keeps_query_and_defaults_to_today():
 def _env():
     env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True, undefined=StrictUndefined)
     cite.install(env)
+    env.filters.update(FILTERS)
     env.globals["ideas_token"] = lambda: "t"      # the daily-finds signup box on About
     return env
 

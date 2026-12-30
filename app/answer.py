@@ -22,7 +22,7 @@ import re
 
 import httpx
 
-from app import ask, db
+from app import ask, db, fmt
 
 log = logging.getLogger("np.answer")
 MAX_ROWS = 20
@@ -206,8 +206,33 @@ def _data_numbers(obj, out: list) -> list:
     return out
 
 
+_MONEY = re.compile(r"(\$|[\u00a3\u20ac\u00a5]|\b(?:GBP|EUR|JPY|CHF|CAD|AUD|INR|CNY|HKD|SEK|NOK|DKK)\s)\s?(\d[\d,]*(?:\.\d+)?)"
+                    r"\s?(trillion|billion|million|thousand|bn|[KMBTkm]\b)?")
+_SIZE = {"t": 1e12, "b": 1e9, "m": 1e6, "k": 1e3, "th": 1e3}
+
+
+def _amounts(text: str) -> list[tuple[bool, float]]:
+    """[(in dollars, value)] for the amounts written in a text."""
+    out = []
+    for cur, n, unit in _MONEY.findall(text):
+        u = unit.lower()
+        out.append((cur == "$", float(n.replace(",", "")) * (_SIZE["th"] if u == "thousand" else _SIZE.get(u[:1], 1))))
+    return out
+
+
+def foreign_as_dollars(answer: str, data: dict) -> bool:
+    """True when the answer puts a $ on an amount the data gives in another currency (owner, 2026-12-30)."""
+    held = _amounts(json.dumps(data, default=str, ensure_ascii=False))
+    foreign, dollars = [v for d, v in held if not d], [v for d, v in held if d]
+    near = lambda v, vals: any(abs(v - n) <= 0.051 * n for n in vals)  # noqa: E731
+    return any(d and near(v, foreign) and not near(v, dollars) for d, v in _amounts(answer))
+
+
 def numbers_ok(answer: str, data: dict) -> bool:
     """Every number in the answer matches one in the data: exactly, or within the rounding the answer shows."""
+    if foreign_as_dollars(answer, data):
+        log.info("answer: dropped, a foreign amount written in dollars")
+        return False
     nums = _data_numbers(data, [])
     for tok in _NUM.findall(answer):
         v = _value(tok)
@@ -259,9 +284,14 @@ def no_em_dash(text: str) -> str:
     return re.sub(r"\s*\u2014\s*", ", ", text or "")
 
 
+def tidy(text: str) -> str:
+    """Model text as FURP prints it: no em dashes, and every amount in the one money format (app/fmt.py)."""
+    return fmt.clean_money(no_em_dash(text))
+
+
 def link(text: str, links: dict) -> str:
     """HTML: the answer escaped, each name (as written in the rows, any capitalization) linked once."""
-    out = html.escape(no_em_dash(text))
+    out = html.escape(tidy(text))
     used: list[tuple[int, int]] = []
     for name in sorted(links, key=len, reverse=True):
         if len(name) < 4:

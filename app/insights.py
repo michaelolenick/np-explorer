@@ -28,7 +28,7 @@ import pkgutil
 import re
 import time
 
-from app import db, freshness
+from app import db, fmt, freshness
 
 log = logging.getLogger("np.insights")
 
@@ -38,18 +38,11 @@ TIMEOUT_MS = 150_000
 DOMAINS_PKG = "app.insights_data"
 
 
-def money(v) -> str:
+def money(v, currency: str = "USD") -> str:
     try:
-        v = float(v)
+        return fmt.short(float(v), currency)
     except (TypeError, ValueError):
         return ""
-    a = abs(v)
-    sign = "-" if v < 0 else ""
-    for lim, suf in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
-        if a >= lim:
-            x = a / lim
-            return f"{sign}${x:.1f}{suf}".replace(".0" + suf, suf)
-    return f"{sign}${a:,.0f}"
 
 
 class _Row(dict):
@@ -84,12 +77,13 @@ def hook_for(ins: dict, rows: list[dict]) -> str:
     r = _Row({k: ("" if v is None else v) for k, v in rows[0].items()})
     for k, v in list(r.items()):
         if isinstance(v, (int, float)) and not isinstance(v, bool):
-            r[k + "_m"] = money(v)
+            r[k + "_m"] = money(v, (ins.get("currency") or {}).get(k, "USD"))
+            r[k + "_p"] = fmt.price(v, (ins.get("currency") or {}).get(k, "USD"))
             r[k + "_n"] = f"{v:,.0f}"
     r["n"] = len(rows)
     text = ins["hook"].format_map(r)
     text = re.sub(r"\b1 (owner|investor|employee)s\b", r"1 \1", text)
-    return re.sub(r"\s+", " ", text).strip()
+    return fmt.clean_money(re.sub(r"\s+", " ", text).strip())
 
 
 def query(ins: dict) -> list[dict]:
@@ -202,30 +196,37 @@ def link_for(link: str | None, row: dict) -> str | None:
         return None
 
 
-def fmt_cell(v, fmt: str) -> str:
+def fmt_cell(v, kind: str) -> str:
     if v is None or v == "":
         return ""
     try:
-        if fmt == "money":
+        if kind == "money":
             return money(v)
-        if fmt == "int":
+        if kind == "gbp":
+            return money(v, "GBP")
+        if kind == "price":
+            return fmt.price(v)
+        if kind == "int":
             return f"{float(v):,.0f}"
-        if fmt == "pct":
+        if kind == "pct":
             return f"{float(v):,.0f}%"
-        if fmt == "year":
+        if kind == "year":
             return str(int(float(v)))
     except (TypeError, ValueError):
         pass
     return str(v)
 
 
+NUMERIC = ("money", "gbp", "price", "int", "pct")
+
+
 def page_rows(run: dict) -> tuple[list[dict], list[list[dict]]]:
     """(column headings, rows of cells {text, url}) for the /insight page."""
     cols = run["cols"] if isinstance(run["cols"], list) else json.loads(run["cols"])
-    heads = [{"label": c[1], "num": c[2] in ("money", "int", "pct")} for c in cols]
+    heads = [{"label": c[1], "num": c[2] in NUMERIC} for c in cols]
     rows = run["rows"] if isinstance(run["rows"], list) else json.loads(run["rows"])
     body = [[{"text": fmt_cell(r.get(c[0]), c[2]), "url": link_for(c[3], r) if len(c) > 3 else None,
-              "num": c[2] in ("money", "int", "pct")} for c in cols] for r in rows]
+              "num": c[2] in NUMERIC} for c in cols] for r in rows]
     return heads, body
 
 

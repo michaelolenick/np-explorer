@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from app import db, foia_data as D
+from app.fmt import money
 
 log = logging.getLogger("np.foia")
 router = APIRouter()
@@ -112,7 +113,7 @@ def org_context(ein: str) -> dict | None:
 # ---- letters ----------------------------------------------------------------------------------------------------------
 
 def _money(n) -> str:
-    return "${:,.0f}".format(float(n or 0))
+    return money(n or 0)
 
 
 def _years(a: dict) -> str:

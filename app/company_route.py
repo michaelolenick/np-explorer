@@ -21,7 +21,7 @@ import threading
 import time
 import urllib.parse
 
-from app import db
+from app import db, fmt
 
 log = logging.getLogger("np.company_route")
 
@@ -534,7 +534,6 @@ def peers(cik: str, named: list[str] | None = None, limit: int = 15) -> dict:
 
 def money(v) -> str:
     try:
-        v = float(v)
+        return fmt.short(float(v), units=((1e9, "B", 1), (1e6, "M", 1)))
     except (TypeError, ValueError):
         return ""
-    return f"${v / 1e9:.1f}B" if v >= 1e9 else f"${v / 1e6:.1f}M" if v >= 1e6 else f"${v:,.0f}"

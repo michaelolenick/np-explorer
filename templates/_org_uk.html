@@ -10,9 +10,9 @@
 {% endif %}
 {% if ukx.grants %}
 <h3>Grants to UK charities</h3>
-<p>{{ ukx.n_grants | num }} UK recipient{{ "s" if ukx.n_grants != 1 }} on its Form 990 grant schedules, ${{ "{:,}".format((ukx.grants_total or 0) | int) }} in all, where the filing puts the recipient in the UK and the name equals a registered charity&rsquo;s.</p>
+<p>{{ ukx.n_grants | num }} UK recipient{{ "s" if ukx.n_grants != 1 }} on its Form 990 grant schedules, {{ ((ukx.grants_total or 0) | int) | money }} in all, where the filing puts the recipient in the UK and the name equals a registered charity&rsquo;s.</p>
 <div class="scroll"><table class="sortable"><thead><tr><th>UK charity</th><th>Region</th><th class="n">Grants</th><th class="n">Total</th><th>Years</th></tr></thead>
-<tbody>{% for g in ukx.grants %}<tr><td><a href="/uk/charity/{{ g.uk_reg }}">{{ ukc.title_case(g.name) }}</a></td><td>{{ g.region or "" }}</td><td class="n">{{ g.grants }}</td><td class="n">${{ "{:,}".format(g.total | int) }}</td><td>{{ g.first_year }}{% if g.last_year != g.first_year %}&ndash;{{ g.last_year }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<tbody>{% for g in ukx.grants %}<tr><td><a href="/uk/charity/{{ g.uk_reg }}">{{ ukc.title_case(g.name) }}</a></td><td>{{ g.region or "" }}</td><td class="n">{{ g.grants }}</td><td class="n">{{ (g.total | int) | money }}</td><td>{{ g.first_year }}{% if g.last_year != g.first_year %}&ndash;{{ g.last_year }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
 {% endif %}
 <p class="muted">UK data: {{ ukc.ATTRIBUTION }} Matches say how they were made; <a href="/data#uk-charities">how the UK to US matching works</a>.</p>
 {%- endif %}

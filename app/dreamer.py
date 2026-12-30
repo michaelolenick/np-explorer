@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 import re
 
-from app import db
+from app import db, fmt
 from app.cache import ttl_lru
 
 log = logging.getLogger("np.dreamer")
@@ -229,14 +229,7 @@ def dream(ntee: str = "", q: str = "", where_: str = "", pay: bool = False, sens
 
 
 def money(v) -> str:
-    if v is None:
-        return "n/a"
-    v = float(v)
-    if v >= 1_000_000:
-        return f"${v / 1_000_000:.1f}M".replace(".0M", "M")
-    if v >= 10_000:
-        return f"${round(v / 1000):,}K"
-    return f"${round(v):,}"
+    return fmt.short(v, units=((1e6, "M", 1), (1e3, "K", 0)), floor=10_000, none="n/a")
 
 
 def revenue(v) -> str:

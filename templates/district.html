@@ -25,8 +25,8 @@
 <h2>Money, fiscal year {{ fin.year }}</h2>
 <div class="scroll"><table><thead><tr><th></th><th class="n">Amount</th></tr></thead><tbody>
 {% for label, key in [("Revenue, all sources", "rev_total"), ("From local sources", "rev_local_total"), ("Local property tax", "rev_local_prop_tax"), ("From the state", "rev_state_total"), ("From the federal government", "rev_fed_total"), ("Spending, all", "exp_total"), ("Spending on instruction", "exp_current_instruction_total"), ("Salaries", "salaries_total"), ("Long-term debt at year end", "debt_longterm_outstand_end_fy")] %}
-{% if c(fin[key]) is not none %}<tr><td>{{ label }}</td><td class="n">${{ "{:,.0f}".format(c(fin[key])) }}</td></tr>{% endif %}{% endfor %}
-{% if c(fin.exp_total) and c(fin.enrollment_fall_responsible) %}<tr><td>Spending per student</td><td class="n">${{ "{:,.0f}".format(c(fin.exp_total) / c(fin.enrollment_fall_responsible)) }}</td></tr>{% endif %}
+{% if c(fin[key]) is not none %}<tr><td>{{ label }}</td><td class="n">{{ (c(fin[key])) | money }}</td></tr>{% endif %}{% endfor %}
+{% if c(fin.exp_total) and c(fin.enrollment_fall_responsible) %}<tr><td>Spending per student</td><td class="n">{{ (c(fin.exp_total) / c(fin.enrollment_fall_responsible)) | money }}</td></tr>{% endif %}
 </tbody></table></div>
 <p class="muted">Census Bureau annual survey of school system finances (F-33), fiscal year {{ fin.year }}.</p>
 {% endif %}

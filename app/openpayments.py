@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
 from app import db
+from app.fmt import money
 
 router = APIRouter()
 PUBLIC = os.environ.get("OPENPAYMENTS_PUBLIC", "1") == "1"
@@ -201,7 +202,7 @@ def company_links(conn, pid: int) -> list[dict]:
 
 def _money(v) -> str:
     try:
-        return f"${float(v):,.0f}"
+        return money(float(v))
     except (TypeError, ValueError):
         return "Not reported"
 

@@ -14,6 +14,7 @@ import os
 from html import escape
 
 from app import db
+from app.fmt import money, price
 from app.cache import ttl_lru
 
 log = logging.getLogger(__name__)
@@ -132,9 +133,9 @@ def fmt(v, kind: str) -> str:
     if kind == "pct":
         return f"{v:.1f}%"
     if kind == "money":
-        return f"${v:,.0f}"
+        return money(v)
     if kind == "money_hour":
-        return f"${v:,.2f}"
+        return price(v)
     if kind == "money_k":                      # thousands of dollars
         return short_money(v * 1000)
     if kind == "money_m":

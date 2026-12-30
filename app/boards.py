@@ -19,6 +19,7 @@ import time
 from dataclasses import dataclass, field
 
 from app.config import BOARD_MIN_ASSETS, BOARD_MIN_REVENUE, BOARDS_PERSON_LEVEL
+from app.fmt import money, price
 
 PAGE = 50
 STANDING_LINE = "Unusual is not the same as improper. Many of these patterns have ordinary explanations. Check the filing."
@@ -1130,11 +1131,9 @@ def fmt(v, kind: str) -> str:
     if v is None or v == "":
         return "-"
     if kind == "money":
-        v = int(v)
-        return f"-${-v:,}" if v < 0 else f"${v:,}"
+        return money(v)
     if kind == "gbp":             # UK charity boards (app/uk_boards.py): pounds
-        v = round(float(v))
-        return f"-\u00a3{-v:,}" if v < 0 else f"\u00a3{v:,}"
+        return money(v, "GBP")
     if kind == "num":
         return f"{int(v):,}"
     if kind == "years":
@@ -1142,7 +1141,7 @@ def fmt(v, kind: str) -> str:
     if kind == "multiple":
         return f"{float(v):,.1f}x"
     if kind == "cost":
-        return f"${float(v):,.2f}"
+        return price(v)
     if kind == "cents":           # cost per dollar raised, as cents: 0.52 -> 52¢ (event-spending board)
         return f"{round(float(v) * 100):,}¢"
     if kind == "ratio":

@@ -18,6 +18,7 @@ from html import escape
 from markupsafe import Markup
 
 from app import db
+from app.fmt import money
 from app.cache import ttl_lru
 
 WIDTH = 820
@@ -163,7 +164,7 @@ def _fmt(v, kind: str) -> str:
         return "no data"
     v = float(v)
     if kind == "money":
-        return f"${v:,.0f}"
+        return money(v)
     if kind == "pct":
         return f"{v:.1f}%"
     if kind == "years":

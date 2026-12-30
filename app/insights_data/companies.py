@@ -239,7 +239,7 @@ SELECT * FROM (SELECT DISTINCT ON (o.cik) o.cik, c.name, o.filed, o.accession, '
 FROM ipo_offerings o JOIN ipo_companies c USING (cik)
 WHERE o.role = 'final' AND o.is_ipo AND o.filed >= '2026-01-01' AND o.proceeds BETWEEN 500000 AND 20000000
 ORDER BY o.cik, o.filed DESC) t ORDER BY proceeds ASC LIMIT 25""",
-        "cols": [("name", "Company", "text", "/ipos/{cik}"), ("proceeds", "Raised", "money", None), ("price", "Price per share", "money", None),
+        "cols": [("name", "Company", "text", "/ipos/{cik}"), ("proceeds", "Raised", "money", None), ("price", "Price per share", "price", None),
                  ("exchange", "Exchange", "text", None), ("filed", "Priced", "date", None), ("lead_underwriters", "Underwriters", "text", None)],
         "min_rows": 5,
     },

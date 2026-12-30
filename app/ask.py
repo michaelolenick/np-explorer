@@ -27,6 +27,7 @@ from datetime import date
 import httpx
 
 from app import boards, db, queries
+from app.fmt import money
 from app.config import ROOT
 from app.contact import HourlyLimit
 
@@ -1571,8 +1572,8 @@ def describe(intent: dict) -> str:
         size = ""
         if intent.get("min_revenue") or intent.get("max_revenue"):
             lo, hi = intent.get("min_revenue"), intent.get("max_revenue")
-            size = (f", revenue ${lo:,} to ${hi:,}" if lo and hi else f", revenue over ${lo:,}" if lo
-                    else f", revenue under ${hi:,}")
+            size = (f", revenue {money(lo)} to {money(hi)}" if lo and hi else f", revenue over {money(lo)}" if lo
+                    else f", revenue under {money(hi)}")
         if intent.get("area_measure"):
             from app import census as _census
             size += (f", ranked by their county's {_census.MEASURE_INFO[intent['area_measure']]['label'].lower()}"

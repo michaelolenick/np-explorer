@@ -15,6 +15,7 @@ import logging
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from app.config import SITE_URL, STRIPE_PORTAL_URL, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET
+from app import fmt
 
 log = logging.getLogger("np.support")
 
@@ -48,7 +49,7 @@ def enabled() -> bool:
 
 def dollars(cents: int) -> str:
     """$5, $7.50, $1,000."""
-    return f"${cents // 100:,}" if cents % 100 == 0 else f"${cents / 100:,.2f}"
+    return fmt.money(cents // 100) if cents % 100 == 0 else fmt.price(cents / 100)
 
 
 def lookup_key(kind: str, cents: int) -> str:

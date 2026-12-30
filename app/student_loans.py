@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from app import db
+from app.fmt import money
 from app.cache import ttl_lru
 
 router = APIRouter()
@@ -156,8 +157,7 @@ def fmt(v, kind: str) -> str:
     if v is None:
         return "Not reported"
     if kind == "money":
-        v = round(float(v))
-        return f"-${-v:,}" if v < 0 else f"${v:,}"
+        return money(v)
     if kind == "num":
         return f"{int(v):,}"
     if kind == "pct":

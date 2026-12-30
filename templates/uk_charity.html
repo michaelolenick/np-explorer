@@ -45,7 +45,7 @@
 {% if us_grants %}
 <h3>US foundation grants to this charity</h3>
 <div class="scroll"><table class="sortable"><thead><tr><th>US grantor</th><th>State</th><th class="n">Grants</th><th class="n">Total</th><th>Years</th></tr></thead>
-<tbody>{% for g in us_grants %}<tr><td><a href="/org/{{ g.grantor_ein }}">{{ g.name }}</a></td><td>{{ g.state or "" }}</td><td class="n">{{ g.grants }}</td><td class="n">${{ "{:,}".format(g.total | int) }}</td><td>{{ g.first_year }}{% if g.last_year != g.first_year %}&ndash;{{ g.last_year }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+<tbody>{% for g in us_grants %}<tr><td><a href="/org/{{ g.grantor_ein }}">{{ g.name }}</a></td><td>{{ g.state or "" }}</td><td class="n">{{ g.grants }}</td><td class="n">{{ (g.total | int) | money }}</td><td>{{ g.first_year }}{% if g.last_year != g.first_year %}&ndash;{{ g.last_year }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
 <p class="muted">From the grant schedules of US Form 990s: the filing places the recipient in the UK and its name equals this charity&rsquo;s.</p>
 {% endif %}
 {% endif %}

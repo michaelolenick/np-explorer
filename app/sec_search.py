@@ -8,6 +8,7 @@ import re
 from urllib.parse import quote, unquote
 
 from app import db, slugs, suppress
+from app.fmt import money
 from app.config import SITE_URL
 from app.names import normalize_name, query_tokens
 from loader.sec_filers import squash
@@ -164,7 +165,7 @@ def same_name_donors(name: str, limit: int = 10) -> list[dict]:
     last, first = words[0], words[1:]
     names = {f"{first[0]} {last}", " ".join([*first, last]), f"{first[-1]} {last}"} if len(first) > 1 else {f"{first[0]} {last}"}
     rows = [d for n in sorted(names) for d in politics.search_donors(n, limit=limit)]
-    return [{"name": d["name"], "employer": d["employer"], "city": d["city"], "state": d["state"], "total": f"${d['total']:,.0f}" if d["total"] else None,
+    return [{"name": d["name"], "employer": d["employer"], "city": d["city"], "state": d["state"], "total": money(d["total"]) if d["total"] else None,
              "kind": "fec_donor", "key": donor_key(d["name_norm"], d["zip5"]), "url": _url(politics.donor_url(d["name_norm"], d["zip5"])), "note": SHARED_NAME}
             for d in sorted(rows, key=lambda d: -(d["total"] or 0))[:limit]]
 
@@ -259,7 +260,7 @@ def donor_entity(d: dict) -> dict:
     """A donor with every contribution: date, committee, amount and the FEC record."""
     r0, path = d["rows"][0], "/politics/donor/"
     key = donor_key(d["name_norm"], d["zip5"])
-    rows = [{"date": _day(r["tran_date"]), "committee": r["committee"] or r["cmte_id"], "amount": f"${r['amount']:,.0f}" if r["amount"] is not None else None,
+    rows = [{"date": _day(r["tran_date"]), "committee": r["committee"] or r["cmte_id"], "amount": money(r["amount"]) if r["amount"] is not None else None,
              "employer": r["employer"], "occupation": r["occupation"], "memo": "memo entry, not added to the total" if r["memo_cd"] == "X" else None,
              "committee_url": _url(slugs.canonical("committee", r["cmte_id"], r["committee"])) if r["committee"] else None,
              "original_url": f"https://docquery.fec.gov/cgi-bin/fecimg/?{r['image_num']}" if r["image_num"] else None} for r in d["rows"][:100]]
@@ -267,6 +268,6 @@ def donor_entity(d: dict) -> dict:
     held = [s | {"note": SHARED_NAME} for s in sellers(d["name_norm"], 25) if normalize_name(s["name"]) == d["name_norm"]]
     in_sec = [i | {"note": SHARED_NAME} for i in insiders(d["name_norm"], 25) if set(d["name_norm"].split()) <= set(query_tokens(i["name"]))]
     return {"name": d["donor_name"], "kind": "fec_donor", "key": key, "url": _url(f"{path}{d['zip5'] or '00000'}/{d['name_norm'].replace(' ', '-')}"),
-            "city": r0["city"], "state": r0["state"], "zip": d["zip5"], "total": f"${d['total']:,.0f}", "contributions": rows,
+            "city": r0["city"], "state": r0["state"], "zip": d["zip5"], "total": money(d["total"]), "contributions": rows,
             "contribution_count": str(len(d["rows"])), "source": "FEC individual contributions", "profiles": people,
             "same_name_selling_stockholder": held, "same_name_sec_insider": in_sec}

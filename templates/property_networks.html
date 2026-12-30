@@ -5,7 +5,7 @@
 {% set scripts = ["/static/site.js"] %}
 {% extends "base.html" %}
 {% block content %}
-{% macro usd(x) %}{% if x is not none %}${{ "{:,.0f}".format(x) }}{% endif %}{% endmacro %}
+{% macro usd(x) %}{% if x is not none %}{{ x | money }}{% endif %}{% endmacro %}
 <p class="muted"><a href="/property">Property records</a> &middot; <a href="/property/buyers">Biggest buyers</a></p>
 <h1>Most-used shadow-LLC networks</h1>
 <p>LLCs joined by a shared mailing or registered-agent address (addresses used by more than 150 LLCs are commercial agents and are ignored). Rank by <a href="?by=llcs">LLCs</a> &middot; <a href="?by=price">price paid</a> &middot; <a href="?by=acres">acres</a>.</p>

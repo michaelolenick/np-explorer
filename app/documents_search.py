@@ -55,7 +55,7 @@ def summary(question: str, result: dict) -> str | None:
                           for d in result["documents"][:5]],
             "passages": [{"where": h.get("where"), "text": h.get("snippet")} for h in result.get("hits", [])[:15]]}
     text = nl_answer._call(question, data)
-    return html.escape(nl_answer.no_em_dash(text)) if text else None
+    return html.escape(nl_answer.tidy(text)) if text else None
 
 
 def respond(request, q: str, parsed: dict, t0: float):

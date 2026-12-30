@@ -16,7 +16,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 
-from app import db
+from app import db, fmt
 
 router = APIRouter()
 PUBLIC = os.environ.get("UK_CHARITIES_PUBLIC", "1") == "1"
@@ -41,24 +41,14 @@ def _render(request: Request, template: str, **ctx) -> HTMLResponse:
 
 def gbp(v) -> str:
     """£12,345 (the register reports pounds)."""
-    if v is None or v == "":
-        return "Not reported"
     try:
-        n = float(v)
-    except (TypeError, ValueError):
+        return fmt.money(v, "GBP", none="Not reported")
+    except (TypeError, ValueError, ArithmeticError):
         return str(v)
-    return ("-" if n < 0 else "") + "£" + format(abs(round(n)), ",")
 
 
 def short_gbp(v) -> str:
-    if v is None or v == "":
-        return "Not reported"
-    n = float(v)
-    a = abs(n)
-    for div, suffix in ((1e9, "bn"), (1e6, "m"), (1e3, "k")):
-        if a >= div:
-            return ("-" if n < 0 else "") + "£" + f"{a / div:.1f}".rstrip("0").rstrip(".") + suffix
-    return gbp(n)
+    return fmt.short(v, "GBP", units=((1e9, "bn", 1), (1e6, "m", 1), (1e3, "k", 1)), none="Not reported")
 
 
 _SMALL = {"of", "and", "the", "for", "in", "on", "at", "to", "a", "an", "by", "with", "de", "la"}

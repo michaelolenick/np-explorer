@@ -25,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from app import db
+from app.fmt import money
 from app.cache import ttl_lru
 from loader.census import MEASURES, geoid_of, gisjoin, place_short
 
@@ -341,7 +342,7 @@ def points(gj: str, level: str, kind: str = "org", limit: int = 1500) -> list[di
 
 
 def _money(v) -> str:
-    return f"${float(v):,.0f}"
+    return money(v)
 
 
 # --- facts and comparisons ------------------------------------------------------------------------------------------------
@@ -364,7 +365,7 @@ def fmt(v, kind: str) -> str:
         return "-"
     v = float(v)
     if kind == "money":
-        return f"${v:,.0f}"
+        return money(v)
     if kind == "pct":
         return f"{v:.1f}%"
     if kind == "years":

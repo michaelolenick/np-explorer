@@ -24,7 +24,7 @@ import httpx
 import psycopg
 from psycopg.rows import dict_row
 
-from app import analytics
+from app import analytics, fmt
 from app.config import (DATABASE_URL, DATA_DIR, INFO_EMAIL, NL_REPORT_MODEL, REPORT_FROM, REPORT_SUBJECT, REPORT_TO,
                         ROOT, USAGE_RETENTION_DAYS)
 
@@ -763,7 +763,7 @@ def narrative(facts: dict, ask=_anthropic) -> tuple[str | None, str]:
     why = "narrative failed validation twice"
     for attempt in (1, 2):
         try:
-            text = ask(msgs)
+            text = fmt.clean_money(ask(msgs))
         except Exception as e:  # noqa: BLE001
             log.warning("report: narrative attempt %d failed: %s", attempt, e)
             why = f"the narrative request failed twice: {str(e)[:120]}"
@@ -953,7 +953,7 @@ def details(m: dict) -> str:
                 f"  {star(vs['visits'])} visits ({star(vs['visitors'])} visitors, {star(vs['page_views'])} page views), "
                 f"{star(vs['segments_sent'])} segments sent, {star(vs['results_opened'])} results opened"]
     az = m.get("azure") or {}
-    out += ["", "AZURE SPEND", f"  Yesterday ${az['yesterday_usd']}, month to date ${az['month_to_date_usd']} ({az['scope']})"
+    out += ["", "AZURE SPEND", f"  Yesterday {fmt.price(az['yesterday_usd'])}, month to date {fmt.price(az['month_to_date_usd'])} ({az['scope']})"
             if az.get("available") else f"  Not available: {az.get('reason')}"]
     gsc = m.get("search_console")
     out += ["", "GOOGLE SEARCH CONSOLE (manual_inputs.yml)",
@@ -1012,6 +1012,7 @@ def send(subject: str, text: str, html_body: str) -> tuple[bool, str]:
     token = os.environ.get("POSTMARK_SERVER_TOKEN")
     if not token:
         return False, "POSTMARK_SERVER_TOKEN is not set"
+    subject, text, html_body = (fmt.clean_money(x) for x in (subject, text, html_body))
     sender, err = REPORT_FROM, ""
     for attempt in (1, 2):
         try:

@@ -5,7 +5,7 @@
 {% set scripts = ["/static/site.js"] %}
 {% extends "base.html" %}
 {% block content %}
-{% macro usd(x) %}{% if x is not none %}${{ "{:,.0f}".format(x) }}{% endif %}{% endmacro %}
+{% macro usd(x) %}{% if x is not none %}{{ x | money }}{% endif %}{% endmacro %}
 <p class="muted"><a href="/property">Property records</a> &middot; <a href="/property/buyers">Biggest buyers</a></p>
 <h1>{{ llc_name }}</h1>
 {% if cl %}<p>Part of a network of {{ cl.n_llcs }} LLCs sharing {{ cl.label }}: <a href="/property/network/{{ cl.cluster_id }}">see the network</a>.{% if cl.parent %} Parent named in a public record: <a href="{{ cl.parent_url }}" rel="noopener">{{ cl.parent }}</a>.{% endif %}</p>{% endif %}

@@ -10,6 +10,7 @@ import logging
 from datetime import date
 
 from app import db
+from app.fmt import money
 from app.cache import ttl_lru
 
 log = logging.getLogger("np.tuition")
@@ -88,4 +89,4 @@ def summary() -> dict | None:
 
 
 def dollars(v) -> str:
-    return "" if v is None else f"${v:,.0f}"
+    return money(v, none="")

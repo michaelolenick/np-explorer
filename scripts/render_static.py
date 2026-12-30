@@ -20,7 +20,7 @@ import sys
 
 sys.path.insert(0, str(ROOT))
 from app import boards, colleges  # noqa: E402
-from app.fmt import current_year  # noqa: E402
+from app.fmt import FILTERS, current_year  # noqa: E402
 from app.config import GA_MEASUREMENT_ID, NONPROFIT_LINE, SITE_URL  # noqa: E402
 
 # Shared template context. The FastAPI app should pass the same values.
@@ -50,6 +50,7 @@ def main() -> None:
         undefined=StrictUndefined,
         keep_trailing_newline=True,
     )
+    env.filters.update(FILTERS)                   # money, price and the rest, as the app has them
     env.globals["ga_id"] = GA_MEASUREMENT_ID      # the fallback pages carry the Google tag too (prod only)
     from app import contact, db, record_count
     try:

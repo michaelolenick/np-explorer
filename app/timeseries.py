@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from app import db
+from app.fmt import money
 
 # metric -> (label, SQL over the chosen filing f; NULL when not reported)
 METRICS = {
@@ -42,7 +43,7 @@ def condition_text(c: dict) -> str:
         return ""
     lab = {k: v[0].lower() for k, v in METRICS.items()}
     return CONDITIONS[c["condition"]].format(a=lab.get(c.get("metric_a"), "?"), b=lab.get(c.get("metric_b"), "?"),
-                                             x=f"${c.get('threshold') or 0:,.0f}", p=f"{c.get('percent') or 0:g}")
+                                             x=money(c.get("threshold") or 0), p=f"{c.get('percent') or 0:g}")
 
 
 # --- which organization ------------------------------------------------------------------------------
@@ -99,7 +100,7 @@ def resolve(name: str, state: str | None = None) -> tuple[dict | None, list[dict
         if top > 0 and top >= DOMINANT * max(nxt, 1) and words <= set((ranked[0].get("name_norm") or "").split()):
             return {**ranked[0], "match": "FUZZY",
                     "evidence": f"{max(len(cands), locals().get('n_same') or 0):,} organizations match “{name}”; this one reports {top / max(nxt, 1):,.0f} "
-                                f"times the revenue of the next largest (${top:,.0f} vs ${nxt:,.0f})."}, []
+                                f"times the revenue of the next largest ({money(top)} vs {money(nxt)})."}, []
     return None, choices
 
 

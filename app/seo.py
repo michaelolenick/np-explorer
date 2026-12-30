@@ -6,16 +6,12 @@ from __future__ import annotations
 
 import re
 
+from app import fmt
 from app.config import SITE_URL
 
 
 def money(v) -> str:
-    v = float(v or 0)
-    if v >= 1e9:
-        return f"${v / 1e9:.1f} billion"
-    if v >= 1e6:
-        return f"${v / 1e6:.1f} million"
-    return f"${v:,.0f}"
+    return fmt.short(v or 0, units=fmt.WORDS)
 
 
 def _name(s: str | None) -> str:

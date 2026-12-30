@@ -30,7 +30,7 @@ import time
 from collections import Counter
 from zoneinfo import ZoneInfo
 
-from app import db
+from app import db, fmt
 from app.config import SITE_URL
 from app.contact import HourlyLimit
 
@@ -108,7 +108,7 @@ def cached_for(path: str, tier: str = "base") -> str:
         with db.conn() as conn:
             row = conn.execute(f"SELECT html FROM nl_explain WHERE url = %s AND html <> '' AND {cond} ORDER BY created DESC LIMIT 1",
                                (path,)).fetchone()
-        return row["html"] if row else ""
+        return fmt.clean_money(row["html"]) if row else ""
     except Exception:  # noqa: BLE001 - never breaks a page
         return ""
 
@@ -306,7 +306,7 @@ numbers from DATA, no new totals, neutral wording, no em dashes, plain text)."""
 def _paragraphs(text: str) -> str:
     import html as html_mod
     from app import answer
-    parts = [p.strip() for p in re.split(r"\n\s*\n", answer.no_em_dash(text)) if p.strip()]
+    parts = [p.strip() for p in re.split(r"\n\s*\n", answer.tidy(text)) if p.strip()]
     return "".join(f"<p>{html_mod.escape(p)}</p>" for p in parts)
 
 
@@ -354,7 +354,7 @@ def generate(request, path: str, tier: str = "base") -> dict:
     from app import answer
     out = ""
     if text and answer.numbers_ok(text, c):
-        out = _paragraphs(text) if deep else f"<p>{__import__('html').escape(answer.no_em_dash(text))}</p>"
+        out = _paragraphs(text) if deep else f"<p>{__import__('html').escape(answer.tidy(text))}</p>"
         explain._log_flags(path, "deep" if deep else "base", (reply or {}).get("flags") or [])
     cost = cost_of(model, usage)
     with db.conn() as conn:

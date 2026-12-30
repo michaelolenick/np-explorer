@@ -5,7 +5,7 @@
 {% set scripts = ["/static/site.js"] %}
 {% extends "base.html" %}
 {% block content %}
-{% macro usd(x) %}{% if x is not none %}${{ "{:,.0f}".format(x) }}{% endif %}{% endmacro %}
+{% macro usd(x) %}{% if x is not none %}{{ x | money }}{% endif %}{% endmacro %}
 <h1>Property records and LLC unmasking</h1>
 <p>Who really owns and buys land, and which shell LLCs belong together. Every figure links to the record it came from; networks are built only from shared mailing or registered-agent addresses, and a parent company is named only where a public record says so.</p>
 <p class="muted">{{ tot.transfers | num }} sales &middot; {{ tot.parcels | num }} parcels &middot; {{ tot.entities | num }} registry entities &middot; {{ tot.networks | num }} LLC networks &middot; {{ tot.parents | num }} public-record parent links</p>

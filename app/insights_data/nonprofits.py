@@ -532,8 +532,9 @@ ORDER BY conf DESC LIMIT 25""",
     },
     {
         "slug": "np-uk-charity-us-money",
+        "currency": {"income": "GBP", "raise_exp": "GBP", "donations": "GBP"},      # the register reports pounds
         "theme": "Power and politics",
-        "hook": "US funders sent {tot_txt} since 2022 to {name}, a UK charity reporting {income_txt} in income",
+        "hook": "US funders sent {tot_m} since 2022 to {name}, a UK charity reporting {income_m} in income",
         "title": "UK charities bankrolled from across the Atlantic",
         "why": "Grants reported on US foundation returns since 2022, set against the UK charity's own latest annual income.",
         "source": "US Form 990 and 990-PF grant lists",
@@ -559,8 +560,7 @@ paid AS (
 tot AS (
   SELECT p.reg_number, sum(p.amt) AS tot, count(*) AS funders, array_agg(p.grantor_ein) AS eins
   FROM paid p WHERE p.amt > 0 GROUP BY 1)
-SELECT c.reg_number, c.name, '$' || to_char(t.tot / 1e6, 'FM999,990.0') || 'M' AS tot_txt, t.tot,
-       '£' || to_char(c.income / 1e6, 'FM999,990.0') || 'M' AS income_txt, t.funders, round(t.tot / c.income) AS x,
+SELECT c.reg_number, c.name, t.tot, c.income, t.funders, round(t.tot / c.income) AS x,
        c.fin_end, h.accounts_received, t.eins,
        (SELECT array_agg(ret.object_id) FROM ret WHERE ret.ein = ANY(t.eins)) AS object_ids,
        (SELECT max(ret.filed_date) FROM ret WHERE ret.ein = ANY(t.eins)) AS filed
@@ -570,23 +570,23 @@ LEFT JOIN LATERAL (SELECT max(accounts_received) AS accounts_received FROM uk.re
                    WHERE h.organisation_number = c.organisation_number AND h.fin_end = c.fin_end) h ON true
 WHERE t.tot > 5000000 AND t.tot > 2 * c.income
 ORDER BY t.tot / c.income DESC LIMIT 25""",
-        "cols": [("name", "UK charity", "text", "/uk/charity/{reg_number}"), ("tot_txt", "US grants since 2022", "text", None),
-                 ("income_txt", "UK annual income", "text", None), ("funders", "US funders", "int", None), ("x", "Grants as multiple of income", "int", None),
+        "cols": [("name", "UK charity", "text", "/uk/charity/{reg_number}"), ("tot", "US grants since 2022", "money", None),
+                 ("income", "UK annual income", "gbp", None), ("funders", "US funders", "int", None), ("x", "Grants as multiple of income", "int", None),
                  ("accounts_received", "UK accounts filed", "date", None)],
         "min_rows": 5,
     },
     {
         "slug": "np-uk-fundraising-costs",
+        "currency": {"income": "GBP", "raise_exp": "GBP", "donations": "GBP"},      # the register reports pounds
         "theme": "Funds and fees",
-        "hook": "{name} reports {raise_txt} spent on raising funds against {don_txt} in donations",
+        "hook": "{name} reports {raise_exp_m} spent on raising funds against {donations_m} in donations",
         "title": "UK charities whose fundraising bill tops their donations",
         "why": "Latest annual accounts: spending on raising funds (including trading and shops) larger than donations income.",
         "source": "Charity Commission annual return",
         "fresh": [("uk", {"charity": "reg_number", "fin_end": "fin_end"})],
         "sql": """
 SELECT c.reg_number, c.name, c.income, b.fin_end,
-       '£' || to_char(b.exp_raising_funds / 1e6, 'FM999,990.0') || 'M' AS raise_txt,
-       '£' || to_char(b.inc_donations / 1e6, 'FM999,990.0') || 'M' AS don_txt, b.exp_raising_funds AS raise_exp, b.inc_donations AS donations,
+       b.exp_raising_funds AS raise_exp, b.inc_donations AS donations,
        round(b.exp_raising_funds * 100.0 / b.inc_donations)::int AS pct, h.filed
 FROM uk.partb b JOIN uk.charity_main c ON c.organisation_number = b.organisation_number
 LEFT JOIN LATERAL (SELECT max(coalesce(h.accounts_received, h.ar_received)) AS filed FROM uk.return_history h
@@ -594,12 +594,13 @@ LEFT JOIN LATERAL (SELECT max(coalesce(h.accounts_received, h.ar_received)) AS f
 WHERE b.latest AND b.fin_end >= '2024-06-01' AND b.exp_raising_funds > 5000000 AND b.inc_donations >= 1000000
   AND b.exp_raising_funds > b.inc_donations AND c.status ILIKE 'registered%'
 ORDER BY b.exp_raising_funds DESC LIMIT 25""",
-        "cols": [("name", "UK charity", "text", "/uk/charity/{reg_number}"), ("raise_txt", "Spent raising funds", "text", None),
-                 ("don_txt", "Donations received", "text", None), ("pct", "Cost as % of donations", "pct", None), ("fin_end", "Year ended", "date", None)],
+        "cols": [("name", "UK charity", "text", "/uk/charity/{reg_number}"), ("raise_exp", "Spent raising funds", "gbp", None),
+                 ("donations", "Donations received", "gbp", None), ("pct", "Cost as % of donations", "pct", None), ("fin_end", "Year ended", "date", None)],
         "min_rows": 5,
     },
     {
         "slug": "np-uk-charity-company-in-trouble",
+        "currency": {"income": "GBP", "raise_exp": "GBP", "donations": "GBP"},      # the register reports pounds
         "theme": "Nonprofit oddities",
         "hook": "{name} is still on the charity register but its company is in {co_status}",
         "title": "Registered UK charities whose company is in liquidation or administration",
@@ -607,7 +608,7 @@ ORDER BY b.exp_raising_funds DESC LIMIT 25""",
         "source": "Charity Commission accounts and the Companies House register",
         "fresh": [("uk", {"charity": "reg_number", "fin_end": "fin_end", "company": "company_number", "status": "co_status"})],
         "sql": """
-SELECT c.reg_number, c.name, '£' || to_char(c.income / 1e6, 'FM999,990.0') || 'M' AS income_txt, c.income, k.status AS co_status,
+SELECT c.reg_number, c.name, c.income, k.status AS co_status,
        k.company_number, c.fin_end, h.filed,
        (SELECT substring(name FROM '[0-9]{4}-[0-9]{2}-[0-9]{2}')::date FROM uk_companies.meta WHERE key = 'table:company') AS snapshot
 FROM uk.charity_main c JOIN uk_companies.company k ON k.company_number = lpad(c.company_number, 8, '0')
@@ -615,7 +616,7 @@ LEFT JOIN LATERAL (SELECT max(coalesce(h.accounts_received, h.ar_received)) AS f
               WHERE h.organisation_number = c.organisation_number AND h.fin_end = c.fin_end) h ON true
 WHERE c.status ILIKE 'registered%' AND k.status <> 'Active' AND c.income > 1000000 AND c.fin_end >= '2024-06-01'
 ORDER BY c.income DESC LIMIT 25""",
-        "cols": [("name", "UK charity", "text", "/uk/charity/{reg_number}"), ("income_txt", "Income", "text", None),
+        "cols": [("name", "UK charity", "text", "/uk/charity/{reg_number}"), ("income", "Income", "gbp", None),
                  ("co_status", "Company status", "text", "/uk/company/{company_number}"), ("fin_end", "Latest accounts to", "date", None), ("snapshot", "Company status as of", "date", None)],
         "min_rows": 5,
     },
@@ -642,21 +643,22 @@ ORDER BY count(*) DESC LIMIT 25""",
     },
     {
         "slug": "np-uk-small-charity-many-high-earners",
+        "currency": {"income": "GBP", "raise_exp": "GBP", "donations": "GBP"},      # the register reports pounds
         "theme": "Pay and schools",
-        "hook": "{name} (income {income_txt}) reports {staff_n} staff paid over £60,000",
+        "hook": "{name} (income {income_m}) reports {staff_n} staff paid over £60,000",
         "title": "Small UK charities with many £60k+ salaries",
         "why": "Charity Commission annual returns: charities with under £1M income that report at least three employees earning over £60,000.",
         "source": "Charity Commission annual return",
         "fresh": [("uk", {"charity": "reg_number", "fin_end": "fin_end"})],
         "sql": """
-SELECT c.reg_number, c.name, '£' || to_char(c.income / 1e3, 'FM999,990') || 'K' AS income_txt, c.income, p.staff_over_60k_n AS staff_n, p.fin_end, h.filed
+SELECT c.reg_number, c.name, c.income, p.staff_over_60k_n AS staff_n, p.fin_end, h.filed
 FROM uk.parta p JOIN uk.charity_main c ON c.organisation_number = p.organisation_number
 LEFT JOIN LATERAL (SELECT max(coalesce(h.accounts_received, h.ar_received)) AS filed FROM uk.return_history h
               WHERE h.organisation_number = p.organisation_number AND h.fin_end = p.fin_end) h ON true
 WHERE p.latest AND p.fin_end >= '2024-06-01' AND c.income < 1000000 AND c.income > 0 AND p.staff_over_60k_n >= 3
   AND c.status ILIKE 'registered%'
 ORDER BY p.staff_over_60k_n DESC, c.income ASC LIMIT 25""",
-        "cols": [("name", "UK charity", "text", "/uk/charity/{reg_number}"), ("income_txt", "Income", "text", None),
+        "cols": [("name", "UK charity", "text", "/uk/charity/{reg_number}"), ("income", "Income", "gbp", None),
                  ("staff_n", "Staff over £60k", "int", None), ("fin_end", "Year ended", "date", None)],
         "min_rows": 5,
     },

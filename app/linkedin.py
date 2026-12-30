@@ -43,7 +43,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from app import db, mailer
+from app import db, fmt, mailer
 from app.config import REPORT_TO, ROOT, SITE_URL
 
 log = logging.getLogger("np.linkedin")
@@ -230,7 +230,8 @@ never a count of the items (the post has three, not the number you pick);
 - for each pick, a line of at most 90 characters: one short finding with its single most surprising number, no setup, one line;
 - for each pick, detail: one or two plain sentences (at most 280 characters) with the specifics behind the line (who, which years, what the filings show), for the first comment.
 Use only numbers that appear in that candidate's DATA, written the way DATA has them or rounded (e.g. $1.2 \
-million). Don't work out new numbers (multiples, ratios, percentages, differences) unless DATA has them. Write names in normal capitalization (William H. Gates III, not WILLIAM H GATES III). Never use an em dash. No links, no hashtags (they're added after).
+million). A price or an amount per share always has two decimals ($4.60 a share). Keep each amount's own currency: pounds as \
+£, never as $. Don't work out new numbers (multiples, ratios, percentages, differences) unless DATA has them. Write names in normal capitalization (William H. Gates III, not WILLIAM H GATES III). Never use an em dash. No links, no hashtags (they're added after).
 For each line also list in names every charity, foundation, company, firm, agency, other organization or named person the line names, written as in the line (empty if none). If the message lists RECENTLY NAMED organizations, don't pick a candidate whose line would name any of them."""
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["hook", "items"], "properties": {
     "hook": {"type": "string"},
@@ -319,7 +320,8 @@ def candidates() -> tuple[dt.date | None, list[dict]]:
                 top = run["rows"][0]                    # one row, so the line's source and date are exactly its own
                 out.append({**x, "slug": it["slug"], "cite": top["cite"],
                             "data": {"finding": run.get("hook"), "why": run.get("why"), "title": run.get("title"),
-                                     "columns": run.get("cols"), "rows": [top]}})
+                                     "columns": run.get("cols"), "rows": [top],
+                                     "shown": {c[1]: insights.fmt_cell(top.get(c[0]), c[2]) for c in run.get("cols") or []}}})
             continue
         try:
             res = ask.run_page({**it}, 1)
@@ -396,14 +398,14 @@ def compose(cands: list[dict]) -> dict | None:
         if len(left) < POST_ITEMS - len(picks):
             break
         reply = _ask(left, recent)
-        hook = hook or answer.no_em_dash((reply.get("hook") or "").strip())
+        hook = hook or answer.tidy((reply.get("hook") or "").strip())
         for it in reply.get("items", []):
             c = by_id.get(it.get("id"))
             if not c or c["id"] in tried:
                 continue
             tried.add(c["id"])
-            line = answer.no_em_dash((it.get("line") or "").strip())
-            detail = answer.no_em_dash((it.get("detail") or "").strip())
+            line = answer.tidy((it.get("line") or "").strip())
+            detail = answer.tidy((it.get("detail") or "").strip())
             if detail and (LINKISH.search(detail) or not answer.numbers_ok(detail, c["data"])):
                 detail = ""                                    # unchecked detail is left out, never posted
             names = [n.strip() for n in it.get("names") or [] if n.strip()]
@@ -416,7 +418,7 @@ def compose(cands: list[dict]) -> dict | None:
             break
     if len(picks) == POST_ITEMS:
         for _ in range(2):                                   # once more if it counted the items anyway
-            fit = answer.no_em_dash(_hook([x["line"] for x in picks]))
+            fit = answer.tidy(_hook([x["line"] for x in picks]))
             if fit and not COUNT_WORDS.search(fit) and not re.search(r"\d", fit):
                 hook = fit
                 break
@@ -481,7 +483,7 @@ def render_post(d: dict) -> tuple[str, str]:
         link = f"{SITE_URL}{x['url']}{'&' if '?' in x['url'] else '?'}{UTM}"
         blocks.append(f"{i + 1}. {x['line']} ({x['cite']})\n" + (f"{x['detail']}\n" if x.get("detail") else "") + f"{x['question']} {link}")
     comment = f"{SITE_URL}/?{UTM}\n\n" + "\n\n".join(blocks)
-    return body, comment
+    return fmt.clean_money(body), fmt.clean_money(comment)
 
 
 def _publish_post(token: str, person: str, text: str, items: list[dict]):

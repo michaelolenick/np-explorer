@@ -550,7 +550,7 @@ def _recipe_results(conn, p: dict, eins: list[str] | None) -> list[dict]:
 
 def _answer(question: str, tables: list[dict]) -> tuple[str, int, int]:
     from app import llm_fallback as fallback
-    from app.answer import no_em_dash
+    from app.answer import tidy
     data = json.dumps([{**t, "rows": t["rows"][:40]} for t in tables], default=str)[:24000]
     payload = {
         "max_tokens": 1200, "thinking": {"type": "between_tools"}, "output_config": {"effort": "medium"},
@@ -574,7 +574,7 @@ def _answer(question: str, tables: list[dict]) -> tuple[str, int, int]:
             tin, tout = tin + int(u.get("input_tokens") or 0), tout + int(u.get("output_tokens") or 0)
         else:
             text = (text + " " if text else "") + f"(Every model declined or failed to write the answer. Last error: {fb['error']})"
-    return no_em_dash(text), tin, tout
+    return tidy(text), tin, tout
 
 
 def run(qid: int) -> None:

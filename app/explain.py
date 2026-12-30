@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
-from app import ask, db, sections
+from app import ask, db, fmt, sections
 from app.contact import HourlyLimit
 
 log = logging.getLogger("np.explain")
@@ -287,14 +287,14 @@ def explain(url: str) -> str:
             # Empty rows are misses: readable URLs (app/slugs.py) went unexplained for a few hours on 2026-10-21.
             row = conn.execute("SELECT html FROM nl_explain WHERE key = %s AND html <> ''", (key,)).fetchone()
         if row:
-            return row["html"]
+            return fmt.clean_money(row["html"])
     except Exception:  # noqa: BLE001
         pass
     reply = _call(url, q, c) or {}
     text, flags = (reply.get("explanation") or "").strip(), reply.get("flags") or []
     out = ""
     if text and answer.numbers_ok(text, c):
-        out = f"<p>{html.escape(answer.no_em_dash(text))}</p>"
+        out = f"<p>{html.escape(answer.tidy(text))}</p>"
         _log_flags(url, version, flags)
     try:
         with db.conn() as conn:
