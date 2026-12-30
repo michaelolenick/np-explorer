@@ -348,6 +348,13 @@ def check_memory() -> list[Check]:
 
 LOADER_FAILED = re.compile(r"^([A-Za-z0-9][\w /+.&-]*?) failed \(exit \d+\)")      # what src() in scripts/nightly.sh writes
 COUNT_LINE = re.compile(r"^\s*\{.*\}\s*$")        # a printed dict/JSON summary line
+ZERO_FAILED = re.compile(r"\b(?:0|no) failed\b")   # "gov_payroll: 19 rows changed, 0 sources down, 0 failed" worked, and was texted as an error (2026-12-30)
+
+
+def site_is_down(line: str) -> bool:
+    """A download that failed because the source did not answer: no text (owner, 2026-12-30). A refusal or a missing file (4xx) is not that."""
+    from app.load_why import SITE_DOWN, known
+    return "download failed" in line and known(line).startswith(SITE_DOWN)
 
 
 def last_run(lines: list[str]) -> list[str]:
@@ -549,7 +556,8 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
     # Errors no load claims (a traceback with no "... failed" line): reported, not retried.
     # A loader's own progress/summary line ({"built": 0, "cached": 25, "failed": 0}) is a count, not an error: "failed": 0 is a pass,
     # and "built: 0, cached: all" means nothing was new (owner, 2026-11-28: the major-companies preload tripped this every night).
-    other = [line for line in run if re.search(r"\bfailed\b|^Traceback|Error:", line) and line not in claimed and "source down" not in line
+    other = [line for line in run if re.search(r"\bfailed\b|^Traceback|Error:", ZERO_FAILED.sub("", line)) and line not in claimed and "source down" not in line
+             and not site_is_down(line)
              and "render_static failed" not in line and "backing off before retry" not in line and not COUNT_LINE.match(line)]
     # counted by the error itself, so a different error the next night is night 1, not "night 6"
     which = " " + re.sub(r"[\W\d]+", " ", other[-1])[:60].strip() if other else ""

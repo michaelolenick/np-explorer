@@ -52,7 +52,9 @@ whoever took over that server could have deleted the database and its backups to
 When a source returns an error, an empty file, or a file far smaller than the last good one, the data FURP holds stays exactly as it is. Never load an
 empty or cut-off file over good data.
 
-- Log it and try again by itself: every three hours for a day (loader/source.py, scripts/retry_sources.sh). FSIS keeps its one request a night.
+- Log it and try again by itself every 12 hours until it answers (loader/source.py, scripts/retry_sources.sh). FSIS keeps its one request a night.
+- Texts cost money: never text about a source that is down, until the same source has been down for more than 3 days. Then once, naming the source and
+  how long (in the 7:10 text). A file older than the one held is no new data, not a failure. Real failures (code errors, bad data) text right away (owner, 2026-12-30).
 - The report says "source down, data unchanged, will retry", never "failed". It becomes a REPEAT only when the same source is down two nights in a row.
 - A new loader raises SourceDown when what it got cannot be trusted, and compares the size or row count with what is held before writing anything.
 

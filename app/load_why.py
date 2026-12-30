@@ -24,6 +24,8 @@ RULES = [
     (r"UndefinedColumn|UndefinedTable|KeyError|column .* does not exist", "the source or a table changed its columns"),
 ]
 
+SITE_DOWN = ("the source site was down", "the source site did not answer", "could not reach the source site")
+
 
 def known(detail: str) -> str:
     """The reason when a rule fits, else ""."""

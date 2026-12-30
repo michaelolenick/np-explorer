@@ -13,8 +13,9 @@ src() {
     { { NP_STEP="$_n" "$@" 2>&1 1>&3 3>&-; echo $? > "$_t.rc"; } | tee "$_t" >&2; } 3>&1
     _c=$(cat "$_t.rc" 2>/dev/null); _c=${_c:-1}
     _w=
-    # A source outage is not a failure (owner, 2026-12-28; loader/source.py): the data stays, scripts/retry_sources.sh tries again every 3 hours.
+    # A source outage is not a failure (owner, 2026-12-28; loader/source.py): the data stays, scripts/retry_sources.sh tries again every 12 hours.
     _d=$(grep '^source down: ' "$_t" | tail -1 | cut -c14-300)
+    _o=$(grep '^sources out: ' "$_t" | tail -1 | cut -c14-)
     if [ -n "$_d" ]; then
         echo "$_n: source down, data unchanged, will retry: $_d" >&2
         [ "$_c" -ne 0 ] && _c=75                          # 0 = other sources of the same load did bring rows: its boards are rebuilt
@@ -26,7 +27,7 @@ src() {
     rm -f "$_t" "$_t.rc"
     # The update register (loader/datasets.py): when each dataset last updated; the 8:11 report names the late ones.
     _r=$_c; [ "$_r" = 10 ] && _r=0; [ -n "$_d" ] && _r=75
-    .venv/bin/python -m loader.datasets record "$_n" "$_r" "$_w" < /dev/null > /dev/null 2>&1 || :
+    NP_SOURCES="$_o" .venv/bin/python -m loader.datasets record "$_n" "$_r" "$_w" < /dev/null > /dev/null 2>&1 || :
     return "$_c"
 }
 # The start mark: the site check (scripts/health.py) reads only the latest run's lines after it.

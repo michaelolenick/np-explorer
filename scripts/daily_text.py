@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app import db, load_why, report, sms, traffic_report  # noqa: E402
+from loader import datasets  # noqa: E402
 
 def _script(name: str):
     spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
@@ -129,6 +130,9 @@ def names_email(conn) -> list[str]:
     return [f"names email to Mike not sent since {r['last'].astimezone(report.CHICAGO):%b %-d}: tell Claude"] if r["late"] else []
 
 
+LONG_DOWN: list[tuple[str, str, str]] = []
+
+
 def build() -> str:
     day = dt.datetime.now(report.CHICAGO).date() - dt.timedelta(days=1)
     with db.conn() as conn:
@@ -144,6 +148,8 @@ def build() -> str:
         stuck = plain_stuck(still_broken(row["body"], since, checks), json.loads(NOTES.read_text()) if NOTES.exists() else {}, row["d"]) if row else []
         stuck += failed_tonight(checks, stuck)
         stuck += names_email(conn)
+        LONG_DOWN[:] = datasets.long_down(conn)                  # a source down for more than 3 days: said once
+        stuck += [said for _, _, said in LONG_DOWN]
     left = watch.key_remaining()
     p, m = cur["people"], cur["mcp"]
     usage = "\n".join([
@@ -164,6 +170,10 @@ def main() -> int:
         print(text)
         return 0
     ok = sms.owner(text)
+    for step, name, said in LONG_DOWN if ok else []:
+        if said in text:                                         # cut off by a long list: it goes out tomorrow
+            with db.conn() as conn:
+                datasets.texted(conn, step, name)
     print(f"{dt.datetime.now():%F %H:%M} sent={ok}\n{text}")
     return 0 if ok else 1
 

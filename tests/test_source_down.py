@@ -1,4 +1,5 @@
 """A source outage is not a failure: the data stays, it is tried again, and only two nights in a row make it a REPEAT (owner, 2026-12-28)."""
+import datetime as dt
 import subprocess
 import zipfile
 from pathlib import Path
@@ -102,3 +103,55 @@ def test_a_loader_that_dies_of_an_outage_prints_one_line():
     r = subprocess.run(["python3", "-c", "import sys; sys.path.insert(0, '.')\nfrom loader import source\nsys.excepthook = source.hook\n"
                         "raise source.SourceDown('x.gov sent an empty file')"], cwd=ROOT, capture_output=True, text=True)
     assert r.returncode == 1 and r.stderr == "source down: x.gov sent an empty file\n"
+
+
+NOW = dt.datetime(2026, 12, 30, 12, tzinfo=dt.timezone.utc)
+
+
+def _ago(days):
+    return (NOW - dt.timedelta(days=days)).isoformat()
+
+
+def test_each_source_has_its_own_count_of_days():
+    before = {"gov_pa": {"since": _ago(2), "texted": False}, "gov_tx": {"since": _ago(5), "texted": True}}
+    after = datasets.outages(before, ["gov_pa", "gov_ny"], NOW)
+    assert after == {"gov_pa": before["gov_pa"], "gov_ny": {"since": NOW.isoformat(), "texted": False}}      # Texas answered: forgotten
+
+
+def test_a_text_only_after_three_days_and_once():
+    outs = {"gov_pa": {"since": _ago(4.5), "texted": False}, "gov_tx": {"since": _ago(9), "texted": True}, "gov_ny": {"since": _ago(2.9), "texted": False}}
+    conn = Down(("gov payroll", outs), ("sbir", {"sbir": {"since": _ago(3.1), "texted": False}}))
+    assert [said for _, _, said in datasets.long_down(conn, NOW)] == [
+        "gov payroll gov_pa: source down 4 days, our data unchanged, still retrying", "sbir: source down 3 days, our data unchanged, still retrying"]
+
+
+def test_every_source_that_is_down_is_named_however_many(capsys):
+    p = source.Problems("x", lambda s: None)
+    for i in range(30):
+        p.add(f"state_{i}", source.SourceDown("no answer " * 20))
+    assert p.code(False) == source.EXIT
+    out = next(x for x in capsys.readouterr().err.splitlines() if x.startswith(source.OUT))
+    assert out.removeprefix(source.OUT).split("; ") == [f"state_{i}" for i in range(30)]
+
+
+def test_tried_again_every_12_hours():
+    assert datasets.RETRY_HOURS == 12 and "20 * * * *" in (ROOT / "deploy/cron/np-source-retry").read_text()
+
+
+def test_no_text_for_a_clean_summary_or_a_site_that_is_down(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("health_nt", ROOT / "scripts/health.py")
+    h = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(h)
+
+    def bad(text):
+        log = tmp_path / "nightly.log"
+        log.write_text(h.NIGHTLY_MARK + "x ===\n" + text)
+        return [c.detail for c in h.check_loads(log) if not c.ok and c.key.startswith("load ")]
+    assert bad("gov_payroll: 19 rows changed, 0 sources down, 0 failed\ngov_payroll: 0 rows changed, 1 sources down, 0 failed\n"
+               "update: 0 filings, 0 holder rows, links +0 -0, 0 failed\n"
+               "business registry co: co download failed: https://x.gov/a.csv: HTTP 503\n"
+               "sources out: gov_pa\nform5500: no new data in 101 files (dated before ours), skipped\n") == []
+    assert bad("gov_payroll: 0 rows changed, 0 sources down, 2 failed\n")                     # ours
+    assert bad("business registry ak: ak download failed: https://x.gov/a.csv: HTTP 401\n")   # refused, not down
+    assert bad("form5500 failed (exit 1): KeyError: 'EIN'\n") and bad("Traceback (most recent call last):\nValueError: odd\n")

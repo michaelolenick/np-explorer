@@ -1,6 +1,6 @@
 #!/bin/sh
-# Every three hours (deploy/cron/np-source-retry, prod): each load of scripts/nightly.sh whose source was down is tried again with its own line from
-# that script, leaderboards included, for a day after the night that found it (owner, 2026-12-28; loader/source.py, loader/datasets.py).
+# Every hour (deploy/cron/np-source-retry, prod), each load of scripts/nightly.sh whose source has been down since a try 12 hours ago is tried again with its own line from
+# that script, leaderboards included, until it answers (owner, 2026-12-30; loader/source.py, loader/datasets.py).
 cd "$(dirname "$0")/.." || exit 1
 export NP_DEFER=1 NP_RETRY=1
 eval "$(sed -n '/^src() {/,/^}/p' scripts/nightly.sh)"

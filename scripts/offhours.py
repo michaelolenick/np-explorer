@@ -191,7 +191,7 @@ def recalls() -> None:
 
 
 def retry() -> int:
-    """Every three hours (deploy/cron/np-source-retry): only the loads of this script whose source was down, for a day."""
+    """Every hour (deploy/cron/np-source-retry): the loads of this script whose source was down at the last try, 12 hours ago."""
     from loader import datasets
     with db.connect() as conn:
         due = {s for s, _, _, now in datasets.down(conn) if now}

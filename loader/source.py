@@ -1,5 +1,6 @@
 """Source outages are not failures (owner, 2026-12-28). When a source answers with an error, an empty file, or a file far smaller than the last good
-one, the data held stays untouched, one line is logged ("source down: ..."), and the load is tried again every three hours for a day.
+one, the data held stays untouched, one line is logged ("source down: ..."), and the load is tried again every 12 hours until it answers.
+Nobody is texted about it, unless one source stays down for more than 3 days: then once, in the 7:10 text (owner, 2026-12-30).
 
   SourceDown          raise it when what the source sent can't be trusted (the loaders' "the new file has 3 rows, 9,000 are loaded" checks do)
   is_down(e)          is this exception the source's doing (HTTP error, no connection, damaged file) rather than ours?
@@ -15,6 +16,7 @@ import sys
 
 EXIT = 75
 MARK = "source down: "
+OUT = "sources out: "                             # which of a load's sources, for the register: each has its own count of days
 NETWORK = {"requests.exceptions": "RequestException", "httpx": "HTTPError", "urllib.error": "URLError", "http.client": "HTTPException",
            "ssl": "SSLError", "zipfile": "BadZipFile", "json.decoder": "JSONDecodeError"}
 OURS = re.compile(r"busy with another transfer|run download first|deferred")
@@ -65,6 +67,7 @@ class Problems:
             return 1
         if self.down:
             print(MARK + "; ".join(f"{k} ({v})" for k, v in self.down.items())[:280], file=sys.stderr, flush=True)
+            print(OUT + "; ".join(k.replace(";", ",") for k in self.down), file=sys.stderr, flush=True)
             return 0 if changed else EXIT
         return 0 if changed else 9
 

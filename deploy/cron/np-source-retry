@@ -1,4 +1,4 @@
-# /etc/cron.d/np-source-retry on both servers: loads whose source was down are tried again every three hours for a day (owner, 2026-12-28).
+# /etc/cron.d/np-source-retry on both servers: loads whose source is down are tried again 12 hours after the last try, until it answers (owner, 2026-12-30).
 SHELL=/bin/sh
 PATH=/usr/bin:/bin
-20 */3 * * * michael cd /home/michael/np-explorer && set -a && . ./.env && set +a && if [ "$(hostname)" = np-explorer-dev ]; then .venv/bin/python scripts/offhours.py --retry; else flock -n /home/michael/.source-retry.lock scripts/retry_sources.sh; fi >> /home/michael/source-retry.log 2>&1
+20 * * * * michael cd /home/michael/np-explorer && set -a && . ./.env && set +a && if [ "$(hostname)" = np-explorer-dev ]; then .venv/bin/python scripts/offhours.py --retry; else flock -n /home/michael/.source-retry.lock scripts/retry_sources.sh; fi >> /home/michael/source-retry.log 2>&1

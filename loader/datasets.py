@@ -14,6 +14,7 @@ app/report.py names every overdue dataset in the 8:11 report; scripts/stale_watc
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import sys
 from typing import NamedTuple
@@ -22,8 +23,10 @@ from loader import db, source
 
 DDL = """CREATE TABLE IF NOT EXISTS dataset_updates (step text PRIMARY KEY, checked timestamptz, changed timestamptz, failed timestamptz, error text, fails int NOT NULL DEFAULT 0);
 ALTER TABLE dataset_updates ADD COLUMN IF NOT EXISTS down_since timestamptz, ADD COLUMN IF NOT EXISTS down_at timestamptz,
-    ADD COLUMN IF NOT EXISTS down_tried timestamptz, ADD COLUMN IF NOT EXISTS downs int NOT NULL DEFAULT 0"""
-RETRY_HOURS = 24                                  # how long an outage is tried again after the night that found it
+    ADD COLUMN IF NOT EXISTS down_tried timestamptz, ADD COLUMN IF NOT EXISTS downs int NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS outs jsonb NOT NULL DEFAULT '{}'"""     # outs: {source: {since, texted}}, each source of a load by itself
+RETRY_HOURS = 12                                  # a source that is down is tried again this often, until it answers (owner, 2026-12-30)
+TEXT_DAYS = 3                                     # the owner is texted about one source, once, when it has been down longer than this
 NO_RETRY = {"fsis recalls"}                       # one request a night, agreed with FSIS
 DAILY, WEEKLY, MONTHLY = 2, 9, 35                 # days since the last success before it is late
 
@@ -123,16 +126,25 @@ FIXED = [("German companies", "OffeneRegister.de, a 2017 to 2019 snapshot the so
          ("Court dockets", "loaded as files arrive, every 10 minutes")]
 
 
-def record(conn, step: str, rc: int, why: str = "", retry: bool = False) -> None:
+def outages(before: dict, sources: list[str], now: dt.datetime) -> dict:
+    """What is down now: a source that was down already keeps its first day, one that answered again is forgotten."""
+    return {s: before.get(s) or {"since": now.isoformat(), "texted": False} for s in sources}
+
+
+def record(conn, step: str, rc: int, why: str = "", retry: bool = False, sources: list[str] | None = None) -> None:
     db.setup(conn, DDL)
     if rc == source.EXIT:                         # nights are counted, not tries: only two nights in a row make it a REPEAT
         conn.execute("""INSERT INTO dataset_updates (step, down_since, down_at, down_tried, downs, error) VALUES (%(s)s, now(), now(), now(), 1, %(w)s)
                         ON CONFLICT (step) DO UPDATE SET down_since = coalesce(dataset_updates.down_since, now()), down_tried = now(), error = excluded.error, fails = 0,
                         downs = dataset_updates.downs + CASE WHEN dataset_updates.downs = 0 OR (NOT %(r)s AND dataset_updates.down_at < now() - interval '12 hours') THEN 1 ELSE 0 END,
                         down_at = CASE WHEN dataset_updates.downs = 0 OR NOT %(r)s THEN now() ELSE dataset_updates.down_at END""", {"s": step, "w": why[:300], "r": retry})
+        row = conn.execute("SELECT outs FROM dataset_updates WHERE step = %s", (step,)).fetchone()
+        before = (row["outs"] if isinstance(row, dict) else row[0]) or {}
+        conn.execute("UPDATE dataset_updates SET outs = %s::jsonb WHERE step = %s",
+                     (json.dumps(outages(before, sources or [step], dt.datetime.now(dt.timezone.utc))), step))
         conn.commit()
         return
-    conn.execute("UPDATE dataset_updates SET down_since = NULL, down_at = NULL, down_tried = NULL, downs = 0 WHERE step = %s AND downs > 0", (step,))
+    conn.execute("UPDATE dataset_updates SET down_since = NULL, down_at = NULL, down_tried = NULL, downs = 0, outs = '{}' WHERE step = %s AND downs > 0", (step,))
     if rc in (0, 9):
         conn.execute("""INSERT INTO dataset_updates (step, checked, changed) VALUES (%s, now(), CASE WHEN %s THEN now() END) ON CONFLICT (step) DO UPDATE SET
                         checked = now(), changed = coalesce(excluded.changed, dataset_updates.changed), error = NULL, fails = 0""", (step, rc == 0))
@@ -194,9 +206,26 @@ def overdue(conn, now: dt.datetime | None = None) -> list[str]:
 
 def down(conn) -> list[tuple[str, int, str, bool]]:
     """(step, nights in a row, why, still to be tried again now) for every source that is down."""
-    rows = conn.execute("""SELECT step, downs, coalesce(error, ''), down_at > now() - make_interval(hours => %s) AND down_tried < now() - interval '2 hours'
-                           FROM dataset_updates WHERE downs > 0 ORDER BY step""", (RETRY_HOURS,)).fetchall()
+    rows = conn.execute("""SELECT step, downs, coalesce(error, ''), down_tried < now() - make_interval(mins => %s)
+                           FROM dataset_updates WHERE downs > 0 ORDER BY step""", (RETRY_HOURS * 60 - 30,)).fetchall()     # half an hour early: the cron comes by once an hour
     return [tuple(r.values()) if isinstance(r, dict) else tuple(r) for r in rows]
+
+
+def long_down(conn, now: dt.datetime | None = None) -> list[tuple[str, str, str]]:
+    """(load, source, what to say) for each source down for more than TEXT_DAYS that the owner has not been texted about."""
+    now, out = now or dt.datetime.now(dt.timezone.utc), []
+    for r in conn.execute("SELECT step, outs FROM dataset_updates WHERE downs > 0 ORDER BY step").fetchall():
+        step, outs = tuple(r.values()) if isinstance(r, dict) else r
+        for name, o in (outs or {}).items():
+            away = now - dt.datetime.fromisoformat(o["since"])
+            if not o["texted"] and away > dt.timedelta(days=TEXT_DAYS):
+                out.append((step, name, f"{step if name == step else f'{step} {name}'}: source down {away.days} days, our data unchanged, still retrying"))
+    return out
+
+
+def texted(conn, step: str, name: str) -> None:
+    conn.execute("UPDATE dataset_updates SET outs = jsonb_set(outs, ARRAY[%s, 'texted'], 'true') WHERE step = %s AND outs ? %s", (name, step, name))
+    conn.commit()
 
 
 def down_lines(conn) -> list[str]:
@@ -215,7 +244,8 @@ def main() -> int:
     a = sys.argv[1:]
     with db.connect() as conn:
         if a[:1] == ["record"]:
-            record(conn, a[1], int(a[2]), " ".join(a[3:]), os.environ.get("NP_RETRY") == "1")
+            record(conn, a[1], int(a[2]), " ".join(a[3:]), os.environ.get("NP_RETRY") == "1",
+                   [s for s in os.environ.get("NP_SOURCES", "").split("; ") if s])
         elif a[:1] == ["down"]:
             print("\n".join(s for s, _, _, now in down(conn) if now and s not in NO_RETRY))
         elif a[:1] == ["overdue"]:
