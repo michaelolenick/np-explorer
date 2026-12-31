@@ -39,6 +39,7 @@
 </dl>
 <p class="hx-asof">Counts of records in FURP{% if hc.at %} as of {{ hc.at }}{% endif %}. <a href="/data">What&rsquo;s in it</a></p>
 {%- endif %}
+<p class="hx-intro">FURP brings scattered public records together in one search: nonprofit tax returns, political donations, lobbying, federal grants and contracts, public payrolls, property and company filings. Like a river flowing into an ocean, new records arrive constantly and blend with what is already here: as the original records are updated, FURP is updated too. It is for donors checking a charity, nonprofits looking for funders, reporters, researchers, and anyone who wants to know who is behind a name. To use it, type a name or a plain question in the search box, open a result, and follow the links back to the original records. Searching is free and needs no account. <a href="/how-to-use">How to use FURP</a></p>
 
 {%- set wire = wire_stories(5) %}
 {%- if wire %}
@@ -53,7 +54,7 @@
 {%- endif %}
 <div class="hx-bar" id="browse">
 <h2>Browse everything</h2>
-<span class="hx-key"><span class="hx-badge hx-new">NEW</span> just added <span class="hx-badge hx-loading">LOADING</span> still filling in</span>
+<span class="hx-key"><span class="hx-badge hx-new">NEW</span> just added <span class="hx-badge hx-loading">PARTIAL</span> more records on the way</span>
 <label for="hx-filter" class="visually-hidden">Filter categories</label>
 <input type="search" id="hx-filter" placeholder="Filter categories..." autocomplete="off">
 </div>
@@ -158,7 +159,7 @@
 <section class="cl-sec"><h3 class="cl-head">United Kingdom</h3><ul class="cl-links">
 {{ link("Companies", "/uk/companies", "{:.1f}M".format(hc.uk_companies / 1e6) if hc.uk_companies else "") }}
 {{ link("Charities", "/uk", "{:,}".format(hc.uk_charities // 1000 * 1000) if hc.uk_charities else "") }}
-{{ link("Company officers", "/uk/companies/search", "", "LOADING") }}
+{{ link("Company officers", "/uk/companies/search", "", "PARTIAL") }}
 {{ link("People with significant control", "/boards/uk-psc-networks") }}
 {{ link("Marine accidents (MAIB)", "/maib") }}
 </ul></section>

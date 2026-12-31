@@ -54,3 +54,11 @@ def test_source_links_are_pages_that_open():
 def test_the_bot_check_loads_only_when_a_signup_form_is_used(c):
     assert "turnstile/v0/api.js" not in c.get("/about").text
     assert "turnstile/v0/api.js" in (ROOT / "static/nav.js").read_text()
+
+
+def test_the_home_page_explains_itself_without_javascript(c):
+    """One paragraph: what FURP does, who it is for, how to use it; nothing that reads as unfinished (owner, 2026-12-31)."""
+    t = c.get("/").text
+    p = t.split('<p class="hx-intro">')[1].split("</p>")[0]
+    assert "public records" in p and "as the original records are updated, FURP is updated too" in p and "It is for" in p and "To use it" in p and 'href="/how-to-use"' in p and "\u2014" not in p
+    assert "LOADING" not in t and "mailto:" in t

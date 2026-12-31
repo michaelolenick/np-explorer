@@ -2054,6 +2054,7 @@ details.admin-add > form { margin-top: 8px; max-width: 420px; }
 .hx .home-sub { text-align: center; margin: 0 0 20px; color: #333; }
 .hx .home-mission { margin-bottom: 8px; }
 .hx .home-mission-link { font-size: 0.8em; }
+.hx .hx-intro { margin: 0 0 24px; font-size: 14px; line-height: 1.55; color: #333; }
 .hx-search { display: flex; align-items: center; gap: 10px; max-width: 620px; margin: 0 auto; border: 1px solid #bbb; border-radius: 999px; padding: 6px 6px 6px 18px; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
 .hx-search svg { flex: none; color: #666; }
 .hx-search input { flex: 1 1 auto; min-width: 0; border: 0; font: inherit; padding: 8px 0; background: transparent; }
