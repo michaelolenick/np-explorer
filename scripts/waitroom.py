@@ -550,7 +550,8 @@ def make_handler(room: Room):
                         "<link rel=\"stylesheet\" href=\"/static/style.css\"></head><body class=\"wide contained\">"
                         "<h1>All tables are taken</h1><p>Our servers are busy serving other people's public records right now. "
                         f"Grab a seat: you are number {st['pos']} in line, about {mins} minute{'s' if mins != 1 else ''} to go.</p>"
-                        "<p>This page reloads itself every 10 seconds and seats you in the order you arrived.</p></body></html>").encode()
+                        "<p>This page reloads itself every 10 seconds and seats you in the order you arrived.</p>"
+                        "<footer><p class=\"fine-print\">FURP Inc, 4105 East Bill Mallory Blvd., Bloomington, IN 47401, EIN 43-3249194</p></footer></body></html>").encode()
                 # a Refresh header reloads the page: no inline script or meta tag is needed under the site's content security policy
                 self._send(200, page, "text/html; charset=utf-8", self._cookies_for(st), {"Refresh": "10"})
             elif u.path == "/_wr/health":

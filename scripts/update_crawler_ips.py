@@ -3,6 +3,7 @@
 
 Sources (owner, 2026-12-11; verify by address, never by user agent):
   Googlebot   developers.google.com/static/search/apis/ipranges/googlebot.json
+  AdsBot      developers.google.com/static/crawling/ipranges/special-crawlers.json (AdsBot-Google and Google's other special-case crawlers)
   Bingbot     bing.com/toolbox/bingbot.json
   DuckDuckBot duckduckgo.com/duckduckbot.json, plus addresses seen in np-bots.log whose reverse DNS is *.duckduckgo.com and forwards back
   Applebot    search.developer.apple.com/applebot.json, plus seen addresses whose reverse DNS is *.applebot.apple.com and forwards back
@@ -12,7 +13,8 @@ to be a search bot (user agent) from any other address is treated as a scraper (
 reloads nginx only when the list changed and the config tests clean. Standard library only.
 
 It also writes /etc/nginx/np-openai.conf ($np_openai): the addresses OpenAI publishes for ChatGPT-User, a person's ChatGPT opening a page (owner,
-2026-12-27). Those skip only the data-center limits. The two lists are independent: a source that is down leaves its own list as it was.
+2026-12-27), and /etc/nginx/np-goodbots.conf ($np_goodbot): Anthropic's crawlers and Google's own page fetchers, PageSpeed among them (owner,
+2026-12-31). The lists are independent: a source that is down leaves its own addresses as they were.
 
 Usage: sudo python3 scripts/update_crawler_ips.py
 """
@@ -28,6 +30,7 @@ from pathlib import Path
 
 SOURCES = {   # name: (url, required)
     "Googlebot": ("https://developers.google.com/static/search/apis/ipranges/googlebot.json", True),
+    "AdsBot": ("https://developers.google.com/static/crawling/ipranges/special-crawlers.json", False),
     "Bingbot": ("https://www.bing.com/toolbox/bingbot.json", True),
     "DuckDuckBot": ("https://duckduckgo.com/duckduckbot.json", False),
     "Applebot": ("https://search.developer.apple.com/applebot.json", False),
@@ -37,6 +40,12 @@ RDNS = {"DuckDuckBot": (re.compile(r"duckduckbot", re.I), (".duckduckgo.com",)),
 DEST = Path("/etc/nginx/np-crawlers.conf")
 OPENAI = "https://openai.com/chatgpt-user.json"
 OPENAI_DEST = Path("/etc/nginx/np-openai.conf")
+GOOD = {   # name: url. PageSpeed Insights comes from Google's own fetchers (google-proxy-*.google.com); the list of fetchers that run other people's code
+           # (user-triggered-fetchers.json, App Engine) is left out on purpose.
+    "Anthropic": "https://claude.com/crawling/bots.json",
+    "Google-fetchers": "https://developers.google.com/static/crawling/ipranges/user-triggered-fetchers-google.json",
+}
+GOOD_DEST = Path("/etc/nginx/np-goodbots.conf")
 BOTLOG = Path("/var/log/nginx/np-bots-other.log")
 UA = "np-explorer/1.0 (+https://furp.org; crawler IP list refresh)"
 
@@ -114,10 +123,31 @@ def openai_list() -> str | None:
             + "".join(f"{n} 1;\n" for n in nets))
 
 
+def good_list(old: str | None) -> tuple[str, int]:
+    """The file for GOOD, and 1 if a source could not be used (it is down, empty or absurdly wide): that one keeps its previous ranges."""
+    lines, rc = ["# Written by scripts/update_crawler_ips.py; do not edit by hand.\n"], 0
+    for name, url in GOOD.items():
+        try:
+            nets = sorted(set(ranges(url, "ip-list-refresh/1.0")))
+            if not nets:
+                raise ValueError("no prefixes")
+            wide = [n for n in nets if ipaddress.ip_network(n).prefixlen < (16 if ":" not in n else 32)]
+            if wide:
+                raise ValueError(f"ranges too wide: {wide[:3]}")
+            body = [f"{n} 1;\n" for n in nets]
+        except Exception as e:  # noqa: BLE001 - keep the current list
+            print(f"{name}: could not use {url}: {e}; keeping its previous ranges", file=sys.stderr)
+            body, rc = old_section(old, name), 1
+        lines += [f"# {name}: {url}\n", *body]
+    return "".join(lines), rc
+
+
 def main() -> int:
     rc = search_engines()
     new = openai_list()
-    return max(rc, 1 if new is None else install(OPENAI_DEST, new))
+    rc = max(rc, 1 if new is None else install(OPENAI_DEST, new))
+    good, bad = good_list(GOOD_DEST.read_text() if GOOD_DEST.exists() else None)
+    return max(rc, bad, install(GOOD_DEST, good))
 
 
 def search_engines() -> int:

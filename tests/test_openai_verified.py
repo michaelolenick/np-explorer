@@ -19,7 +19,7 @@ def test_only_the_published_addresses_count():
     lim = (ROOT / "deploy/nginx/np-limits.conf").read_text()
     geo = lim[lim.index("geo $np_openai {"):].split("}", 1)[0]
     assert "default 0;" in geo and "include /etc/nginx/np-openai.conf;" in geo
-    assert 'map "$np_crawler$np_openai" $np_known_bot {\n    "00"    0;\n    default 1;' in lim
+    assert 'map "$np_crawler$np_openai$np_goodbot" $np_known_bot {\n    "000"   0;\n    default 1;' in lim
     assert '"$np_known_bot|$np_dc_asn"' in lim and '"$np_open_path|$np_known_bot|$cookie_furp_js|$http_referer"' in lim
     # the ceiling and the search-engine rules still know only the search engines, and no rule trusts the name "ChatGPT"
     assert "map $np_crawler $np_ceiling_key" in lim and '"$np_crawler$np_bot_claim"' in lim

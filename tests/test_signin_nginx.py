@@ -24,9 +24,9 @@ def test_the_cookie_rules_never_apply_to_paths_that_work_without_a_browser():
     for path in ("/person/x-1", "/org/x-1", "/search", "/oauthx", "/", "/accounting"):
         assert not any(re.search(p, path) for p in opened), path
     refused = [p for p, v in _map("np_selfref_nojs") if v == "1"]
-    assert any(re.search(p, "0|https://furp.org/x|") for p in refused)                  # the bot rule still works elsewhere
-    assert not any(re.search(p, "1|https://furp.org/x|") for p in refused)
-    assert not any(re.search(p, "0|https://furp.org/x|1") for p in refused)
+    assert any(re.search(p, "00|https://furp.org/x|") for p in refused)                  # the bot rule still works elsewhere
+    assert not any(re.search(p, "10|https://furp.org/x|") for p in refused)
+    assert not any(re.search(p, "00|https://furp.org/x|1") for p in refused)
     cold = _map("np_cold_key")
     assert any(re.search(p, "1|0||") for p, _ in cold) and not any(re.search(p, "0|0||") for p, _ in cold)
     assert "selfref" not in (ROOT / "deploy/nginx/mcp.furp.org").read_text() and "np_cold" not in (ROOT / "deploy/nginx/mcp.furp.org").read_text()

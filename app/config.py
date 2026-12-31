@@ -44,6 +44,7 @@ INFO_EMAIL = "info@furp.org"
 SUPPORT_EMAIL = os.environ.get("SUPPORT_EMAIL", INFO_EMAIL)
 
 # Tax status wording (owner, 2026-12-22: the IRS letter arrived). ONE place; both show on every page that uses them.
+ORG_ADDRESS = "FURP Inc, 4105 East Bill Mallory Blvd., Bloomington, IN 47401, EIN 43-3249194"   # in the footer of every page (owner, 2026-12-31)
 NONPROFIT_LINE = os.environ.get("NONPROFIT_LINE", "FURP Inc. is a 501(c)(3) tax-exempt nonprofit organization (EIN 43-3249194). "
                                                   "Donations are tax-deductible to the extent allowed by law.")
 DONATE_TAX_TEXT = os.environ.get("DONATE_TAX_TEXT", "FURP Inc. is a 501(c)(3) tax-exempt nonprofit organization (EIN 43-3249194). "

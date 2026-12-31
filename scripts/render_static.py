@@ -21,7 +21,7 @@ import sys
 sys.path.insert(0, str(ROOT))
 from app import boards, colleges  # noqa: E402
 from app.fmt import FILTERS, current_year  # noqa: E402
-from app.config import GA_MEASUREMENT_ID, NONPROFIT_LINE, SITE_URL  # noqa: E402
+from app.config import GA_MEASUREMENT_ID, NONPROFIT_LINE, ORG_ADDRESS, SITE_URL  # noqa: E402
 
 # Shared template context. The FastAPI app should pass the same values.
 CONTEXT = {
@@ -31,6 +31,7 @@ CONTEXT = {
     "site_url": SITE_URL,   # from .env, so the dev box renders its own address
     "github_url": "https://github.com/michaelolenick/np-explorer",
     "info_email": "info@furp.org",
+    "org_address": ORG_ADDRESS,
     "nonprofit_line": NONPROFIT_LINE,   # the footer line (app/config.py)
     "corrections_email": "corrections@furp.org",
     "asset_version": __import__("hashlib").sha1(
