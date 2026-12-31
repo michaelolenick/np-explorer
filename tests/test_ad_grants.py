@@ -24,7 +24,7 @@ def words(t):
 
 def test_the_mission_line_leads_to_the_mission(c):
     t = c.get("/").text
-    line = '<p class="home-sub home-mission">FURP is a free public-records explorer that helps people follow the money. <a href="/about#mission">Our mission</a></p>'
+    line = '<p class="home-sub home-mission">FURP is a free public-records explorer that helps people follow the money.<br><a class="home-mission-link" href="/about#mission">Our full mission statement</a></p>'
     assert line in t and t.index(line) < t.index('class="hx-search"')
     a = c.get("/about").text
     assert 'id="mission"' in a and "To democratize access to public information" in a and "Our vision" in a and "curiosity" in a and "EIN 43-3249194" in a
