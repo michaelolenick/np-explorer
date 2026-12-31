@@ -2,6 +2,7 @@
 
 import datetime as dt
 
+import yaml
 from starlette.testclient import TestClient
 
 from app import main, news
@@ -31,6 +32,24 @@ def test_articles_newest_first_and_about_shows_three(monkeypatch, tmp_path):
     assert [a["headline"] for a in news.articles()] == ["New story", "Mid story", "Old story", "Oldest"]
     html = client.get("/about").text
     assert "New story" in html and "Old story" in html and "Oldest" not in html
+
+
+def test_front_page_shows_the_newest_stories_once_there_are_any(monkeypatch, tmp_path):
+    f = tmp_path / "news.yml"
+    f.write_text("[]")
+    monkeypatch.setattr(news, "ARTICLES", f)
+    assert 'id="stories"' not in client.get("/?more=1").text          # nothing yet: no empty heading on the front page
+    f.write_text("".join(f'- {{outlet: Paper {i}, headline: Story {i}, date: 2026-12-{i:02d}, url: "https://a.example/{i}"}}\n'
+                         for i in range(1, 8)))
+    html = client.get("/?more=1").text
+    block = html[html.index('id="stories"'):html.index('id="browse"')]                 # above "Browse everything"
+    assert [i for i in range(1, 8) if f">Story {i}</a>" in block] == [3, 4, 5, 6, 7]
+    assert block.index("Story 7") < block.index("Story 3") and "Paper 7" in block and 'href="/about/news"' in block
+
+
+def test_every_article_in_the_file_is_shown():
+    # A headline with a colon and no quotes makes the file unreadable, and the pages then show nothing.
+    assert len(news.articles()) == len(yaml.safe_load(news.ARTICLES.read_text(encoding="utf-8")) or [])
 
 
 def test_news_hosts():

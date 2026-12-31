@@ -2,7 +2,8 @@
 server's referrer log for visits from news sites (for the daily usage report).
 
 Adding an article: append an entry to content/in-the-news.yml (outlet, headline, date YYYY-MM-DD, url) and deploy.
-The /about/news page lists them newest first; the About page shows the three most recent once there are any.
+The /about/news page lists them newest first; the front page shows the five most recent and the About page three, once
+there are any.
 """
 
 from __future__ import annotations
