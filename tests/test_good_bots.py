@@ -42,10 +42,11 @@ def test_a_name_alone_is_still_capped():
 
 def test_the_lists(monkeypatch):
     m = uci()
-    assert m.SOURCES["AdsBot"][0].endswith("/special-crawlers.json") and set(m.GOOD) == {"Anthropic", "Google-fetchers"}
+    assert m.SOURCES["AdsBot"][0].endswith("/special-crawlers.json") and set(m.GOOD) == {"Anthropic", "Claude-Agent", "Google-fetchers"}
     assert not [u for u in m.GOOD.values() if u.endswith("user-triggered-fetchers.json")]
     monkeypatch.setattr(m, "ranges", lambda url, ua="": ["216.73.216.0/22"] if "claude" in url else ["74.125.209.160/27"])
     text, rc = m.good_list(None)
+    assert "160.79.104.0/21 1;" in text and "153.61.208.0/20 1;" in text      # Anthropic's outbound network, where Claude opens pages as a plain Chrome
     assert rc == 0 and "216.73.216.0/22 1;" in text and "74.125.209.160/27 1;" in text
 
     def half(url, ua=""):
@@ -55,6 +56,13 @@ def test_the_lists(monkeypatch):
     monkeypatch.setattr(m, "ranges", half)
     kept, rc = m.good_list(text)
     assert rc == 1 and kept == text
+
+
+def test_the_hosted_browser_list_is_toml(monkeypatch):
+    m = uci()
+    body = b'[[prefix_sets]]\nname = "a"\nipv4_prefixes = ["34.27.226.157", "153.61.208.64/26"]\nipv6_prefixes = []\n'
+    monkeypatch.setattr(m.urllib.request, "urlopen", lambda *a, **k: __import__("io").BytesIO(body))
+    assert m.ranges("https://claude.com/.well-known/sail") == ["34.27.226.157/32", "153.61.208.64/26"]
 
 
 def test_the_address_is_in_every_footer():

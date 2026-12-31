@@ -25,6 +25,7 @@ import re
 import socket
 import subprocess
 import sys
+import tomllib
 import urllib.request
 from pathlib import Path
 
@@ -43,8 +44,12 @@ OPENAI_DEST = Path("/etc/nginx/np-openai.conf")
 GOOD = {   # name: url. PageSpeed Insights comes from Google's own fetchers (google-proxy-*.google.com); the list of fetchers that run other people's code
            # (user-triggered-fetchers.json, App Engine) is left out on purpose.
     "Anthropic": "https://claude.com/crawling/bots.json",
+    "Claude-Agent": "https://claude.com/.well-known/sail",   # Claude's hosted browser, and the crawlers again (TOML)
     "Google-fetchers": "https://developers.google.com/static/crawling/ipranges/user-triggered-fetchers-google.json",
 }
+# Anthropic's fixed outbound addresses (platform.claude.com/docs/en/api/ip-addresses, "don't change without notice"; ARIN: Anthropic, PBC). Claude also opens
+# pages from here, often as a plain Chrome, and was refused 42 times December 23 to 30 (owner, 2026-12-31).
+FIXED = {"Anthropic-outbound": ["153.61.208.0/20", "160.79.104.0/21"]}
 GOOD_DEST = Path("/etc/nginx/np-goodbots.conf")
 BOTLOG = Path("/var/log/nginx/np-bots-other.log")
 UA = "np-explorer/1.0 (+https://furp.org; crawler IP list refresh)"
@@ -53,7 +58,11 @@ UA = "np-explorer/1.0 (+https://furp.org; crawler IP list refresh)"
 def ranges(url: str, ua: str = UA) -> list[str]:
     req = urllib.request.Request(url, headers={"User-Agent": ua})
     with urllib.request.urlopen(req, timeout=60) as r:
-        data = json.load(r)
+        raw = r.read()
+    if url.endswith("/sail"):
+        return [str(ipaddress.ip_network(p, strict=False)) for s in tomllib.loads(raw.decode())["prefix_sets"]
+                for p in s.get("ipv4_prefixes", []) + s.get("ipv6_prefixes", [])]
+    data = json.loads(raw)
     out = []
     for p in data.get("prefixes", []):
         cidr = p.get("ipv4Prefix") or p.get("ipv6Prefix")
@@ -139,6 +148,8 @@ def good_list(old: str | None) -> tuple[str, int]:
             print(f"{name}: could not use {url}: {e}; keeping its previous ranges", file=sys.stderr)
             body, rc = old_section(old, name), 1
         lines += [f"# {name}: {url}\n", *body]
+    for name, nets in FIXED.items():
+        lines += [f"# {name}: fixed list\n", *(f"{n} 1;\n" for n in nets)]
     return "".join(lines), rc
 
 
