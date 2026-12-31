@@ -460,9 +460,9 @@ def tracebacks_of_failed(run: list[str]) -> set[str]:
         for j in range(i - 1, max(-1, i - 400), -1):
             if re.search(r"\bfailed \(exit \d+\)", run[j]):
                 break
-            if run[j].startswith("Traceback"):
+            if "Traceback (most recent call last)" in run[j]:            # can follow a progress line with no line end
                 chained = any("exception" in x and ("During handling" in x or "direct cause" in x) for x in run[max(0, j - 3):j])
-                out.update(x for x in run[j:i] if x.startswith("Traceback") or "Error:" in x)
+                out.update(x for x in run[j:i] if "Traceback (most" in x or "Error:" in x)
                 if not chained:
                     break
     return out
@@ -545,6 +545,7 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
     again = put_right(list(named), began) if named and began and log_path is None else {}      # a log given by hand is read as it is
     for name, bad in named.items():
         claimed.update(bad)
+        claimed.update(line for line in run if line.startswith((name + " ", name + ": ")))      # "property NY failed: ..." is the same failure
         out.append(Check(f"load {name}", f"Nightly load: {name}", name in again,
                          f"failed in the nightly run; worked again, or found its source down, {again[name].astimezone(CENTRAL):%b %-d %H:%M} Central" if name in again
                          else "; ".join(bad[-3:])[:600], kind="data", urgent=True))

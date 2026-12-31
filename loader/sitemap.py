@@ -235,6 +235,7 @@ def run(status=None, only: set[str] | None = None) -> list[str]:
                      "count(DISTINCT dst_kind) AS n FROM xlinks GROUP BY 1, 2")
         conn.execute("CREATE INDEX ON sm_xmax (kind, key)")
         conn.execute("ANALYZE sm_xmax")
+        conn.commit()           # one transaction over the whole hour kept every table read so far locked: lobbying failed at 02:25 every night (2026-12-31)
         for k in kinds:
             if only and k.name not in only:
                 continue
@@ -277,6 +278,7 @@ def run(status=None, only: set[str] | None = None) -> list[str]:
                         newest = max(newest, d)
                         total += 1
                     flush()
+                conn.commit()
             except Exception as e:  # noqa: BLE001 - one kind failing must not lose the others; its previous files stay
                 status.emit(f"sitemap: {k.name} FAILED, previous files kept ({type(e).__name__}: {str(e)[:200]})")
                 for nm, v in prev.items():

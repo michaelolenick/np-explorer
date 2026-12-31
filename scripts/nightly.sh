@@ -10,7 +10,7 @@ export NP_DEFER=1
 src() {
     _n=$1; shift
     _t=$(mktemp)
-    { { NP_STEP="$_n" "$@" 2>&1 1>&3 3>&-; echo $? > "$_t.rc"; } | tee "$_t" >&2; } 3>&1
+    { { NP_STEP="$_n" "$@" 2>&1 1>&3 3>&-; echo $? > "$_t.rc"; } | tee "$_t" >&2; } 3>&1 | tee "$_t.out"
     _c=$(cat "$_t.rc" 2>/dev/null); _c=${_c:-1}
     _w=
     # A source outage is not a failure (owner, 2026-12-28; loader/source.py): the data stays, scripts/retry_sources.sh tries again every 12 hours.
@@ -22,9 +22,11 @@ src() {
         _w=$_d
     elif [ "$_c" -ne 0 ] && [ "$_c" -ne 9 ] && [ "$_c" -ne 10 ]; then          # 9 = nothing new to load, 10 = changed (the UK loaders)
         _w=$( { grep -iE 'HTTP|curl:|error|exception|another loader|killed|no space' "$_t" || grep -v '^ *$' "$_t"; } | tail -1 | cut -c1-300)
+        [ -n "$_w" ] || _w=$({ grep -iE 'failed|error|exception' "$_t.out" || grep -v '^ *$' "$_t.out"; } | tail -1 | cut -c1-300)      # said on stdout only
+        [ -n "$_w" ] || _w="stopped without printing anything"
         echo "$_n failed (exit $_c): $_w" >&2
     fi
-    rm -f "$_t" "$_t.rc"
+    rm -f "$_t" "$_t.rc" "$_t.out"
     # The update register (loader/datasets.py): when each dataset last updated; the 8:11 report names the late ones.
     _r=$_c; [ "$_r" = 10 ] && _r=0; [ -n "$_d" ] && _r=75
     NP_SOURCES="$_o" .venv/bin/python -m loader.datasets record "$_n" "$_r" "$_w" < /dev/null > /dev/null 2>&1 || :
@@ -54,6 +56,13 @@ done
 # e-postcards, Pub 78 and auto-revocations (re-downloaded only when the IRS republishes them).
 src "suppression sweep" .venv/bin/python -m loader.suppression sweep
 src "irs status" .venv/bin/python -m loader.irs_status
+# These two are early because of the clock, not their size (2026-12-31). New York replaces its whole registry about 06:50 Central, and reading it takes 25
+# minutes; the Labor Department's files over 100 MB may only be downloaded before 07:00 Eastern (loader/offpeak.py). At the end of the night both came too late.
+src "property" .venv/bin/python -m loader.property_registry update
+# Form 5500 retirement and health plans with their financials and fees (loader/form5500.py): the Labor Department's files, only the filings that changed.
+src "form5500" .venv/bin/python -m loader.form5500 update && src "plan boards" .venv/bin/python scripts/load.py boards --only f5500-most-plans,f5500-biggest-plans,f5500-admin-costs,f5500-top-providers,f5500-widest-providers,f5500-nonprofit-plans,f5500-gone-quiet,f5500-federal-awards,f5500-lobbying,ipo-benefit-plans
+# Yesterday's bot traffic that passed as human (scripts/reclass_bots.py), before the 07:00 report reads the day.
+src "reclass bots" .venv/bin/python scripts/reclass_bots.py --days 1
 # SEC Form ADV (loader/adv.py): loads any new filing-data file the SEC has posted (a few a year), then relinks.
 src "form adv" .venv/bin/python -m loader.adv
 # --- SEC data kept current (loader/sec_bulk.py, loader/adv.py) ---
@@ -187,8 +196,6 @@ src "tariff links" .venv/bin/python -m loader.tariff link
 # (county unemployment arrives monthly), then fred.area_latest, fred.county_trend and the FRED boards. Needs FRED_API_KEY in .env.
 src "fred refresh" .venv/bin/python -m loader.fred refresh
 src "suppression sweep" .venv/bin/python -m loader.suppression sweep
-# Form 5500 retirement and health plans with their financials and fees (loader/form5500.py): the Labor Department's files, only the filings that changed.
-src "form5500" .venv/bin/python -m loader.form5500 update && src "plan boards" .venv/bin/python scripts/load.py boards --only f5500-most-plans,f5500-biggest-plans,f5500-admin-costs,f5500-top-providers,f5500-widest-providers,f5500-nonprofit-plans,f5500-gone-quiet,f5500-federal-awards,f5500-lobbying,ipo-benefit-plans
 # State and city payroll (loader/gov_payroll.py): only the sources that published, only the rows that differ.
 src "gov payroll" .venv/bin/python -m loader.gov_payroll update && src "pay boards" .venv/bin/python scripts/load.py boards --only uni-top-paid,uni-athletics,coaches,uni-admin-faculty,uni-pay-jump,schools
 # The datasets that had no schedule until 2026-12-27 (owner: keep every dataset up to date). Each asks its source what is new first; the ones whose
@@ -196,15 +203,12 @@ src "gov payroll" .venv/bin/python -m loader.gov_payroll update && src "pay boar
 src "sellers" .venv/bin/python -m loader.sellers update
 src "maib" .venv/bin/python -m loader.maib update
 src "south africa" .venv/bin/python -m loader.za_pmg update
-src "property" .venv/bin/python -m loader.property_registry update
 src "open payments" .venv/bin/python -m loader.openpayments update
 src "school districts" .venv/bin/python -m loader.k12 update
 src "college data" .venv/bin/python -m loader.cohort_default update && src "school boards" .venv/bin/python scripts/load.py boards --only schools
 src "tuition" .venv/bin/python -m loader.tuition update
 src "geography" .venv/bin/python -m loader.geo update
 src "wikipedia" .venv/bin/python -m loader.wikipedia update && src "wikipedia boards" .venv/bin/python scripts/load.py boards --only wikipedia-nonprofit-leaders,wikipedia-notable-boards,wikipedia-big-nonprofits
-# Yesterday's bot traffic that passed as human (scripts/reclass_bots.py), before the 07:00 report reads the day.
-src "reclass bots" .venv/bin/python scripts/reclass_bots.py --days 1
 # End-to-end email signup with real delivery (scripts/signup_e2e.py): a failure, or no run, is an urgent STUCK line in the daily report (owner, 2026-11-28).
 src "signup e2e" .venv/bin/python scripts/signup_e2e.py
 # Press-release repository (loader/press.py, owner 2026-12-08): crawl due feeds and press rooms, read new releases, link them.

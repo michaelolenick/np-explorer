@@ -367,6 +367,33 @@ def _filename(url: str, hdrs, dest: Path) -> str:
     return base if re.search(r"\.\w{2,5}$", base) else dest.name
 
 
+DEFERRED = Path.home() / "furp-config" / "deferred_downloads.txt"     # nightly steps with a file waiting for the download window
+
+
+def _queue_step() -> None:
+    """The nightly step this runs in is run again as soon as the window opens (scripts/retry_sources.sh, hourly), not at the same late hour tomorrow."""
+    step = os.environ.get("NP_STEP")
+    if not step:
+        return
+    try:
+        DEFERRED.parent.mkdir(exist_ok=True)
+        if step not in (DEFERRED.read_text().splitlines() if DEFERRED.exists() else []):
+            with DEFERRED.open("a") as f:
+                f.write(step + "\n")
+    except OSError:
+        pass
+
+
+def take_deferred() -> list[str]:
+    """The steps waiting for the download window, taken off the list; none while it is closed."""
+    from loader import offpeak
+    if not offpeak.is_download_quiet() or not DEFERRED.exists():
+        return []
+    steps = list(dict.fromkeys(x for x in DEFERRED.read_text().splitlines() if x.strip()))
+    DEFERRED.unlink()
+    return steps
+
+
 def _offpeak(label: str, size: int | None, status) -> str:
     """'go' (quiet hours now, or not big), 'defer' (the quiet hours are too far away: tried again next run) or 'wait'."""
     if size is None or size < BIG_MB * 1e6 or os.environ.get("NP_NOW") == "1":
@@ -377,6 +404,7 @@ def _offpeak(label: str, size: int | None, status) -> str:
         return "go"
     if secs / 60 > MAX_WAIT_MIN:
         status(f"fetch: {label} is {size / 1e6:,.0f} MB; the quiet hours are {secs / 3600:.1f} h away, deferring to a later run (NP_NOW=1 downloads now)")
+        _queue_step()
         return "defer"
     return "wait"
 

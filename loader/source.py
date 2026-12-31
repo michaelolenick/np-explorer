@@ -63,7 +63,8 @@ class Problems:
 
     def code(self, changed) -> int:
         """1: something of ours failed. 0: rows written, 9: nothing new; with a source down also the line src() reads, and 75 instead of 9."""
-        if self.failed:
+        if self.failed:                                        # the last line on stderr is the reason src(), the report and the text give
+            print(f"{self.what} failed: " + "; ".join(f"{k}: {v}" for k, v in self.failed.items())[:280], file=sys.stderr, flush=True)
             return 1
         if self.down:
             print(MARK + "; ".join(f"{k} ({v})" for k, v in self.down.items())[:280], file=sys.stderr, flush=True)

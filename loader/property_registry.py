@@ -313,7 +313,7 @@ def update_state(conn, state: str) -> int:
             db.copy_rows(cur, "_e", ECOLS, merged)
     if state != "CO":
         if rows_updated_at(state) != stamp:
-            raise RuntimeError(f"{state}: the dataset changed while it was being read; next run")
+            raise SourceDown(f"{state} republished its file while it was being read; nothing changed, read again later")
         have = conn.execute("SELECT count(*) FROM property.entities WHERE state = %s", (state,)).fetchone()[0]
         got = conn.execute("SELECT count(DISTINCT entity_id) FROM _e").fetchone()[0]
         if got < 0.8 * have:

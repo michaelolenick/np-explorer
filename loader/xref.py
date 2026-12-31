@@ -1299,6 +1299,7 @@ def replace_counts(conn, linker_like: str, select_sql: str, params=()) -> None:
 
 def refresh_counts(conn) -> None:
     conn.execute("SET statement_timeout = '600s'")
+    conn.execute("SET lock_timeout = 0")              # another job's counts take minutes: wait for them (the sweep's 10 s is for tables)
     conn.execute("SELECT pg_advisory_xact_lock(%s)", (COUNTS_LOCK,))
     conn.execute("DELETE FROM xref_counts")
     conn.execute("""INSERT INTO xref_counts SELECT src_kind, dst_kind, coalesce(linker, 'xlinks'), min(how), count(*), count(DISTINCT src_key), now()
@@ -1308,7 +1309,16 @@ def refresh_counts(conn) -> None:
 
 
 def sweep(*, full: bool = False, only: list[str] | None = None, budget: int = SWEEP_BUDGET, max_batches=None) -> dict:
-    """The incremental pass (or, with full=True, the rebuild: every cursor reset, no budget)."""
+    """The incremental pass (or, with full=True, the rebuild: every cursor reset, no budget). One at a time over both servers: dev's cron and the
+    night on prod both start at 19:45, and the second gave up on the first one's lock (2026-12-30). It waits in the load queue instead."""
+    lock = db.only_one("xref sweep")
+    try:
+        return _sweep(full=full, only=only, budget=budget, max_batches=max_batches)
+    finally:
+        lock.close()
+
+
+def _sweep(*, full: bool, only: list[str] | None, budget: int, max_batches) -> dict:
     t0 = time.time()
     deadline = t0 + (10 ** 9 if full else budget)
     timeout = "900s" if full else "180s"

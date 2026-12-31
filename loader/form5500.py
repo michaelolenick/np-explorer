@@ -443,12 +443,18 @@ def changed_files(files, held: dict, ask=published, status=print) -> list[tuple[
     return todo
 
 
+class Later(Exception):
+    """A big file waits for the download window (loader/fetch.py runs this step again when it opens)."""
+
+
 def fetch_new(name: str, year: int, status=print) -> Path:
     path = RAW / "new" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.unlink(missing_ok=True)       # always DOL's current file, never a copy left on this disk
     r = fetch.download(BASE.format(year=year, name=name), path, source="form5500", force=True, status=status)
-    if r.deferred or not path.exists():
+    if r.deferred:
+        raise Later(name)
+    if not path.exists():
         raise RuntimeError(f"form5500: {name} not downloaded ({r.status})")
     return path
 
@@ -589,9 +595,13 @@ def update(only: list[str] | None = None, status=print) -> int:
                     conn.execute(f"UPDATE {t} SET modified = loaded WHERE file = %s AND modified IS NULL", (name,))
         conn.commit()
     status(f"form5500: {len(todo)} files to read")
-    changed, done_fin = 0, set()
+    changed, done_fin, later = 0, set(), []
     for name, kind, year, lm in todo:
-        path = fetch_new(name, year, status)
+        try:
+            path = fetch_new(name, year, status)
+        except Later:
+            later.append(name)
+            continue
         if kind in FORMS:
             changed += apply_main(conn, kind, year, path, status)
             table = "form5500_files"
@@ -602,7 +612,12 @@ def update(only: list[str] | None = None, status=print) -> int:
                     other = None
                 else:
                     pair = fd.FILES["I" if kind == "H" else "H"].format(year=year)
-                    other = fetch_new(pair, year, status) if published(pair, year) else None
+                    try:
+                        other = fetch_new(pair, year, status) if published(pair, year) else None
+                    except Later:
+                        later.append(name)
+                        path.unlink()
+                        continue
             if kind not in ("H", "I") or year not in done_fin:
                 changed += apply_detail(conn, kind, year, path, other, status)
                 if kind in ("H", "I"):
@@ -619,11 +634,12 @@ def update(only: list[str] | None = None, status=print) -> int:
         fd.summarize_sponsors(status)
         fd.summarize_provider_detail(status)
         supplement(status)
-    conn.execute("INSERT INTO form5500_checks (ok, changed, files) VALUES (true, %s, %s)", (changed, len(todo)))
+    conn.execute("INSERT INTO form5500_checks (ok, changed, files) VALUES (%s, %s, %s)", (not later, changed, len(todo) - len(later)))
     conn.commit()
     conn.close()
     lock.close()
-    status(f"form5500: {len(todo)} files read, {changed:,} rows changed")
+    status(f"form5500: {len(todo) - len(later)} files read, {changed:,} rows changed"
+           + (f"; {len(later)} big files wait for the download window: {', '.join(later)}" if later else ""))
     return 0 if changed else 9
 
 

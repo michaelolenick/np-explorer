@@ -5,7 +5,8 @@ cd "$(dirname "$0")/.." || exit 1
 export NP_DEFER=1 NP_RETRY=1
 eval "$(sed -n '/^src() {/,/^}/p' scripts/nightly.sh)"
 all_years=
-.venv/bin/python -m loader.datasets down | while read -r name; do
+# So is each load that put off a big download until the download window (loader/fetch.py DEFERRED), once the window is open.
+{ .venv/bin/python -m loader.datasets down; .venv/bin/python -c 'from loader import fetch; print(*fetch.take_deferred(), sep="\n")'; } | awk 'NF && !seen[$0]++' | while read -r name; do
     [ -n "$name" ] || continue
     line=$(grep -F "src \"$name\" " scripts/nightly.sh | grep -v '^ *#' | head -1 | sed -e "s/^.*\\(src \"$name\" \\)/\\1/" -e 's/; *} *$//' -e 's/ } *$//')
     [ -n "$line" ] || continue                            # a load of scripts/offhours.py: dev tries that one
