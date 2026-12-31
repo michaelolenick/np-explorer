@@ -1,0 +1,61 @@
+{% set page_path = "/how-to-use" %}
+{% set page_title = "How to use FURP" %}
+{% set page_description = "A plain guide to FURP: look up a person, check a charity before you give, find funders, follow political money, and trace every number back to its filing." %}
+{% set nav_section = "/about" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>How to use FURP</h1>
+<p>FURP is a free search across public records. You type a name or a question; it shows what the filings say and links each number to the filing it came from. No account is needed to search.</p>
+
+<h2>Start with the search box</h2>
+<p>The box on the <a href="/">home page</a> takes three kinds of things:</p>
+<ul>
+<li><strong>A name.</strong> A person, charity, company, school, fund or government agency. A full name works better than a last name.</li>
+<li><strong>A question in plain English.</strong> For example, &ldquo;Who runs the Red Cross?&rdquo; FURP works out which records to look in, and tells you how it read the question so you can correct it.</li>
+<li><strong>A number.</strong> A nonprofit&rsquo;s nine-digit EIN goes straight to that nonprofit.</li>
+</ul>
+<p>If a name could mean several people or organizations, FURP asks which one you mean. Two people can share a name, so check the city, employer or dates before you decide it is the same person.</p>
+
+<h2>Check a charity before you give</h2>
+<ol>
+<li>Search the charity&rsquo;s name and open its page.</li>
+<li>Look at total revenue and expenses, and at the split between programs, management and fundraising. Every charity that files a full Form 990 reports that split itself.</li>
+<li>Look at the people: who runs it, what they are paid, and which other boards they sit on.</li>
+<li>Look at more than one year. One odd year can have a good explanation. A pattern is more telling.</li>
+<li>Open the filing. The number on our page and the number on the return should match. If they do not, <a href="/contact">tell us</a>.</li>
+</ol>
+<p>A low overhead figure does not prove a charity is good, and a high one does not prove it is bad. A new charity, or one that runs a hospital, looks different from one that writes checks. <a href="/stories#red-cross">Here is a worked example with the American Red Cross</a>.</p>
+
+<h2>Find funders for a nonprofit</h2>
+<ol>
+<li>Open the page of a nonprofit like yours: a similar cause, a similar size, the same region.</li>
+<li>See who funds it. Private foundations list their grants on Form 990-PF, and public charities list theirs on Schedule I of Form 990.</li>
+<li>Open each funder and see what else it supports, how large its grants usually are, and where they go.</li>
+<li>Use <a href="/nearby">Nearby + Similar</a> to find more organizations like yours, then repeat.</li>
+</ol>
+<p>You can also start from the subject: <a href="/categories">browse nonprofits by category</a>.</p>
+
+<h2>Follow political money</h2>
+<p><a href="/politics/donors">Search campaign donors by name</a>, see <a href="/lobbying">who pays lobbyists</a>, and look up <a href="/fara">agents registered for foreign governments</a>. Then search the same name on its own: a donor may also be a company officer, a charity trustee or a federal contractor.</p>
+
+<h2>Look up pay</h2>
+<p>Nonprofits report what they pay their officers and highest-paid staff. Public universities, states and cities publish payrolls. Start with the <a href="/pay">state and city payrolls</a>, <a href="/schools/pay">school pay data</a>, or the <a href="/boards/top-paid">highest-paid people at nonprofits</a>.</p>
+
+<h2>Check someone who wants your money</h2>
+<p>If a stranger says they run a fund, look for the filings a real fund leaves behind. <a href="/how-to-spot-a-fake">How to spot a fake</a> goes through it step by step.</p>
+
+<h2>Check a product or a workplace</h2>
+<p>Search <a href="/recalls">food recalls</a> and <a href="/nhtsa">vehicle recalls</a>, compare <a href="/care">nursing homes and hospitals</a>, or see the fees in a company&rsquo;s <a href="/form5500">retirement plan</a>.</p>
+
+<h2>Read the numbers with care</h2>
+<ul>
+<li><strong>Records lag.</strong> A nonprofit&rsquo;s return for a year usually appears many months after that year ends. Each figure on FURP shows its year.</li>
+<li><strong>Filers make mistakes.</strong> FURP shows what was reported. If a filing is wrong, the page will be too, until it is amended.</li>
+<li><strong>Missing is not zero.</strong> If FURP has no record, it may not exist, may not be public, or may not be loaded yet. <a href="/data">What is in FURP</a> lists the sources and years.</li>
+<li><strong>A link is not an accusation.</strong> Being named in a public record, or next to someone in one, does not mean anyone did anything wrong.</li>
+</ul>
+
+<h2>Use what you find</h2>
+<p>You can copy tables, download leaderboards as CSV, and link to any page. Please credit furp.org and link to the page. For programs and AI assistants there is a <a href="/developers">free API and an MCP server</a>.</p>
+<p>Found a mistake, or want something about you corrected? Email <a href="mailto:corrections@furp.org">corrections@furp.org</a>. Anything else: <a href="/contact">contact us</a>.</p>
+{% endblock %}

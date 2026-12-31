@@ -9,6 +9,15 @@
 <h1>Business registries</h1>
 <form action="/business" method="get" class="search-row"><label class="visually-hidden" for="bq">Business name</label><input id="bq" name="q" value="{{ q }}" placeholder="Business name" maxlength="120"> <button type="submit">SEARCH</button></form>
 <p class="muted">Loaded from states&rsquo; official data: {{ loaded.values() | join(", ") }}.</p>
+{% if not q %}
+<p>Every state keeps a public register of the companies formed or licensed to do business there. FURP puts the registers that states share as open data into one search, and connects them to the other records that name the same company.</p>
+<ul>
+<li>Search a company&rsquo;s name to see its state, type, status, the date it was formed, and its city.</li>
+<li>Open a company to see its registered agent and officers, where the state publishes them, and where else on FURP it appears.</li>
+<li>If a state does not offer its register as open data, the results link to that state&rsquo;s own search.</li>
+</ul>
+<p>A registration shows that a company exists on paper. It does not show that it is active, solvent or honest. <a href="/how-to-spot-a-fake">How to spot a fake</a> covers what else to check.</p>
+{% endif %}
 {% if q %}
 {% if rows %}
 <div class="scroll"><table>

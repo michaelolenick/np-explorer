@@ -350,7 +350,7 @@ DATASETS = [
      "pages": ["/politics/committee/{name-slug}-{cmte_id}", "/politics/donor/{zip5}/{name}", "/politics"],
      "search": _politics},
     {"id": "lobbying", "name": "Federal lobbying (Lobbying Disclosure Act)",
-     "source": "U.S. Senate LDA filings", "source_url": "https://lda.senate.gov/", "flag": ("lobbying", "PUBLIC"),
+     "source": "U.S. Senate LDA filings", "source_url": "https://lda.gov/", "flag": ("lobbying", "PUBLIC"),
      "description": "Quarterly lobbying reports: clients, lobbying firms, lobbyists, issues and amounts, linked to "
                     "nonprofits and people.",
      "pages": ["/lobbying/client/{name-slug}-{id}", "/lobbying/firm/{name-slug}-{id}",

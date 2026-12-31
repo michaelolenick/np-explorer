@@ -47,7 +47,8 @@ STATIC_PAGES = ["/", "/categories", "/boards", "/schools", "/schools/990s", "/sc
                 "/data", "/privacy", "/terms", "/support", "/contact", "/more", "/get-ideas", "/about/news", "/developers",
                 "/recalls", "/fara", "/fara/registrants", "/fara/principals", "/fara/people", "/energy", "/energy/puc", "/epa",
                 "/epa/cases", "/gleif", "/form5500", "/openpayments", "/pay", "/pay/search", "/today", "/about/daily",
-                "/how-to-spot-a-fake", "/nearby", "/deep", "/top", "/student-loans", "/sellers"]
+                "/how-to-spot-a-fake", "/nearby", "/deep", "/top", "/student-loans", "/sellers",
+                "/how-to-use", "/stories", "/the-wire", "/team", "/team/collective", "/join"]
 
 
 # ---------------------------------------------------------------- storage

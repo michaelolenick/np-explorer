@@ -12,6 +12,10 @@
 {% if region %}<input type="hidden" name="region" value="{{ region }}">{% endif %}
 <button type="submit">SEARCH</button>
 </form>
+{% if not (q or region) %}
+<p>Look up any live company on the UK register by its name or its eight-character company number. Exact names come first, then names that start with what you typed, then names that contain it, then previous names.</p>
+<p>A company&rsquo;s page shows its status, type, date of incorporation and registered office, and, where FURP has fetched them, its officers. From an officer you can see the other companies they are appointed to. You can also <a href="/uk">search UK charities</a>.</p>
+{% endif %}
 {% if rows %}
 <p>{{ rows | length }} shown. Exact names first, then names that start with the text, then names that contain it, then previous names; newest first within each.</p>
 <div class="scroll"><table class="sortable"><thead><tr><th>Company</th><th>Number</th><th>Status</th><th>Type</th><th>Incorporated</th><th>Town</th><th>Region</th></tr></thead>

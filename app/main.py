@@ -97,7 +97,8 @@ app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 limiter = RateLimiter(rate=10, burst=300)   # 2026-12-05: was about 1 a second; one high ceiling (owner, urgent)
 
 STATIC_PAGES = {"/": "index.html", "/about": "about.html", "/data": "data.html", "/privacy": "privacy.html",
-                "/terms": "terms.html", "/support": "support.html", "/team": "team.html"}
+                "/terms": "terms.html", "/support": "support.html", "/team": "team.html",
+                "/how-to-use": "how_to_use.html", "/stories": "stories.html"}
 _STATE = re.compile(r"^[A-Za-z]{2}$")
 _ORG_SUFFIX = re.compile(r"\s+(inc|incorporated|corp|corporation|co|company|llc|ltd|foundation|fund|trust|"
                          r"association|assn|society)$")
@@ -274,6 +275,8 @@ cached_org = ttl_lru()(queries.org)
 @app.get("/privacy", response_class=HTMLResponse)
 @app.get("/terms", response_class=HTMLResponse)
 @app.get("/team", response_class=HTMLResponse)
+@app.get("/how-to-use", response_class=HTMLResponse)
+@app.get("/stories", response_class=HTMLResponse)
 def static_page(request: Request):
     return render(request, STATIC_PAGES[request.url.path])
 

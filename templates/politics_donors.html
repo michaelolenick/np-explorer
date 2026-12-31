@@ -14,6 +14,15 @@
 <input id="pd-st" name="state" type="text" value="{{ state }}" placeholder="State (optional)" maxlength="2" size="6">
 <button type="submit">Search</button>
 </form>
+{% if not q %}
+<p>Look up who gave to federal candidates, parties and political committees. These are the itemized contributions that campaigns and committees report to the Federal Election Commission: a donor is generally listed by name once their gifts to a committee pass $200.</p>
+<ul>
+<li>Use the first and last name as the donor would have written it. Add a state if the name is common.</li>
+<li>Results are grouped by name and ZIP code, with the employer the donor most often reported, the election cycles, and the total.</li>
+<li>Open a donor to see each contribution and the committee that received it.</li>
+</ul>
+<p>Small gifts below the reporting line are not listed by name, so no result does not mean no donation. See also <a href="/politics">campaign contributions</a> and <a href="/boards/politics-committees">political committees</a>.</p>
+{% endif %}
 {% if q %}
 {% if rows %}
 <p class="muted">Grouped by name and zip code: one row may be several people, and one person who moved appears more than once.</p>

@@ -51,3 +51,36 @@ document.addEventListener("click", function (e) {
   else focusQuestionBox();
   window.addEventListener("pageshow", function (e) { if (e.persisted) focusQuestionBox(); });   // back/forward cache
 })();
+
+// The signup boxes' bot check (Cloudflare Turnstile, app/turnstile.py) loads when somebody first touches a signup form, not on every page: it was
+// a third of each page's weight on a phone and pushed /today down as it drew itself (2026-12-31). A form sent before the check has answered waits for it.
+(function () {
+  var SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js", asked = false;
+  function box(e) { var f = e.target.closest && e.target.closest("form"); return f && f.querySelector(".cf-turnstile") ? f : null; }
+  function load() {
+    if (asked) return;
+    asked = true;
+    var s = document.createElement("script");
+    s.src = SRC; s.async = true;
+    document.head.appendChild(s);
+  }
+  ["focusin", "pointerdown", "input"].forEach(function (n) { document.addEventListener(n, function (e) { if (box(e)) load(); }, {passive: true}); });
+  document.addEventListener("submit", function (e) {
+    var f = box(e);
+    if (!f || f.dataset.checked) return;
+    var token = function () { var t = f.querySelector('[name="cf-turnstile-response"]'); return t && t.value; };
+    if (token()) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    load();
+    if (f.dataset.waiting) return;
+    f.dataset.waiting = "1";
+    var tries = 0, timer = setInterval(function () {
+      if (!token() && ++tries < 40) return;
+      clearInterval(timer);
+      delete f.dataset.waiting;
+      f.dataset.checked = "1";
+      if (f.requestSubmit) f.requestSubmit(); else f.submit();
+      setTimeout(function () { delete f.dataset.checked; }, 0);
+    }, 200);
+  }, true);
+})();

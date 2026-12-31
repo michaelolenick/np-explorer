@@ -171,5 +171,19 @@ def propublica_filing(ein, object_id) -> str:
     return f"https://projects.propublica.org/nonprofits/organizations/{int(ein)}/{object_id}/full"
 
 
-FILTERS = {"money_nr": money_nr, "money": money, "price": price, "money_words": money_words, "short_money": short_money, "num": num, "ein": ein, "years": years, "year_ranges": year_ranges, "humanize": humanize,
+# Payroll source addresses that are gone, need a login, or were never a page a person can open: the page that replaced them, or "" (no link).
+SOURCE_PAGES = {"https://opendataphilly.org/datasets/employee-earnings/": "https://opendataphilly.org/datasets/city-employee-earnings/",
+                "https://data.wa.gov/api/views/y3ds-rkew/rows.csv?accessType=DOWNLOAD": "https://fiscal.wa.gov/Staffing/Salaries",
+                "https://nevada.payroll.socrata.com/": ""}
+
+
+def source_page(url: str | None) -> str:
+    """The address of a source as a link that opens: notes after it are cut off, and a data call becomes the site it belongs to."""
+    url = (url or "").strip().split(" ")[0]
+    if "/wp-json/" in url:
+        url = url.split("/wp-json/")[0] + "/"
+    return SOURCE_PAGES.get(url, url)
+
+
+FILTERS = {"source_page": source_page, "money_nr": money_nr, "money": money, "price": price, "money_words": money_words, "short_money": short_money, "num": num, "ein": ein, "years": years, "year_ranges": year_ranges, "humanize": humanize,
            "website_url": website_url}

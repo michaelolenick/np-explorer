@@ -29,7 +29,8 @@ def test_widget_only_when_keys_exist(monkeypatch):
     assert "cf-turnstile" not in client.get("/get-ideas").text
     monkeypatch.setenv("TURNSTILE_SITE_KEY", "1x00000000000000000000BB")
     html = client.get("/get-ideas").text
-    assert 'class="cf-turnstile"' in html and "challenges.cloudflare.com/turnstile/v0/api.js" in html
+    assert 'class="cf-turnstile"' in html and "/static/nav.js" in html
+    assert "challenges.cloudflare.com/turnstile/v0/api.js" in open("static/nav.js").read()        # loaded when a signup form is touched (2026-12-31)
 
 
 def test_every_signup_box_carries_the_widget(monkeypatch):

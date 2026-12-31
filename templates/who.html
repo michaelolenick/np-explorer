@@ -11,6 +11,22 @@
 <button type="submit">SEARCH</button>
 </form>
 {% if not index_ready %}<p class="muted">The people index is still being built. Try again shortly.</p>{% endif %}
+{% if not res %}
+<p>One search across every set of records on FURP that names people. Type a first and last name and you get each likely person as one card, with the places, employers and organizations that go with the name.</p>
+<h2>What it looks through</h2>
+<ul>
+<li><strong>Nonprofits:</strong> officers, directors, trustees and highest-paid staff on federal tax returns, and trustees of UK charities.</li>
+<li><strong>Companies and funds:</strong> state business registrations, UK Companies House officers, people behind private offerings and investment advisers, and insiders at public companies.</li>
+<li><strong>Politics and government:</strong> campaign donors, federal lobbyists, and people named in federal awards.</li>
+<li><strong>Work:</strong> public payrolls, patent inventors, and doctors paid by drug and device makers.</li>
+</ul>
+<h2>Tips</h2>
+<ul>
+<li>Nicknames and spelling variants are included: Andy finds Andrew, and each match says how it matched.</li>
+<li>For a common name, add a two-letter state.</li>
+<li>The same name is not always the same person. Compare the city, the employer and the years.</li>
+</ul>
+{% endif %}
 {% if res %}
 {% if not res.cards %}
 <p>No record names <strong>{{ q }}</strong>{% if state %} in {{ state }}{% endif %}, including nickname and spelling variants.</p>

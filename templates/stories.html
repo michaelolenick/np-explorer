@@ -1,0 +1,39 @@
+{% set page_path = "/stories" %}
+{% set page_title = "Stories from the records" %}
+{% set page_description = "Original walk-throughs from FURP: what the American Red Cross and St. Jude filings show when you read them side by side, with links to every record." %}
+{% set nav_section = "/about" %}
+{% extends "base.html" %}
+{% block content %}
+<h1>Stories from the records</h1>
+<p>What public filings show when somebody reads them side by side. Each figure below comes from the organization&rsquo;s own federal tax return (IRS Form 990) for the year from July 1, 2024 to June 30, 2025.</p>
+<ul>
+<li><a href="#red-cross">The Red Cross is mostly a blood business</a></li>
+<li><a href="#st-jude">St. Jude is two charities</a></li>
+</ul>
+
+<h2 id="red-cross">The Red Cross is mostly a blood business</h2>
+<p>Ask people what the American Red Cross does and most will say disasters. Ask its tax return and the first answer is blood.</p>
+<p>The <a href="/org/american-national-red-cross-530196605">American National Red Cross</a> reported $3.92 billion in revenue. Of that, $2.31 billion, or 59%, came from biomedical products and services: collecting, testing and supplying blood. The return says the Red Cross handles about 40% of the nation&rsquo;s blood supply. Contributions and grants came to $1.31 billion, about a third.</p>
+<p>That matters when you read the ratio everyone looks for. The Red Cross reported spending 91% of its expenses on programs, 6% on fundraising and 3% on management. But that 91% includes the cost of running a very large blood operation, which hospitals pay for. It does not tell you what happens to a donated dollar.</p>
+<p>Another way to look at it is to set fundraising against what was raised: $195 million spent on fundraising, against $1.31 billion in contributions and grants. That is about 15 cents for each dollar.</p>
+<p>None of this is a mark against the Red Cross. Supplying blood is part of its mission. It is a reminder that a single percentage can describe something other than what you had in mind.</p>
+<p><strong>Try it yourself:</strong> open <a href="/org/american-national-red-cross-530196605#spending">its spending</a>, then do the same for a charity you support.</p>
+<p class="muted">Source: American National Red Cross, Form 990, year ended June 30, 2025, filed March 23, 2026 (<a href="/filing/819776">open the filing</a>). Percentages are ours, from the reported amounts.</p>
+
+<h2 id="st-jude">St. Jude is two charities</h2>
+<p>Look up St. Jude Children&rsquo;s Research Hospital and you will find something odd: a famous charity that reported spending $0 on fundraising.</p>
+<p>It is true, and it is only half the picture. The appeals come from a second nonprofit, the American Lebanese Syrian Associated Charities, known as ALSAC. Its return says it exists to raise funds and awareness for St. Jude. ALSAC reported $2.70 billion in contributions and spent $431 million on fundraising, about 16 cents for each dollar contributed.</p>
+<p>ALSAC then passes money on. It reported a $1.88 billion grant to the hospital, for operating and capital needs. The hospital&rsquo;s own return shows $2.04 billion in contributions and grants from all sources, out of $2.21 billion in revenue. Patient care brought in $141 million, about 6%.</p>
+<p>Read only the hospital&rsquo;s return, and fundraising looks free. Read only ALSAC&rsquo;s, and you see a fundraising group with no patients. You need both to see how it works, and nothing on either charity&rsquo;s first page tells you to add them together.</p>
+<p>This is common. Hospitals, universities and museums often raise money through a separate foundation. When a number looks too good, check whether there is a second organization.</p>
+<p><strong>Try it yourself:</strong> compare <a href="/org/st-jude-childrens-research-hospital-inc-620646012">the hospital</a> and <a href="/org/american-lebanese-syrian-assoc-char-inc-351044585">ALSAC</a>.</p>
+<p class="muted">Sources: St. Jude Children&rsquo;s Research Hospital, Form 990, year ended June 30, 2025, filed May 13, 2026 (<a href="/filing/888915">open the filing</a>); American Lebanese Syrian Associated Charities, Form 990, same year, filed May 13, 2026 (<a href="/filing/954656">open the filing</a>), including Schedule I for the grant. Percentages are ours, from the reported amounts.</p>
+
+<h2>More</h2>
+<ul>
+<li><a href="/the-wire">News stories built on FURP records</a>, published through The Wire by newsX.</li>
+<li><a href="/today">Today&rsquo;s finds from public records</a>, new every morning.</li>
+<li><a href="/how-to-use">How to use FURP</a> to look into something yourself.</li>
+</ul>
+<p>Did you find a story here? <a href="/contact">Tell us about it.</a></p>
+{% endblock %}
