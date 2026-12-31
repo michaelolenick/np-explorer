@@ -42,7 +42,8 @@ def test_a_name_alone_is_still_capped():
 
 def test_the_lists(monkeypatch):
     m = uci()
-    assert m.SOURCES["AdsBot"][0].endswith("/special-crawlers.json") and set(m.GOOD) == {"Anthropic", "Claude-Agent", "Google-fetchers"}
+    assert m.SOURCES["AdsBot"][0].endswith("/special-crawlers.json") and set(m.GOOD) == {"Anthropic", "Claude-Agent", "Google-fetchers", "OpenAI-GPTBot", "OpenAI-SearchBot", "OpenAI-agent",
+                                                                                                      "PerplexityBot", "Perplexity-User", "Amazonbot"}
     assert not [u for u in m.GOOD.values() if u.endswith("user-triggered-fetchers.json")]
     monkeypatch.setattr(m, "ranges", lambda url, ua="": ["216.73.216.0/22"] if "claude" in url else ["74.125.209.160/27"])
     text, rc = m.good_list(None)
@@ -65,9 +66,16 @@ def test_the_hosted_browser_list_is_toml(monkeypatch):
     assert m.ranges("https://claude.com/.well-known/sail") == ["34.27.226.157/32", "153.61.208.64/26"]
 
 
+def test_the_amazon_list_is_inside_a_page(monkeypatch):
+    m = uci()
+    page = b'<html><p>{ "creationTime": "x", "prefixes": [ { "ipv4Prefix": "3.81.245.78" }, { "ipv4Prefix": "3.85.116.0/24" } ] }</p></html>'
+    monkeypatch.setattr(m.urllib.request, "urlopen", lambda *a, **k: __import__("io").BytesIO(page))
+    assert m.ranges(m.GOOD["Amazonbot"]) == ["3.81.245.78/32", "3.85.116.0/24"]
+
+
 def test_the_address_is_in_every_footer():
     c = TestClient(main.app)
-    assert config.ORG_ADDRESS == "FURP Inc, 4105 East Bill Mallory Blvd., Bloomington, IN 47401, EIN 43-3249194"
+    assert config.ORG_ADDRESS == "FURP Inc., 4105 East Bill Mallory Blvd., Bloomington, IN 47401, EIN 43-3249194"
     for path in ("/", "/about", "/privacy", "/support", "/boards", "/donate", "/how-to-use", "/no-such-page"):
         assert config.ORG_ADDRESS in c.get(path).text.split("<footer", 1)[1], path
     assert "org_address" in (ROOT / "templates/get_ideas_sample.html").read_text() and "ORG_ADDRESS" in (ROOT / "scripts/render_static.py").read_text()

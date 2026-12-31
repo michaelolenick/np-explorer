@@ -45,6 +45,13 @@ GOOD = {   # name: url. PageSpeed Insights comes from Google's own fetchers (goo
            # (user-triggered-fetchers.json, App Engine) is left out on purpose.
     "Anthropic": "https://claude.com/crawling/bots.json",
     "Claude-Agent": "https://claude.com/.well-known/sail",   # Claude's hosted browser, and the crawlers again (TOML)
+    # 2026-12-31 (owner: "fix any legit group still being blocked"): over 30 days Perplexity was refused 120,000 times, OpenAI's crawlers 14,000, Amazonbot 1,000
+    "OpenAI-GPTBot": "https://openai.com/gptbot.json",
+    "OpenAI-SearchBot": "https://openai.com/searchbot.json",
+    "OpenAI-agent": "https://openai.com/chatgpt-agents.json",
+    "PerplexityBot": "https://www.perplexity.com/perplexitybot.json",
+    "Perplexity-User": "https://www.perplexity.com/perplexity-user.json",
+    "Amazonbot": "https://developer.amazon.com/amazonbot/ip-addresses/",   # the list is JSON inside a web page
     "Google-fetchers": "https://developers.google.com/static/crawling/ipranges/user-triggered-fetchers-google.json",
 }
 # Anthropic's fixed outbound addresses (platform.claude.com/docs/en/api/ip-addresses, "don't change without notice"; ARIN: Anthropic, PBC). Claude also opens
@@ -62,6 +69,8 @@ def ranges(url: str, ua: str = UA) -> list[str]:
     if url.endswith("/sail"):
         return [str(ipaddress.ip_network(p, strict=False)) for s in tomllib.loads(raw.decode())["prefix_sets"]
                 for p in s.get("ipv4_prefixes", []) + s.get("ipv6_prefixes", [])]
+    if "developer.amazon.com" in url:
+        return [str(ipaddress.ip_network(p, strict=False)) for p in re.findall(r'"ipv[46]Prefix":\s*"([0-9a-fA-F.:/]+)"', raw.decode("utf-8", "replace"))]
     data = json.loads(raw)
     out = []
     for p in data.get("prefixes", []):
