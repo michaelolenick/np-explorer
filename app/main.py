@@ -2121,45 +2121,6 @@ class HeadAsGet:
         await self.app(scope, receive, no_body)
 
 
-class OldDomain:
-    """Requests that arrive for the retired domain (nginx sends only id-style URLs here, the ones that redirect to a slug):
-    answer ONE 301 straight to the final furp.org URL, never a chain. The app is asked where furp.org would send the same
-    path; if it answers with a redirect, that is the target, otherwise the same path on furp.org."""
-    HOSTS = {"strategystudio.org", "www.strategystudio.org"}
-
-    def __init__(self, app): self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            return await self.app(scope, receive, send)
-        host = next((v.decode("latin-1").split(":")[0].lower() for k, v in scope["headers"] if k == b"host"), "")
-        if host not in self.HOSTS:
-            return await self.app(scope, receive, send)
-        path = scope["path"]
-        qs = scope.get("query_string", b"").decode("latin-1")
-        target = "https://furp.org" + scope.get("raw_path", path.encode()).decode("latin-1").split("?")[0] + ("?" + qs if qs else "")
-        inner = dict(scope, scheme="https", headers=[(k, b"furp.org" if k == b"host" else v) for k, v in scope["headers"]])
-        seen: dict = {}
-
-        async def grab(message):
-            if message["type"] == "http.response.start":
-                seen["status"] = message["status"]
-                seen["loc"] = next((v.decode("latin-1") for k, v in message["headers"] if k == b"location"), None)
-
-        try:
-            await self.app(inner, receive, grab)
-        except Exception:  # noqa: BLE001 - whatever the app does, the old URL still moves to the same path
-            seen = {}
-        loc = seen.get("loc")
-        if seen.get("status") in (301, 302, 307, 308) and loc:
-            if loc.startswith("/"):
-                target = "https://furp.org" + loc
-            elif loc.startswith(("https://furp.org/", "http://furp.org/")):
-                target = "https://furp.org/" + loc.split("furp.org/", 1)[1]
-        await send({"type": "http.response.start", "status": 301, "headers": [(b"location", target.encode("latin-1", "ignore")), (b"content-length", b"0"), (b"cache-control", b"public, max-age=86400")]})
-        await send({"type": "http.response.body", "body": b""})
-
-
 _JUNK = dict.fromkeys(map(ord, "\u2060\ufffc\u200b\u200c\u200d\ufeff\u200e\u200f"))
 
 
@@ -2179,7 +2140,6 @@ class CleanPath:
         await self.app(scope, receive, send)
 
 
-app.add_middleware(OldDomain)
 app.add_middleware(CleanPath)
 app.add_middleware(HeadAsGet)
 from app.edgecache import EdgeCache  # noqa: E402  (Cache-Control for Cloudflare, owner 2026-12-14)

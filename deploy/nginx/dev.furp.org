@@ -1,4 +1,4 @@
-# dev.furp.org: the development box (np-explorer-dev). dev.strategystudio.org redirects here.
+# dev.furp.org: the development box (np-explorer-dev).
 # Same app, same database as production, open to anyone but kept out of
 # search engines (noindex header, disallow-all robots.txt).
 # Copy to /etc/nginx/sites-available/, link into sites-enabled, reload nginx.
@@ -8,11 +8,7 @@ upstream np_explorer {
 }
 
 server {
-    server_name dev.furp.org dev.strategystudio.org;
-    # The old dev name moves to dev.furp.org (same path).
-    if ($host = dev.strategystudio.org) {
-        return 301 https://dev.furp.org$request_uri;
-    }
+    server_name dev.furp.org;
 
     root /home/michael/np-explorer/public;
     charset utf-8;
@@ -24,7 +20,7 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "same-origin" always;
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; object-src 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'" always;
 
     error_page 502 503 504 /500.html;
 
@@ -39,7 +35,7 @@ server {
         add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         add_header X-Frame-Options "DENY" always;
         add_header Referrer-Policy "same-origin" always;
-        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; object-src 'none'" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'" always;
     }
     location @np_home_app {
         proxy_pass http://np_explorer;
@@ -81,8 +77,8 @@ server {
 
     listen [::]:443 ssl ipv6only=on; # managed by Certbot
     listen 443 ssl; # managed by Certbot
-    ssl_certificate /etc/letsencrypt/live/dev.strategystudio.org/fullchain.pem; # managed by Certbot
-    ssl_certificate_key /etc/letsencrypt/live/dev.strategystudio.org/privkey.pem; # managed by Certbot
+    ssl_certificate /etc/letsencrypt/live/dev.furp.org/fullchain.pem; # managed by Certbot
+    ssl_certificate_key /etc/letsencrypt/live/dev.furp.org/privkey.pem; # managed by Certbot
     include /etc/letsencrypt/options-ssl-nginx.conf; # managed by Certbot
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem; # managed by Certbot
 
@@ -90,15 +86,12 @@ server {
 
 
 server {
-    if ($host = dev.strategystudio.org) {
-        return 301 https://$host$request_uri;
-    } # managed by Certbot
 
 
     listen 80;
     listen [::]:80;
-    server_name dev.furp.org dev.strategystudio.org;
-    return 404; # managed by Certbot
+    server_name dev.furp.org;
+    return 301 https://dev.furp.org$request_uri;
 
 
 }

@@ -17,9 +17,13 @@ def test_every_donate_and_support_button_goes_to_the_payment_link():
         html = c.get(path).text
         assert f'<a href="{link}" rel="noopener" class="nav-support' in html, path
         assert f'<a href="{link}" rel="noopener">Donate to support public records!</a>' in html, path
+    page = c.get("/support").text               # $10, $25, $50, $100 arrive filled in (in cents); Other amount opens the plain link
+    for a in (10, 25, 50, 100):
+        assert f'<a class="donate-btn" href="{link}?prefilled_amount={a * 100}" rel="noopener">${a}</a>' in page, a
+    assert f'<a class="donate-btn" href="{link}" rel="noopener">Other amount</a>' in page
+    assert f'<a class="donate-btn" href="{link}" rel="noopener">Donate</a>' in c.get("/donate").text
     for path in ("/support", "/donate"):
         html = c.get(path).text
-        assert f'<a class="donate-btn" href="{link}" rel="noopener">Donate</a>' in html, path
         assert "FURP Inc. is a 501(c)(3) tax-exempt nonprofit organization" in html and "PLACEHOLDER" not in html, path
 
 

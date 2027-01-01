@@ -1,4 +1,4 @@
-# furp.org (the retired old domain redirects here; its server blocks are at the end of this file)
+# furp.org
 # The FastAPI app (np-explorer.service, 127.0.0.1:8000) serves every page.
 # nginx serves /static, the root icon/robots files and the nightly sitemaps
 # itself, and falls back to the pre-rendered public/500.html if the app is down.
@@ -62,7 +62,7 @@ server {
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "same-origin" always;
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; object-src 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'" always;
 
     error_page 403 =404 /404.html;
     error_page 429 /429.html;
@@ -179,7 +179,7 @@ server {
         add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         add_header X-Frame-Options "DENY" always;
         add_header Referrer-Policy "same-origin" always;
-        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; object-src 'none'" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'" always;
     }
     location @np_home_app {
         include /etc/nginx/snippets/np-proxy.conf;
@@ -208,7 +208,7 @@ server {
         add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         add_header X-Frame-Options "DENY" always;
         add_header Referrer-Policy "same-origin" always;
-        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self' https://checkout.stripe.com; frame-ancestors 'none'; object-src 'none'" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'" always;
     }
 
     # Sitemap index and child files (loader/sitemap.py, nightly). The files are stored in Azure Blob Storage but are served
@@ -269,28 +269,6 @@ server {
     }
 }
 
-# The old domain: everything moves to furp.org with the same path (301, so search engines carry rankings over).
-# The certificate is still renewed (nginx authenticator) so HTTPS links keep redirecting.
-server {
-    server_name strategystudio.org www.strategystudio.org;
-    listen [::]:443 ssl http2;
-    listen 443 ssl http2;
-    ssl_certificate /etc/letsencrypt/live/strategystudio.org/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/strategystudio.org/privkey.pem;
-    include /etc/letsencrypt/options-ssl-nginx.conf;
-    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
-    client_max_body_size 64k;
-
-    # Id-style URLs (these redirect to a slug on furp.org) go to the app, which answers one 301 straight to the final URL.
-    location ~ "^/(org|person|contractor|institution)/[0-9]+(/.*)?$" {
-        include /etc/nginx/snippets/np-proxy.conf;
-    }
-
-    location / {
-        return 301 https://furp.org$request_uri;
-    }
-}
-
 server {
     listen 80;
     listen [::]:80;
@@ -298,16 +276,6 @@ server {
     # Certificate renewal (certbot webroot) for furp.org.
     location /.well-known/acme-challenge/ { root /var/www/letsencrypt; }
     location ~ ^/mcp/?$ { return 308 https://mcp.furp.org/mcp; }
-    location / { return 301 https://furp.org$request_uri; }
-}
-
-server {
-    listen 80;
-    listen [::]:80;
-    server_name strategystudio.org www.strategystudio.org;
-    location ~ "^/(org|person|contractor|institution)/[0-9]+(/.*)?$" {
-        include /etc/nginx/snippets/np-proxy.conf;
-    }
     location / { return 301 https://furp.org$request_uri; }
 }
 
