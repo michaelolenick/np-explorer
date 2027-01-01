@@ -390,7 +390,9 @@ def supplement(status=print) -> dict:
                 cp.write_row((name, core(name)[:300]))
         conn.execute("UPDATE f5_bn b SET name_core = d.core FROM f5_dc d WHERE d.name = b.name")
         n_names = apply_rows(conn, "biz_names", "f5_bn", ["state", "entity_id", "name", "name_core", "kind", "source"], "source = 'form5500'")[0]
-        conn.execute("""INSERT INTO biz_runs (source, rows) VALUES ('form5500', %s)""", (n_ent,))
+        # one row per source: the second load ever to get here failed on a plain INSERT (owner, 2026-12-31)
+        conn.execute("""INSERT INTO biz_runs (source, rows) SELECT 'form5500', count(*) FROM f5_be1
+                        ON CONFLICT (source) DO UPDATE SET loaded = now(), rows = excluded.rows""")
         conn.commit()
         status(f"form5500 supplement: {n_ent:,} sponsors, {n_people:,} people and named entities, {n_names:,} DBAs into the registry")
     out = {"entities": n_ent, "people": n_people, "names": n_names}
@@ -559,6 +561,11 @@ def apply_detail(conn, kind: str, year: int, path: Path, other: Path | None, sta
     return added + removed
 
 
+# A file was read after the last run that got to its end (form5500_checks is written last).
+UNFINISHED = """SELECT coalesce((SELECT max(loaded) FROM (SELECT loaded FROM form5500_files UNION ALL SELECT loaded FROM form5500_detail_files) f)
+                                > (SELECT max(checked_at) FROM form5500_checks), false)"""
+
+
 def update(only: list[str] | None = None, status=print) -> int:
     """Exit code: 0 rows changed, 9 nothing new (failures raise)."""
     from loader import form5500_detail as fd
@@ -628,7 +635,10 @@ def update(only: list[str] | None = None, status=print) -> int:
         conn.commit()
         path.unlink()                  # kept in the raw archive
     conn.commit()
-    if changed:
+    # Files are marked as read one by one, so a run that died in the steps below leaves nothing "changed" for the next one: finish them then.
+    unfinished = conn.execute(UNFINISHED).fetchone()[0]
+    conn.commit()
+    if changed or unfinished:
         summarize(status)
         fd.summarize(status)
         fd.summarize_sponsors(status)
@@ -640,7 +650,7 @@ def update(only: list[str] | None = None, status=print) -> int:
     lock.close()
     status(f"form5500: {len(todo) - len(later)} files read, {changed:,} rows changed"
            + (f"; {len(later)} big files wait for the download window: {', '.join(later)}" if later else ""))
-    return 0 if changed else 9
+    return 0 if changed or unfinished else 9
 
 
 def main(argv=None) -> int:
