@@ -14,7 +14,7 @@ def test_three_explanations_a_day_then_support(monkeypatch):
         r = client.get("/explain", params={"u": u})
         assert r.status_code == 200 and "Explained." in r.text
     r = client.get("/explain", params={"u": u})
-    assert "3 free explanations" in r.text and 'href="https://donate.stripe.com/' in r.text
+    assert "3 free explanations" in r.text and 'href="/support"' in r.text
     assert "Explained." not in r.text
 
 

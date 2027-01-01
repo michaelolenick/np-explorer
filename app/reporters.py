@@ -46,7 +46,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app import contact, db, mailer, turnstile
-from app.config import DONATE_PAYMENT_LINK, INFO_EMAIL
+from app.config import INFO_EMAIL
 
 # Links in every email point at the real site, whichever server sends it: mail sent from dev once carried dev.furp.org links (2026-11-28).
 SITE_URL = os.environ.get("EMAIL_SITE_URL", "https://furp.org")
@@ -77,12 +77,12 @@ def subject_for(n: int, day: dt.date) -> str:
 
 def footer_text(unsub: str, with_unsub: bool = True) -> str:
     """The end of every email: support, the Alliance, contact, unsubscribe (once)."""
-    return (f"Support FURP and open data: {DONATE_PAYMENT_LINK}\nJoin the FURP Alliance: {ALLIANCE_URL}\n"
+    return (f"Support FURP and open data: {SITE_URL}/support\nJoin the FURP Alliance: {ALLIANCE_URL}\n"
             f"Contact us: {SITE_URL}/contact\n" + (f"Unsubscribe: {unsub}\n" if with_unsub else ""))
 
 
 def footer_html(unsub: str, with_unsub: bool = True) -> str:
-    return (f'<p><a href="{DONATE_PAYMENT_LINK}" style="{BUTTON}">SUPPORT FURP AND OPEN DATA</a></p>'
+    return (f'<p><a href="{SITE_URL}/support" style="{BUTTON}">SUPPORT FURP AND OPEN DATA</a></p>'
             f'<p><a href="{html.escape(ALLIANCE_URL)}" style="color:#000">Join the FURP Alliance</a> &middot; '
             f'<a href="{SITE_URL}/contact" style="color:#000">Contact us</a>'
             + (f' &middot; <a href="{html.escape(unsub)}" style="color:#000">Unsubscribe</a>' if with_unsub else "") + '</p>')

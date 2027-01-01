@@ -1914,7 +1914,7 @@ def TEMPLATE_EXISTS(name: str) -> bool:
 EXPLAIN_COOKIE = "furp_explain"
 EXPLAIN_PER_DAY = 3
 EXPLAIN_LIMIT_HTML = ("<p>That's today's 3 free explanations. Each one is written by an AI model that costs us money "
-                      f"to run. <a href=\"{DONATE_PAYMENT_LINK}\">Support FURP</a> to help keep them coming; you get 3 more "
+                      f"to run. <a href=\"/support\">Support FURP</a> to help keep them coming; you get 3 more "
                       "tomorrow.</p>")
 # === END explain block ===
 

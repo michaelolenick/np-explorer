@@ -8,7 +8,7 @@ c = TestClient(main.app)
 def test_footer_has_the_nonprofit_line_and_donate_link_on_every_kind_of_page():
     for path in ["/", "/about", "/privacy", "/support", "/boards", "/donate"]:
         t = c.get(path).text
-        assert config.NONPROFIT_LINE in t and '<a href="' + config.DONATE_PAYMENT_LINK + '" rel="noopener">Donate to support public records!</a>' in t, path
+        assert config.NONPROFIT_LINE in t and '<a href="/support">Donate to support public records!</a>' in t, path
 
 
 def test_wording_lives_in_one_config_value():

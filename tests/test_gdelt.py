@@ -163,7 +163,7 @@ def test_news_index_keeps_the_site_menu_and_width(client):
         pytest.skip("gdelt summary not built")
     assert r.status_code == 200
     assert re.search(r"<body[^>]*>", r.text).group(0) == '<body class="wide contained">'
-    assert "gdeltproject.org" in r.text and 'href="https://donate.stripe.com/' in r.text
+    assert "gdeltproject.org" in r.text and 'href="/support"' in r.text
 
 
 def test_unknown_entity_has_no_block():

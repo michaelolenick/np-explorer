@@ -248,7 +248,7 @@
 <a href="/more">All data sources</a>
 </span></details>
 {%- else %}
-{% if href == "/support" %}<a href="{{ donate_url }}" rel="noopener" class="nav-support{% if nav_current == href %} active{% endif %}">{{ label }}</a>{% else %}<a href="{{ href }}"{% if nav_current == href %} class="active" aria-current="page"{% endif %}>{{ label }}</a>{% endif %}
+{% if href == "/support" %}<a href="/support" class="nav-support{% if nav_current == href %} active{% endif %}">{{ label }}</a>{% else %}<a href="{{ href }}"{% if nav_current == href %} class="active" aria-current="page"{% endif %}>{{ label }}</a>{% endif %}
 {%- endif %}
 {%- endfor %}
 {#- Log in / Log out at the right end of the menu on every page (owner, 2026-11-11). Logged in: a dropdown with the
@@ -304,7 +304,7 @@
 <p class="footer-sister">Also see our cousin site, <a href="https://vstrat.ai/?utm_source=furp&amp;utm_medium=footer" rel="noopener" target="_blank">vstrat.ai</a></p>
 <p class="fine-print">FURP: Find UR People</p>
 <p>Thank you to <a href="https://www.microsoft.com/en-us/startups" rel="noopener" target="_blank" data-sponsor="microsoft_startups">Microsoft for Startups</a> for the generous funding that makes FURP.org possible.<br><a href="/support#sponsor">We&rsquo;d love to hear from you.</a></p>
-<p class="fine-print">{{ nonprofit_line }} <a href="{{ donate_url }}" rel="noopener">Donate to support public records!</a></p>
+<p class="fine-print">{{ nonprofit_line }} <a href="/support">Donate to support public records!</a></p>
 <p class="fine-print">{{ org_address }}</p>
 <p><a href="/boards">Leaderboards</a> &middot; <a href="/top">Biggest names</a> &middot; <a href="/about">About</a> &middot; <a href="/how-to-use">How to use FURP</a> &middot; <a href="/stories">Stories</a> &middot; <a href="/how-to-spot-a-fake">How to spot a fake</a> &middot; <a href="/data">Data</a> &middot; <a href="/developers">Developers</a> &middot; <a href="/privacy">Privacy</a> &middot; <a href="/terms">Terms</a> &middot; <a href="/contact">Contact</a> &middot; <a href="/join">Join the Alliance</a> &middot; <a href="https://www.linkedin.com/company/furp-data" rel="noopener" target="_blank">LinkedIn</a> &middot; <a href="mailto:corrections@furp.org">corrections@furp.org</a></p>
 {%- if beta is defined and beta %}
@@ -319,7 +319,7 @@
 {%- if standing_footer is defined %}
 <p class="fine-print">{{ boards.STANDING_LINE }}{% if report_url is defined %} <a href="{{ report_url }}">Report an error</a>.{% endif %}</p>
 {%- endif %}
-<p class="fine-print">{{ nonprofit_line }} <a href="{{ donate_url }}" rel="noopener">Donate to support public records!</a></p>
+<p class="fine-print">{{ nonprofit_line }} <a href="/support">Donate to support public records!</a></p>
 <p class="fine-print">{{ org_address }}</p>
 <p>&copy; 2026{% if current_year() > 2026 %}&ndash;{{ current_year() }}{% endif %} the FURP Alliance (FURP: For Ur Projects). Free and open source under the MIT license.</p>
 <p><a href="/get-ideas?src=footer">Get surprising public-records finds every morning</a></p>

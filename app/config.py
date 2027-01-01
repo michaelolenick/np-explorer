@@ -46,12 +46,14 @@ NONPROFIT_LINE = os.environ.get("NONPROFIT_LINE", "FURP Inc. is a 501(c)(3) tax-
 DONATE_TAX_TEXT = os.environ.get("DONATE_TAX_TEXT", "FURP Inc. is a 501(c)(3) tax-exempt nonprofit organization (EIN 43-3249194). "
                                                     "Donations are tax-deductible to the extent allowed by law.")
 DONATE_EMAIL = "mfolenick@furp.org"
-# Every Donate and Support button goes here: the FURP Inc. Stripe Payment Link (owner, 2027-01-01). Stripe's own page takes the
-# payment; the site holds no Stripe keys and no payment code. ONE place: change it here and every button follows.
+# Every Donate and Support button opens /support, where people choose one-time or monthly (owner, 2027-01-01). One-time gifts use this
+# FURP Inc. Stripe Payment Link. Stripe's own page takes the
+# payment; the site holds no Stripe keys and no payment code. ONE place: change it here.
 DONATE_PAYMENT_LINK = "https://donate.stripe.com/bJe8wR4I12NYcLHdL16sw00"
 # Monthly gifts (owner, 2027-01-01): each amount has its own Stripe Payment Link. Add a line here and its button appears on /support and /donate.
 DONATE_MONTHLY_LINKS = (
     (3, "https://donate.stripe.com/4gM6oJ0rLdsC9zv8qH6sw01"),
+    (5, "https://donate.stripe.com/dRmcN72zTbku4fb4ar6sw02"),
 )
 # The BETA tag by the logo and the beta line in the footer (owner, 2026-10-29): set NP_BETA=0 (or flip the default) to
 # take both off.

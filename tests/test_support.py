@@ -5,8 +5,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_every_donate_and_support_button_goes_to_the_payment_link():
-    """Owner, 2027-01-01: the menu, the footer, the front page, /support and /donate all go to the one Stripe Payment Link."""
+def test_every_donate_and_support_button_opens_the_choice_page():
+    """Owner, 2027-01-01: the menu, the footer, the front page and emails open /support, where people choose one-time or monthly."""
     from starlette.testclient import TestClient
 
     from app import config, main
@@ -15,8 +15,8 @@ def test_every_donate_and_support_button_goes_to_the_payment_link():
     c = TestClient(main.app)
     for path in ("/", "/about", "/support", "/donate", "/no-such-page"):
         html = c.get(path).text
-        assert f'<a href="{link}" rel="noopener" class="nav-support' in html, path
-        assert f'<a href="{link}" rel="noopener">Donate to support public records!</a>' in html, path
+        assert '<a href="/support" class="nav-support' in html, path
+        assert '<a href="/support">Donate to support public records!</a>' in html, path
     page = c.get("/support").text               # $10, $25, $50, $100 arrive filled in (in cents); Other amount opens the plain link
     for a in (10, 25, 50, 100):
         assert f'<a class="donate-btn" href="{link}?prefilled_amount={a * 100}" rel="noopener">${a}</a>' in page, a
@@ -33,6 +33,7 @@ def test_monthly_or_one_time_is_a_choice():
 
     from app import config, main
     assert (3, "https://donate.stripe.com/4gM6oJ0rLdsC9zv8qH6sw01") in config.DONATE_MONTHLY_LINKS
+    assert (5, "https://donate.stripe.com/dRmcN72zTbku4fb4ar6sw02") in config.DONATE_MONTHLY_LINKS
     c = TestClient(main.app)
     for path in ("/support", "/donate"):
         html = c.get(path).text
