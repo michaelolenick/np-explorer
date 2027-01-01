@@ -49,6 +49,10 @@ DONATE_EMAIL = "mfolenick@furp.org"
 # Every Donate and Support button goes here: the FURP Inc. Stripe Payment Link (owner, 2027-01-01). Stripe's own page takes the
 # payment; the site holds no Stripe keys and no payment code. ONE place: change it here and every button follows.
 DONATE_PAYMENT_LINK = "https://donate.stripe.com/bJe8wR4I12NYcLHdL16sw00"
+# Monthly gifts (owner, 2027-01-01): each amount has its own Stripe Payment Link. Add a line here and its button appears on /support and /donate.
+DONATE_MONTHLY_LINKS = (
+    (3, "https://donate.stripe.com/4gM6oJ0rLdsC9zv8qH6sw01"),
+)
 # The BETA tag by the logo and the beta line in the footer (owner, 2026-10-29): set NP_BETA=0 (or flip the default) to
 # take both off.
 BETA = os.environ.get("NP_BETA", "1").lower() in ("1", "true", "yes")

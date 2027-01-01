@@ -9,12 +9,19 @@
 <p class="note-big">FURP Inc. is a 501(c)(3) tax-exempt nonprofit organization (EIN 43-3249194). Your support is tax-deductible to the extent allowed by law.</p>
 
 <h2>Donate</h2>
+<h3>Monthly</h3>
+<p class="amounts">
+{%- for a, url in donate_monthly %}
+<a class="donate-btn" href="{{ url }}" rel="noopener">${{ a }} a month</a>
+{%- endfor %}</p>
+<p>Charged every month until you cancel.</p>
+<h3>One time</h3>
 <p class="amounts">
 {%- for a in (10, 25, 50, 100) %}
 <a class="donate-btn" href="{{ donate_url }}?prefilled_amount={{ a * 100 }}" rel="noopener">${{ a }}</a>
 {%- endfor %}
 <a class="donate-btn" href="{{ donate_url }}" rel="noopener">Other amount</a></p>
-<p>One time, by card or bank. You can change the amount on the next page.</p>
+<p>By card or bank. You can change the amount on the next page.</p>
 <p class="muted">Payments are handled by Stripe on its own secure page; we never see your card number. Stripe emails your receipt.</p>
 
 <h2 id="sponsor">Sponsor</h2>

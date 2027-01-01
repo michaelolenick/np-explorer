@@ -7,8 +7,15 @@
 
 <p>FURP keeps billions of public records free, cross-referenced and understandable, for reporters, researchers, fundraisers and anyone else. Donations pay for servers, data and AI explanations.</p>
 
+<h3>Monthly</h3>
+<p class="amounts">
+{%- for a, url in donate_monthly %}
+<a class="donate-btn" href="{{ url }}" rel="noopener">${{ a }} a month</a>
+{%- endfor %}</p>
+<p>Charged every month until you cancel.</p>
+<h3>One time</h3>
 <p><a class="donate-btn" href="{{ donate_url }}" rel="noopener">Donate</a></p>
-<p>One time, by card or bank. $25 is filled in; change it to any amount you like.</p>
+<p>By card or bank. $25 is filled in; change it to any amount you like.</p>
 
 <h2>Tax status</h2>
 <p>{{ tax_text }}</p>

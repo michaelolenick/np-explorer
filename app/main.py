@@ -77,9 +77,9 @@ templates.env.globals.update(evidence_text=colleges.evidence_text, colleges=coll
 from app import slugs as _slugs  # noqa: E402
 
 templates.env.globals["entity_path"] = _slugs.canonical
-from app.config import NONPROFIT_LINE, ORG_ADDRESS, DONATE_TAX_TEXT, DONATE_EMAIL, DONATE_PAYMENT_LINK
+from app.config import NONPROFIT_LINE, ORG_ADDRESS, DONATE_TAX_TEXT, DONATE_EMAIL, DONATE_MONTHLY_LINKS, DONATE_PAYMENT_LINK
 from app.config import COLLECTIVE_INTRO, COLLECTIVE_COUNTRIES
-templates.env.globals.update(beta=BETA, support_email=SUPPORT_EMAIL, nonprofit_line=NONPROFIT_LINE, org_address=ORG_ADDRESS, donate_url=DONATE_PAYMENT_LINK)   # the BETA tag and footer line (app/config.BETA)
+templates.env.globals.update(beta=BETA, support_email=SUPPORT_EMAIL, nonprofit_line=NONPROFIT_LINE, org_address=ORG_ADDRESS, donate_url=DONATE_PAYMENT_LINK, donate_monthly=DONATE_MONTHLY_LINKS)   # the BETA tag and footer line (app/config.BETA)
 from app import seo as _seo  # noqa: E402
 
 templates.env.globals["seo_ld"] = _seo.ld

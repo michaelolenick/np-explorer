@@ -27,6 +27,20 @@ def test_every_donate_and_support_button_goes_to_the_payment_link():
         assert "FURP Inc. is a 501(c)(3) tax-exempt nonprofit organization" in html and "PLACEHOLDER" not in html, path
 
 
+def test_monthly_or_one_time_is_a_choice():
+    """Owner, 2027-01-01: /support and /donate offer monthly gifts (one Payment Link per amount) next to the one-time buttons."""
+    from starlette.testclient import TestClient
+
+    from app import config, main
+    assert (3, "https://donate.stripe.com/4gM6oJ0rLdsC9zv8qH6sw01") in config.DONATE_MONTHLY_LINKS
+    c = TestClient(main.app)
+    for path in ("/support", "/donate"):
+        html = c.get(path).text
+        assert "<h3>Monthly</h3>" in html and "<h3>One time</h3>" in html, path
+        for a, url in config.DONATE_MONTHLY_LINKS:
+            assert f'<a class="donate-btn" href="{url}" rel="noopener">${a} a month</a>' in html, path
+
+
 def test_no_stripe_keys_or_payment_code_are_left():
     from starlette.testclient import TestClient
 
