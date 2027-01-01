@@ -87,7 +87,7 @@
 <label for="c-name">Your name</label><input id="c-name" name="name" type="text" maxlength="200" value="{{ person_name }}" required autocomplete="name">
 <label class="check-row"><input type="checkbox" name="newsletter" value="1"> Subscribe me to the FURP newsletter (on Substack)</label>
 <label class="check-row"><input type="checkbox" name="alliance" value="1"> I&rsquo;d like to become a member of the FURP Alliance</label>
-<p><a href="/donate#monthly" target="_blank" rel="noopener">Donate to FURP</a> (optional, opens in a new tab)</p>
+<p><a href="{{ donate_url }}" target="_blank" rel="noopener">Donate to FURP</a> (optional, opens in a new tab)</p>
 {%- endif %}
 <div class="login-buttons"><button type="submit" name="decision" value="allow">{{ "Finish" if client == "FURP" else "Allow" }}</button>
 <button type="submit" name="decision" value="deny" class="btn-plain" formnovalidate>Cancel</button></div>

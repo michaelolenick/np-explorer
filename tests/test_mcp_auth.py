@@ -1,4 +1,4 @@
-"""The MCP connector: login required, OAuth with PKCE, limits, no bare figures, and /donate's amounts (2026-12-23)."""
+"""The MCP connector: login required, OAuth with PKCE, limits, no bare figures (2026-12-23)."""
 import base64
 import hashlib
 import secrets
@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-from app import accounts, contact, db, donate, main, mcp_figures, mcp_oauth, mcp_store
+from app import accounts, contact, db, main, mcp_figures, mcp_oauth, mcp_store
 
 HOST = {"host": "mcp.furp.org"}
 EMAIL = "mcp-test-%s@example.org" % secrets.token_hex(4)
@@ -194,25 +194,6 @@ def test_no_bare_figures_and_every_figure_has_its_source():
     assert got == {"name": "X", "id": 5, "years": [2024]}
     out = mcp_figures.release([{"label": "a", "amount": 5, "filed": "2024-01-01"}], ("amount",), [], "Form 990")
     assert out == [{"label": "a", "values": {"amount": 5}, "source": "Form 990, filed January 1, 2024"}]
-
-
-@pytest.mark.parametrize("text,cents", [("5", 500), ("0", 0), ("7.50", 750), ("$10", 1000), ("0.50", 50)])
-def test_donation_amounts(text, cents):
-    assert donate.parse_amount(text) == (cents, None)
-
-
-@pytest.mark.parametrize("text", ["-1", "-0.5", "−3", "0.25", "abc", "1e9", "", "nan", "99999999"])
-def test_bad_donation_amounts(text):
-    assert donate.parse_amount(text)[0] is None
-
-
-def test_donate_page_zero_and_negative_never_reach_stripe(monkeypatch):
-    monkeypatch.setattr("app.support.checkout_url", lambda *a, **k: pytest.fail("Stripe was called"))
-    page = client.get("/donate").text
-    assert "$3 a month" in page and "$5 a month" in page and "$10 a month" in page and "501(c)(3)" in page
-    assert "thank you for using FURP" in client.post("/donate", data={"other": "0"}).text
-    assert "negative" in client.post("/donate", data={"other": "-4"}).text
-    assert "$0.50" in client.post("/donate", data={"other": "0.10"}).text
 
 
 def test_there_is_one_mcp_server_and_every_old_address_goes_to_it():

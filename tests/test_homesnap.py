@@ -93,7 +93,7 @@ def test_no_snapshot_falls_back_to_the_live_page(snap):
 def test_real_render_has_the_whole_grid_and_nothing_personal(snap):
     html = homesnap.render_html()
     homesnap.validate(html, None)
-    for link in ("/uk", "/boards", "/banks", "/politics", "/today", "/about", "/donate"):
+    for link in ("/uk", "/boards", "/banks", "/politics", "/today", "/about", "https://donate.stripe.com/bJe8wR4I12NYcLHdL16sw00"):
         assert f'href="{link}"' in html
     assert "Log in" in html and "Logged in as" not in html
 

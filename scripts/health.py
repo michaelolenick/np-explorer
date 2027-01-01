@@ -64,7 +64,7 @@ PAGES = [
     ("/", "furp.org", ['name="q"', 'id="ideas"', 'href="/today"']),
     ("/about", "About", []),
     ("/data", "Data", []),
-    ("/support", "Support FURP", ["<form", "<button"]),
+    ("/support", "Support FURP", ["https://donate.stripe.com/bJe8wR4I12NYcLHdL16sw00", 'id="sponsor"']),
     ("/privacy", "Privacy", []),
     ("/terms", "Terms", []),
     ("/search?q=smith", "Search: smith", ['name="q"', "<table"]),

@@ -48,7 +48,7 @@ def admin_page(request: Request, msg: str = ""):
     from app.main import render
     resp = render(request, "admin_mcp.html", user=user, super_=super_, csrf=accounts.csrf(user), limits=limits,
                   texts={k: store.text_setting(k) for k in ("newsletter_url", "admin_emails")},
-                  donate_on=store.text_setting("donate_checkout") == "on", totals=totals, people=people, tools=tools,
+                  totals=totals, people=people, tools=tools,
                   busy=store.overloaded(), msg=msg[:20])
     resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -70,7 +70,6 @@ async def admin_save(request: Request):
         url = form.get("newsletter_url", "").strip()[:300]
         if not url or url.startswith("https://"):
             store.save("newsletter_url", url, who)
-        store.save("donate_checkout", "on" if form.get("donate_checkout") == "1" else "off", who)
         if super_:
             store.save("admin_emails", form.get("admin_emails", "").strip()[:1000], who)
     elif action in ("block", "unblock") and form.get("user_id", "").isdigit():

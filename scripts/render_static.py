@@ -34,12 +34,13 @@ CONTEXT = {
     "org_address": ORG_ADDRESS,
     "nonprofit_line": NONPROFIT_LINE,   # the footer line (app/config.py)
     "corrections_email": "corrections@furp.org",
+    "donate_url": __import__("app.config", fromlist=["x"]).DONATE_PAYMENT_LINK,
     "asset_version": __import__("hashlib").sha1(
         b"".join((Path(__file__).resolve().parent.parent / "static" / n).read_bytes()
                  for n in ("style.css", "site.js"))).hexdigest()[:10],
 }
 
-# Not support.html: its donation forms depend on the app (Stripe keys, ?canceled=1), so the app always serves it.
+# Not support.html: the app always serves it.
 PAGES = ["index.html", "about.html", "data.html", "privacy.html", "terms.html", "404.html", "500.html",
          "429.html", "waitroom.html"]
 

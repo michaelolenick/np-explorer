@@ -31,10 +31,6 @@ REPORT_SUBJECT = os.environ.get("REPORT_SUBJECT", "FURP Report: {summary} ({day}
 REPORT_FREQUENCY = os.environ.get("REPORT_FREQUENCY", "daily")          # daily | weekly (Mondays)
 REPORT_WAIT_MINUTES = int(os.environ.get("REPORT_WAIT_MINUTES", "180"))  # for the nightly loaders to finish
 NL_REPORT_MODEL = os.environ.get("NL_REPORT_MODEL", "claude-sonnet-5-5")
-# Stripe, for the Support page (app/support.py). Without a secret key the page shows contact only.
-STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
-STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
-STRIPE_PORTAL_URL = os.environ.get("STRIPE_PORTAL_URL", "")
 # IndexNow (loader/indexnow.py): unset means the nightly job skips it (the dev box).
 INDEXNOW_KEY = os.environ.get("INDEXNOW_KEY", "")
 INDEXNOW_MAX = int(os.environ.get("INDEXNOW_MAX", "50000"))
@@ -50,9 +46,9 @@ NONPROFIT_LINE = os.environ.get("NONPROFIT_LINE", "FURP Inc. is a 501(c)(3) tax-
 DONATE_TAX_TEXT = os.environ.get("DONATE_TAX_TEXT", "FURP Inc. is a 501(c)(3) tax-exempt nonprofit organization (EIN 43-3249194). "
                                                     "Donations are tax-deductible to the extent allowed by law.")
 DONATE_EMAIL = "mfolenick@furp.org"
-# The Stripe Payment Link for /donate (one-time and monthly; suggested amounts $25 / $50 / $100 / other are set on the link in
-# the Stripe dashboard). PLACEHOLDER until the owner gives the real one: set DONATE_PAYMENT_LINK in .env (https://buy.stripe.com/...).
-DONATE_PAYMENT_LINK = os.environ.get("DONATE_PAYMENT_LINK", "")
+# Every Donate and Support button goes here: the FURP Inc. Stripe Payment Link (owner, 2027-01-01). Stripe's own page takes the
+# payment; the site holds no Stripe keys and no payment code. ONE place: change it here and every button follows.
+DONATE_PAYMENT_LINK = "https://donate.stripe.com/bJe8wR4I12NYcLHdL16sw00"
 # The BETA tag by the logo and the beta line in the footer (owner, 2026-10-29): set NP_BETA=0 (or flip the default) to
 # take both off.
 BETA = os.environ.get("NP_BETA", "1").lower() in ("1", "true", "yes")

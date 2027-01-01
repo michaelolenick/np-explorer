@@ -28,7 +28,7 @@ PASSIVE_COOKIES = ("ssv", "furp_chat")          # set by site.js on public pages
 SKIP = ("/static/", "/sitemap", "/robots.txt", "/llms", "/favicon", "/apple-touch-icon")
 DYNAMIC = ("/admin", "/auth", "/oauth", "/account", "/token", "/register", "/revoke", "/.well-known/oauth-protected-resource",
            "/.well-known/oauth-authorization-server", "/login", "/logout", "/signup", "/me", "/space", "/unsubscribe", "/opt-out", "/get-ideas", "/contact",
-           "/comments", "/contribute", "/records-request", "/donate", "/support", "/stripe", "/search", "/ask", "/chat", "/explain",
+           "/comments", "/contribute", "/records-request", "/donate", "/support", "/search", "/ask", "/chat", "/explain",
            "/deep", "/linkedin", "/nearby", "/topics", "/more", "/api", "/mcp", "/segments", "/developers",
            # added by us: pages whose content depends on a cookie or a signed-in owner, and beacons
            "/categories", "/brain", "/e", "/s1", "/docs", "/openapi.json")

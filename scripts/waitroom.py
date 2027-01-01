@@ -5,7 +5,7 @@ How it fits together
   * nginx holds the gate (deploy/nginx/np-waitroom-gate.conf). While the flag file /run/np-waitroom/on exists, a NEW browser page load
     (GET, Accept: text/html, no pass cookie) gets the static page public/waitroom.html with status 503. Never held: verified search
     crawlers, our own servers, anyone already browsing (an internal Referer plus the furp_js cookie), logged-in visitors, every POST,
-    every non-HTML request (images, JSON, sitemaps, the Stripe webhook) and /static.
+    every non-HTML request (images, JSON, sitemaps) and /static.
   * This daemon (127.0.0.1:8090, nginx proxies /_wr/ to it) does three things and never touches the app:
       1. watches the box every few seconds (CPU, memory, database connections, page latency) and creates or removes the flag file;
       2. runs the first-in-first-out queue: the page polls /_wr/status every 10 seconds; the first poll takes a numbered ticket (a signed

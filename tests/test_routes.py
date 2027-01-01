@@ -17,4 +17,3 @@ def test_static_pages_render_their_own_templates():
 
 def test_support_routes():
     assert handler("/support") == "support_page"
-    assert handler("/support/checkout", "POST") == "support_checkout"

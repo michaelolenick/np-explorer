@@ -222,7 +222,7 @@ def test_nginx_files_wire_the_gate_into_both_servers():
         conf = (ROOT / "deploy/nginx" / name).read_text()
         assert "snippets/np-waitroom-gate.conf" in conf and "snippets/np-waitroom-locations.conf" in conf, name
     maps = (ROOT / "deploy/nginx/np-waitroom.conf").read_text()
-    for must in ("$np_known_bot", "furp_js", "text/html", "request_method", "_wr/", "stripe/"):
+    for must in ("$np_known_bot", "furp_js", "text/html", "request_method", "_wr/"):
         assert must in maps, must
 
 

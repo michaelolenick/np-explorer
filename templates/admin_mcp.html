@@ -24,7 +24,6 @@
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="settings">
 <label for="s-news">Newsletter (Substack) address</label>
 <input id="s-news" name="newsletter_url" type="url" value="{{ texts.newsletter_url }}" placeholder="https://...substack.com/subscribe">
-<p><label><input type="checkbox" name="donate_checkout" value="1"{% if donate_on %} checked{% endif %}> Take monthly donations on /donate through Stripe (turn on once Stripe is set up)</label></p>
 {%- if super_ %}
 <label for="s-admins">Other people who may change these limits (emails, comma separated)</label>
 <input id="s-admins" name="admin_emails" type="text" value="{{ texts.admin_emails }}">

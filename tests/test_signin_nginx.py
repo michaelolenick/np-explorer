@@ -8,7 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 OPEN = ("/oauth/authorize", "/oauth/google", "/oauth/password", "/oauth/signup", "/oauth/reset", "/oauth/verify", "/oauth/consent", "/oauth/join",
         "/auth/google", "/auth/google/callback", "/auth/magic", "/login", "/login/email", "/logout", "/signup", "/account", "/mcp", "/register",
         "/token", "/revoke", "/for-ai", "/developers/claude", "/.well-known/oauth-protected-resource/mcp", "/robots.txt", "/sitemap.xml",
-        "/sitemaps/person-1.xml.gz", "/llms.txt", "/stripe/webhook")
+        "/sitemaps/person-1.xml.gz", "/llms.txt")
 
 
 def _map(name):

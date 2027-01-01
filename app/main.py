@@ -21,7 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 import csv
 import io
 
-from app import affiliation, analytics, ask, boards, colleges, contact, db, dreamer, filing_view, funders, nearby, queries, sharecard, support
+from app import affiliation, analytics, ask, boards, colleges, contact, db, dreamer, filing_view, funders, nearby, queries, sharecard
 from app import cite, csvfoot  # source credit: Cite this panel, CSV footers
 from app.cache import ttl_lru
 from app.config import BETA, GA_MEASUREMENT_ID, CORRECTIONS_EMAIL, GITHUB_URL, INFO_EMAIL, ROOT, SITE_URL, SUPPORT_EMAIL
@@ -79,7 +79,7 @@ from app import slugs as _slugs  # noqa: E402
 templates.env.globals["entity_path"] = _slugs.canonical
 from app.config import NONPROFIT_LINE, ORG_ADDRESS, DONATE_TAX_TEXT, DONATE_EMAIL, DONATE_PAYMENT_LINK
 from app.config import COLLECTIVE_INTRO, COLLECTIVE_COUNTRIES
-templates.env.globals.update(beta=BETA, support_email=SUPPORT_EMAIL, nonprofit_line=NONPROFIT_LINE, org_address=ORG_ADDRESS)   # the BETA tag and footer line (app/config.BETA)
+templates.env.globals.update(beta=BETA, support_email=SUPPORT_EMAIL, nonprofit_line=NONPROFIT_LINE, org_address=ORG_ADDRESS, donate_url=DONATE_PAYMENT_LINK)   # the BETA tag and footer line (app/config.BETA)
 from app import seo as _seo  # noqa: E402
 
 templates.env.globals["seo_ld"] = _seo.ld
@@ -281,17 +281,10 @@ def static_page(request: Request):
     return render(request, STATIC_PAGES[request.url.path])
 
 
-def donate_monthly_amounts():
-    from app.donate import MONTHLY
-    return MONTHLY
-
-
 @app.get("/donate", response_class=HTMLResponse)
 def donate_page(request: Request):
-    """Donate (owner, 2026-12-03): a short pitch, one Stripe Payment Link button (placeholder until the real link is set in
-    config: DONATE_PAYMENT_LINK), plain tax-status text. /support keeps its own Checkout buttons."""
-    link = DONATE_PAYMENT_LINK if DONATE_PAYMENT_LINK.startswith("https://") else ""
-    return render(request, "donate.html", link=link, tax_text=DONATE_TAX_TEXT, email=DONATE_EMAIL, monthly=donate_monthly_amounts())
+    """Donate (owner, 2026-12-03): a short pitch, the Stripe Payment Link button (config.DONATE_PAYMENT_LINK), tax-status text."""
+    return render(request, "donate.html", tax_text=DONATE_TAX_TEXT, email=DONATE_EMAIL)
 
 
 @app.get("/collective")
@@ -305,66 +298,13 @@ def collective_page(request: Request):
 
 
 @app.get("/support", response_class=HTMLResponse)
-def support_page(request: Request, canceled: int = 0, other: str = "", error: str | None = None,
-                 status_code: int = 200):
-    return render(request, "support.html", status_code=status_code, enabled=support.enabled(),
-                  monthly=support.MONTHLY, once=support.ONCE, dollars=support.dollars, portal_url=support.PORTAL_URL,
-                  other_min=support.OTHER_MIN, other_max=support.OTHER_MAX,
-                  other=other if other in ("monthly", "once") else "", canceled=bool(canceled), error=error)
-
-
-support_limit = contact.HourlyLimit(30)
-
-
-@app.post("/support/checkout")
-async def support_checkout(request: Request):
-    """A Support button: create a Stripe Checkout Session and send the browser to it."""
-    body = (await request.body())[:2000].decode("utf-8", "replace")
-    form = {k: v[0] for k, v in parse_qs(body).items()}
-    kind = form.get("kind", "")
-    other = "amount_dollars" in form
-    if not support.enabled() or kind not in ("monthly", "once"):
-        return RedirectResponse("/support", status_code=303)
-    if "other" in form and not other:               # the Other button without JavaScript: show its form inline
-        return RedirectResponse(f"/support?other={kind}#other-{kind}", status_code=303)
-    amount = support.other_cents(kind, form["amount_dollars"]) if other else support.valid(kind, form.get("amount"))
-    if amount is None and other:
-        return support_page(request, other=kind, status_code=400,
-                            error=f"Please enter an amount from {support.dollars(support.OTHER_MIN)} to "
-                                  f"{support.dollars(support.OTHER_MAX)}.")
-    if amount is None:
-        return RedirectResponse("/support", status_code=303)
-    if not support_limit.allow(_client_ip(request)):
-        return support_page(request, error="Too many attempts from your connection. Please try again later.",
-                            status_code=429)
-    try:
-        url = await run_in_threadpool(support.checkout_url, kind, amount, other)
-    except Exception:  # noqa: BLE001 - Stripe down or not set up: say so, never a 500
-        log.exception("support: creating a checkout session")
-        return support_page(request, error="Payments are not available right now. Please try again later, or "
-                                           "get in touch below.", status_code=502)
-    analytics.event(request, "support_checkout", {"kind": kind, "amount": amount, "other": other})
-    return RedirectResponse(url, status_code=303)
+def support_page(request: Request):
+    return render(request, "support.html")
 
 
 @app.get("/support/thanks", response_class=HTMLResponse)
 def support_thanks(request: Request):
-    return render(request, "support_thanks.html", portal_url=support.PORTAL_URL)
-
-
-@app.post("/stripe/webhook", include_in_schema=False)
-async def stripe_webhook(request: Request):
-    """Stripe events for the Support page, verified with the webhook signing secret."""
-    payload = await request.body()
-    try:
-        await run_in_threadpool(support.handle_webhook, payload, request.headers.get("stripe-signature"))
-    except support.SupportError:
-        log.error("stripe webhook: STRIPE_WEBHOOK_SECRET is not set")
-        return JSONResponse({"error": "not configured"}, status_code=503)
-    except Exception as e:  # noqa: BLE001 - bad signature or payload
-        log.warning("stripe webhook rejected: %s", type(e).__name__)
-        return JSONResponse({"error": "invalid"}, status_code=400)
-    return JSONResponse({"received": True})
+    return render(request, "support_thanks.html")
 
 
 # --- home page --------------------------------------------------------------------
@@ -1974,7 +1914,7 @@ def TEMPLATE_EXISTS(name: str) -> bool:
 EXPLAIN_COOKIE = "furp_explain"
 EXPLAIN_PER_DAY = 3
 EXPLAIN_LIMIT_HTML = ("<p>That's today's 3 free explanations. Each one is written by an AI model that costs us money "
-                      "to run. <a href=\"/support\">Support FURP</a> to help keep them coming; you get 3 more "
+                      f"to run. <a href=\"{DONATE_PAYMENT_LINK}\">Support FURP</a> to help keep them coming; you get 3 more "
                       "tomorrow.</p>")
 # === END explain block ===
 
@@ -2140,7 +2080,7 @@ app.include_router(tmmod.router)
 
 # The public API (/api/v1), llms.txt, /developers and the MCP server (/mcp) for AI assistants (owner, 2026-10-27).
 from app import mcp as mcp_server, public_api  # noqa: E402
-from app import donate as donate_monthly, mcp_admin, mcp_oauth  # noqa: E402
+from app import mcp_admin, mcp_oauth  # noqa: E402
 
 app.include_router(roles.router)
 app.include_router(public_api.router)
@@ -2151,7 +2091,6 @@ app.include_router(mcp_oauth.router)
 app.include_router(mcp_admin.router)
 from app import signups  # noqa: E402
 app.include_router(signups.router)
-app.include_router(donate_monthly.router)
 templates.env.globals.update(pat=patmod, tmk=tmmod)
 from app import ip_firms as ipfmod  # noqa: E402  (firms derived from USPTO records: app/ip_firms.py)
 
@@ -2194,7 +2133,7 @@ class OldDomain:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         host = next((v.decode("latin-1").split(":")[0].lower() for k, v in scope["headers"] if k == b"host"), "")
-        if host not in self.HOSTS or scope["path"] == "/stripe/webhook":      # the webhook is registered at the old address; Stripe does not follow redirects
+        if host not in self.HOSTS:
             return await self.app(scope, receive, send)
         path = scope["path"]
         qs = scope.get("query_string", b"").decode("latin-1")

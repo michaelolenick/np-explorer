@@ -25,7 +25,7 @@ def test_email_has_links_cite_note_donate_contact_unsubscribe():
     subject, text, body = reporters.render_email(POOL[:5], "tok123", dt.date(2026, 10, 21))
     assert subject == "Interesting finds from public records, October 21"
     assert body.count("<li") == 5 and f'href="{reporters.SITE_URL}/ask?intent=x&amp;id=1"' in body
-    for s in ("cite furp.org", "SUPPORT FURP AND OPEN DATA", "Join the FURP Alliance", "/support", "/contact",
+    for s in ("cite furp.org", "SUPPORT FURP AND OPEN DATA", "Join the FURP Alliance", "https://donate.stripe.com/", "/contact",
               "/get-ideas/unsubscribe?t=tok123", "news stories",
               reporters.REPLY_TO, "interview", "podcast"):
         assert s in body, s
