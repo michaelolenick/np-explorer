@@ -310,9 +310,10 @@ def load_all(status=print, only: list[int] | None = None) -> None:
         load_cycle(c, status)
 
 
-def posted(cycle: int) -> datetime:
-    """When the FEC last rewrote the cycle's indivYY.zip (Last-Modified)."""
-    return parsedate_to_datetime(fetch.head(f"{BASE}/{cycle}/indiv{str(cycle)[2:]}.zip")["last-modified"])
+def posted(cycle: int) -> datetime | None:
+    """When the FEC last rewrote the cycle's indivYY.zip (Last-Modified); None when it gives no such file."""
+    lm = fetch.head(f"{BASE}/{cycle}/indiv{str(cycle)[2:]}.zip").get("last-modified")
+    return parsedate_to_datetime(lm) if lm else None
 
 
 def stale(status=print) -> list[int]:
@@ -323,6 +324,11 @@ def stale(status=print) -> list[int]:
             last = conn.execute("SELECT max(started) FROM fec_runs WHERE cycle = %s AND status = 'done'",
                                 (c,)).fetchone()[0]
             p = posted(c)
+            if p is None:
+                if last is None:             # a new cycle starts on January 1, weeks before its first file (2027-01-01: this stopped every cycle)
+                    status(f"fec {c}: the FEC has not posted this cycle yet")
+                    continue
+                raise SourceDown(f"fec {c}: no date for indiv{str(c)[2:]}.zip from the FEC")
             if last is None or p > last:
                 status(f"fec {c}: indiv file posted {p:%Y-%m-%d %H:%M}, newer than the load of "
                        f"{last:%Y-%m-%d %H:%M}" if last else f"fec {c}: not loaded yet")

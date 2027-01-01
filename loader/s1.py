@@ -136,7 +136,14 @@ def download(status=print, companies: bool = True) -> None:
         p = index_path(y, q)
         if p.exists() and (y, q) != qs[-1] and not fetch.FROM_ARCHIVE and _complete(p, y, q):
             continue
-        if _get(INDEX.format(year=y, q=q), p) is None:
+        try:
+            got = _get(INDEX.format(year=y, q=q), p)
+        except (SourceDown, fetch.FetchError):
+            # The SEC answers 403, not 404, for a quarter it has not started. The quarter before it was just read or is complete, so the SEC is up.
+            if (y, q) != qs[-1] or p.exists() or (dt.date.today() - dt.date(y, 3 * q - 2, 1)).days > 10:
+                raise
+            got = None
+        if got is None:
             status(f"s1: {y} QTR{q}: no index yet")
         else:
             status(f"s1: {y} QTR{q}: {p.stat().st_size:,} bytes")

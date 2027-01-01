@@ -33,6 +33,19 @@ WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema', 
 GROUP BY n.nspname ORDER BY 2 DESC"""
 
 
+# Exact counts of tables too big to count while a page waits (/property timed out at 5 s whenever the index was not in memory, 2027-01-01).
+EXACT = {"property_entities": "property.entities"}
+
+
+def refresh_exact() -> None:
+    with db.conn(timeout="2min") as conn:
+        conn.execute(SQL)
+        for key, table in EXACT.items():
+            if conn.execute("SELECT to_regclass(%s) AS t", (table,)).fetchone()["t"]:
+                conn.execute(f"INSERT INTO site_counts (key, rows, tables, at) SELECT %s, count(*), 1, now() FROM {table} "
+                             "ON CONFLICT (key) DO UPDATE SET rows = EXCLUDED.rows, at = now()", (key,))
+
+
 def refresh() -> dict:
     """Count now and store the result."""
     import json
@@ -86,6 +99,7 @@ def short(n: int | None) -> str:
 if __name__ == "__main__":
     if sys.argv[1:] == ["refresh"]:
         r = refresh()
+        refresh_exact()
         print(f"{r['rows']:,} rows in {r['tables']} tables")
     else:
         print(total())

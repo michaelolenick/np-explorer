@@ -36,12 +36,13 @@ def _since(y: int | None) -> str:
 
 @ttl_lru(ttl=3600)
 def _overview() -> tuple:
-    """The front page's figures. Counting 8 million registry entities takes seconds while a load runs (the page answered 503 on 2026-12-27)."""
+    """The front page's figures. The 8 million registry entities are counted every eight hours by app/record_count.py: counting them here took
+    longer than a page may (503 on 2026-12-27, timeouts on 2027-01-01)."""
     with db.conn() as conn:
         if not _ok(conn):
             raise HTTPException(404)
         tot = conn.execute("""SELECT (SELECT count(*) FROM property.transfers) AS transfers, (SELECT count(*) FROM property.parcels) AS parcels,
-            (SELECT count(*) FROM property.entities) AS entities, (SELECT count(*) FROM property.cluster_summary) AS networks,
+            coalesce((SELECT rows FROM site_counts WHERE key = 'property_entities'), (SELECT count(*) FROM property.entities)) AS entities, (SELECT count(*) FROM property.cluster_summary) AS networks,
             (SELECT count(*) FROM property.parent_links) AS parents""").fetchone()
         counties = conn.execute("""SELECT county, state, count(*) AS deals, sum(price) AS price FROM property.deals WHERE grantee_kind IN ('llc','corp','lp') GROUP BY 1,2 ORDER BY 3 DESC""").fetchall()
         tech = conn.execute("""SELECT grantee, county, state, sale_date, price, parcels, source_url FROM property.deals

@@ -46,3 +46,15 @@ def test_pages(client):
         assert "Property records" in r.text
     assert client.get("/property/network/zzzz").status_code == 404
     assert client.get("/property/llc/NO SUCH NAME ZZZ LLC").status_code == 404
+
+
+def test_the_hub_reads_the_stored_entity_count():
+    from app import db, property as P, record_count
+    with db.conn() as conn:
+        row = conn.execute("SELECT rows FROM site_counts WHERE key = 'property_entities'").fetchone()
+        plan = " ".join(r["QUERY PLAN"] for r in conn.execute("""EXPLAIN (ANALYZE) SELECT coalesce((SELECT rows FROM site_counts WHERE key = 'property_entities'),
+            (SELECT count(*) FROM property.entities)) AS n""").fetchall())
+    assert row and row["rows"] > 7_000_000 and "never executed" in plan
+    assert record_count.EXACT["property_entities"] == "property.entities"
+    P._overview.cache_clear() if hasattr(P._overview, "cache_clear") else None
+    assert P._overview()[0]["entities"] == row["rows"]
