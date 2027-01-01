@@ -54,6 +54,7 @@ DONATE_PAYMENT_LINK = "https://donate.stripe.com/bJe8wR4I12NYcLHdL16sw00"
 DONATE_MONTHLY_LINKS = (
     (3, "https://donate.stripe.com/4gM6oJ0rLdsC9zv8qH6sw01"),
     (5, "https://donate.stripe.com/dRmcN72zTbku4fb4ar6sw02"),
+    (10, "https://buy.stripe.com/eVq14p0rL74e3b7dL16sw03"),
 )
 # The BETA tag by the logo and the beta line in the footer (owner, 2026-10-29): set NP_BETA=0 (or flip the default) to
 # take both off.

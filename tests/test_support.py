@@ -34,6 +34,7 @@ def test_monthly_or_one_time_is_a_choice():
     from app import config, main
     assert (3, "https://donate.stripe.com/4gM6oJ0rLdsC9zv8qH6sw01") in config.DONATE_MONTHLY_LINKS
     assert (5, "https://donate.stripe.com/dRmcN72zTbku4fb4ar6sw02") in config.DONATE_MONTHLY_LINKS
+    assert (10, "https://buy.stripe.com/eVq14p0rL74e3b7dL16sw03") in config.DONATE_MONTHLY_LINKS
     c = TestClient(main.app)
     for path in ("/support", "/donate"):
         html = c.get(path).text
