@@ -71,3 +71,14 @@ def test_the_site_check_and_the_text_drop_what_was_rerun(tmp_path, monkeypatch):
     assert "sam boards" in left and "device boards" not in left and "other errors" not in left
     same = h.Check("load other x", "Nightly loads: other errors", False, "x failed   [data] again", kind="data")
     assert "other errors" in d.still_broken(body, NIGHT, [same])
+
+
+def test_a_named_load_that_ran_again_is_not_texted(tmp_path, monkeypatch):
+    """2027-01-02: seven loads of the 53 in the 7:13 text had already run again."""
+    h = _script("health")
+    (tmp_path / "nightly.log").write_text("=== nightly run 2027-01-02 07:30 UTC ===\nepa failed (exit 1): lost the connection\nferc failed (exit 1): x\n")
+    monkeypatch.setattr(h, "LOGS", tmp_path)
+    when = dt.datetime(2027, 1, 2, 13, 21, tzinfo=dt.timezone.utc)
+    monkeypatch.setattr(h, "put_right", lambda names, since, conn=None: {n: when for n in names if n == "epa"})
+    got = {c.key: c for c in h.check_loads()}
+    assert got["load epa"].ok and "worked again Jan 2 07:21" in got["load epa"].detail and not got["load ferc"].ok

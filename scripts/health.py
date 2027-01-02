@@ -531,6 +531,14 @@ def check_loads(log_path: Path | None = None) -> list[Check]:
             out.append(Check(f"load {key}", f"Nightly load: {name}", True, "failed in the nightly run; " + RETRIED[key][1],
                              kind="data"))
             continue
+        # worked since (the retry at the end of the night, or a rerun by day): on 2027-01-02 seven of the 53 loads in the text had already run again
+        steps = {m[1] for line in bad if (m := LOADER_FAILED.match(line))}
+        since = run_start(run)
+        fine = put_right(list(steps), since) if steps and since and log_path is None else {}
+        if steps and set(fine) == steps:
+            out.append(Check(f"load {key}", f"Nightly load: {name}", True,
+                             f"failed in the nightly run; worked again {max(fine.values()).astimezone(CENTRAL):%b %-d %H:%M} Central", kind="data"))
+            continue
         missing = sorted({m for line in bad for m in re.findall(r"No such file or directory: '([^']+)'", line)})
         out.append(Check(f"load {key}", f"Nightly load: {name}", not bad, "; ".join(bad[-3:])[:600],
                          "retry_load" if bad else None, (key, cmd, missing), kind="data", urgent=True))
