@@ -21,8 +21,10 @@ def test_the_senders_are_named(monkeypatch, tmp_path):
     assert who.group_refused["Tencent Cloud scraper"] == 3 and sum(who.ips.values()) == 5
     text = who.text()
     assert "Tencent Building" in text and "AS132203" in text and "43.173.1.1" in text and "mostly /corporate/insider" in text and "9.9.9.9" not in text
-    who.groups["Tencent Cloud scraper"] = who.group_refused["Tencent Cloud scraper"] = 20_000
-    assert who.line() == "Who: Tencent Cloud scraper 20,000 (100% refused)."
+    who.groups["Tencent Cloud scraper"], who.group_refused["Tencent Cloud scraper"] = 20_000, 5_000
+    assert who.line() == "Who: Tencent Cloud scraper 20,000 (25% refused)."
+    who.group_refused["Tencent Cloud scraper"] = 20_000                     # all refused: the email has it, the text does not (owner, 2027-01-02)
+    assert "Tencent Cloud" not in who.line()
 
 
 def test_no_network_list_still_reports(monkeypatch, tmp_path):

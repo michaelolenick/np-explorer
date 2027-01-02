@@ -53,6 +53,9 @@ def name_of(detail: str) -> str:
     return m[1] if m else ""
 
 
+SHOWN = 8        # 53 names once filled the whole text and pushed the reason out of it (2027-01-02)
+
+
 def grouped(items: list[tuple[str, str]]) -> list[str]:
     """[(load, reason)] as one phrase per reason, so eight loads stopped by one thing read as one thing."""
     by: dict[str, list[str]] = {}
@@ -61,6 +64,6 @@ def grouped(items: list[tuple[str, str]]) -> list[str]:
     out = []
     for reason, names in by.items():
         names = list(dict.fromkeys(names))
-        who = names[0] if len(names) == 1 else f"{len(names)} loads ({', '.join(names)})"
+        who = names[0] if len(names) == 1 else f"{len(names)} loads ({', '.join(names[:SHOWN])}" + (f" and {len(names) - SHOWN} more)" if len(names) > SHOWN else ")")
         out.append(f"{who} failed last night: {reason}")
     return out

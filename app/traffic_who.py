@@ -20,6 +20,9 @@ TENCENT = ("132203", "45090", "133478")
 FLEET = re.compile(r"^Mozilla/5\.0 \(Windows NT 10\.0; Win64; x64\) AppleWebKit/537\.36 \(KHTML, like Gecko\) Chrome/1(?:[0-4]\d|5[0-4])\.0\.0\.0 Safari/537\.36$")
 MAC = re.compile(r"Intel Mac OS X 10_15_7\) AppleWebKit/537\.36 \(KHTML, like Gecko\) Chrome/1(?:49|50)\.0\.0\.0 Safari/537\.36$|Mac OS X 10\.15; rv:151\.0\)")
 
+BROWSER = re.compile(r"^Mozilla/5\.0 \((?:Macintosh|Windows|X11)")
+CHECKED = "Fake browsers stopped by the browser check"       # np_check in deploy/nginx/np-limits.conf (2027-01-02)
+
 
 class Networks:
     def __init__(self, text: str):
@@ -74,7 +77,7 @@ class Who:
         self.asn_refused[asn] += no
         self.ip_refused[ip] += no
         group = ("Tencent Cloud scraper" if asn in TENCENT else "Fake Windows Chrome from home addresses" if FLEET.match(ua)
-                 else "Mac scraper" if MAC.search(ua) else None)
+                 else "Mac scraper" if MAC.search(ua) else CHECKED if no and BROWSER.match(ua) else None)
         if group:
             self.groups[group] += 1
             self.group_refused[group] += no
@@ -82,8 +85,9 @@ class Who:
             self.pages.setdefault(group, Counter())["/".join(path.split("?")[0].split("/")[:3])] += 1
 
     def line(self) -> str:
-        """For the text: 'Who: Tencent Cloud scraper 1,900,000 (99% refused), ...'"""
-        big = [(g, n) for g, n in self.groups.most_common(3) if n >= 10_000]
+        """For the text: 'Who: Tencent Cloud scraper 1,900,000 (70% refused), ...': the scrapers that got 10,000 pages or more. One that is refused is
+        in the emailed report, not in the text: the same line about a blocked scraper came every morning (owner, 2027-01-02)."""
+        big = [(g, n) for g, n in self.groups.most_common(5) if n - self.group_refused[g] >= 10_000][:3]
         top = [(f"{plain(self.names[a])}", n) for a, n in self.asn.most_common(1)] if not big else []
         said = [f"{g} {n:,} ({round(100 * self.group_refused[g] / n)}% refused)" for g, n in big] or [f"{g} {n:,}" for g, n in top]
         return "Who: " + ", ".join(said) + "." if said else ""

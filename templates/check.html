@@ -1,0 +1,11 @@
+{#- The browser check (2027-01-02): static, rendered by scripts/render_static.py into public/check.html; nginx serves it (status 403) to a desktop browser that
+    opens an inner page with no Referer and no furp_js cookie (np_check in deploy/nginx/np-limits.conf). static/check.js sets the cookie and loads the page. -#}
+{% set include_analytics = false %}
+{% set page_title = "One moment" %}
+{% set scripts = ["/static/check.js"] %}
+{% extends "base.html" %}
+{% block content %}
+<h1>One moment</h1>
+<p id="check-status">Your page is opening.</p>
+<noscript><p>JavaScript is off in your browser. <a href="/_ok">Continue to furp.org</a>, then search or open your link again.</p></noscript>
+{% endblock %}

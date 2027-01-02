@@ -902,7 +902,8 @@ def reason_of(c: Check) -> tuple[str, str]:
 
 def loads_only(log_path: Path | None = None) -> int:
     """--loads, run by scripts/nightly.sh: tonight's failed loads, one retry where there is one, then a text at once."""
-    for c in plan([c for c in check_loads(log_path) if c.key.startswith("load ")]):
+    # from the queue (NP_TRIES) every load was already tried again, with waits between: a last long try here would run into the quiet half hour
+    for c in [] if os.environ.get("NP_TRIES") else plan([c for c in check_loads(log_path) if c.key.startswith("load ")]):
         repair(c.repair, c.arg)
     bad = [c for c in check_loads(log_path) if not c.ok and c.key.startswith("load ")]
     print("load check:", "; ".join(c.what for c in bad) or "every load worked")

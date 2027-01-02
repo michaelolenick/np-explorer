@@ -51,6 +51,8 @@ server {
     if ($np_scraper) { return 403; }                                # two scrapers, by address block (np-limits.conf, owner 2026-12-25)
     if ($np_mac_old) { return 403; }                                # the same scraper from new addresses (np-limits.conf, owner 2026-12-25)
     if ($np_old_fleet) { return 403; }                              # the Tencent scraper's home-address fleet (np-limits.conf, owner 2026-12-26)
+    if ($np_check) { return 598; }                                  # the browser check (np-limits.conf, owner 2027-01-02)
+    error_page 598 =403 @np_check;
     if ($host = www.furp.org) {
         return 301 https://furp.org$request_uri;
     }
@@ -65,6 +67,22 @@ server {
     add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://*.googletagmanager.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://challenges.cloudflare.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'" always;
 
     error_page 403 =404 /404.html;
+    location @np_check {
+        rewrite ^ /check.html break;
+        add_header Cache-Control "no-store" always;
+        add_header X-Robots-Tag "noindex" always;
+        add_header X-Np-Check "1" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "same-origin" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'" always;
+    }
+    location = /_ok {                                               # the check page's link for browsers without JavaScript
+        add_header Set-Cookie "furp_js=1; Path=/; Max-Age=31536000; SameSite=Lax; Secure" always;
+        add_header Cache-Control "no-store" always;
+        return 302 /;
+    }
     error_page 429 /429.html;
     error_page 502 503 504 /500.html;
 

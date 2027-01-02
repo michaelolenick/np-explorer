@@ -42,7 +42,7 @@ CONTEXT = {
 
 # Not support.html: the app always serves it.
 PAGES = ["index.html", "about.html", "data.html", "privacy.html", "terms.html", "404.html", "500.html",
-         "429.html", "waitroom.html"]
+         "429.html", "waitroom.html", "check.html"]
 
 
 def main() -> None:
